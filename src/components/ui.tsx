@@ -1,7 +1,8 @@
-import { useEffect, useId, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X, type LucideIcon } from 'lucide-react';
 import type { Airline } from '../types';
+import { airlineLogoPath } from '../data/airlines';
 import { clamp, gradeClass } from '../lib/aviation';
 
 export function BrandMark({ compact = false, light = false }: { compact?: boolean; light?: boolean }) {
@@ -27,20 +28,34 @@ export function AirlineMark({
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }) {
+  const [failedId, setFailedId] = useState<string | null>(null);
   const style = {
     '--mark-bg': airline.brand,
     '--mark-accent': airline.accent,
     '--mark-ink': airline.brandInk,
   } as CSSProperties;
+  const logoFailed = failedId === airline.id;
   return (
     <span
-      className={`airline-mark airline-mark--${size} ${className}`}
+      className={`airline-mark airline-mark--${size} ${logoFailed ? 'airline-mark--fallback' : 'airline-mark--logo'} ${className}`}
       style={style}
       aria-hidden="true"
       title={airline.name}
     >
-      <span className="airline-mark__code">{airline.iata}</span>
-      <span className="airline-mark__stripe" />
+      {logoFailed ? (
+        <>
+          <span className="airline-mark__code">{airline.iata}</span>
+          <span className="airline-mark__stripe" />
+        </>
+      ) : (
+        <img
+          className="airline-mark__logo"
+          src={airlineLogoPath(airline)}
+          alt=""
+          draggable={false}
+          onError={() => setFailedId(airline.id)}
+        />
+      )}
     </span>
   );
 }

@@ -175,9 +175,13 @@ public/
   favicon.svg           Copy of logo.svg for old direct favicon links
   turnaround.ico        Launcher and browser icon (16, 24, 32, 48, 64, 128 and 256 px PNG frames)
   apple-touch-icon.png  180 px home-screen icon on a white background
+  airlines/             Airline logos named by ICAO code (for example dal.png, baw.png);
+                        cargo arms with the same ICAO code share the parent logo
 ```
 
 To regenerate the raster icons after a logo change, render `public/logo.svg` on a transparent background at 16, 24, 32, 48, 64, 128 and 256 px and pack those PNGs into `public/turnaround.ico`. Render it at 180 px on white for `public/apple-touch-icon.png`.
+
+Airline logos in `public/airlines` come from the FlightAware logo set supplied for this project. They remain trademarks of their respective airlines and are used only to identify the carriers in the app.
 
 ## Notes and limits
 

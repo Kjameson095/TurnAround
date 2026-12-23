@@ -1,7 +1,18 @@
-import { AIRLINES, AIRLINES_BY_ID, REGIONAL_AIRLINES, airlineRatingIds } from '../src/data/airlines';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AIRLINES, AIRLINES_BY_ID, REGIONAL_AIRLINES, airlineLogoFile, airlineRatingIds } from '../src/data/airlines';
 import { AIRLINE_ROUTES, ALL_ROUTES, ROUTE_ISSUES } from '../src/data/networks';
 import { AIRCRAFT, TYPE_RATINGS, RATINGS_BY_ID } from '../src/data/fleet';
 import { AIRPORTS, getAirport } from '../src/data/airports';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const logoFiles = new Set(AIRLINES.map((airline) => airlineLogoFile(airline)));
+const missingLogos = [...logoFiles].filter((file) => !fs.existsSync(path.join(root, 'public', 'airlines', file)));
+console.log(`Airline logos: ${logoFiles.size} files for ${AIRLINES.length} airlines`);
+if (missingLogos.length) {
+  throw new Error(`Missing airline logo files in public/airlines: ${missingLogos.join(', ')}`);
+}
 
 console.log(`Airlines: ${AIRLINES.length}, Airports: ${Object.keys(AIRPORTS).length}`);
 console.log('Airlines:', AIRLINES.length, 'Routes:', ALL_ROUTES.length, 'Issues:', ROUTE_ISSUES.length);
