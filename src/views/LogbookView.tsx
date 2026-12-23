@@ -26,6 +26,7 @@ import {
   formatMoney,
   formatSignedMoney,
   gradeClass,
+  logbookTotals,
 } from '../lib/aviation';
 import { landingAverage } from '../lib/career';
 import { EmptyState, GradeBadge, Modal, PageHeader } from '../components/ui';
@@ -64,6 +65,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
   const [visibleCount, setVisibleCount] = useState(12);
 
   const avg = landingAverage(pilot);
+  const totals = useMemo(() => logbookTotals(logs), [logs]);
   const bestLog = useMemo(() => {
     if (logs.length === 0) return null;
     return logs.reduce((best, log) => (log.landing.overall > best.landing.overall ? log : best), logs[0]);
@@ -202,6 +204,33 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
           </span>
         </div>
       </div>
+
+      <section className="card card--pad" style={{ marginBottom: 18 }}>
+        <div className="section-head">
+          <div>
+            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Pilot logbook totals</div>
+            <h2 className="section-title" style={{ marginTop: 8 }}>Hours and experience</h2>
+          </div>
+          <span className="tag tag--outline">All sectors flown by you · pilot flying</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+          {[
+            ['Total time', formatHours(totals.totalHours, 1)],
+            ['PIC time', formatHours(totals.picHours, 1)],
+            ['Day', formatHours(totals.dayHours, 1)],
+            ['Night', formatHours(totals.nightHours, 1)],
+            ['Crosswind landings', String(totals.crosswindLandings)],
+            ['Instrument approaches', String(totals.instrumentApproaches)],
+            ['Telemetry verified', String(totals.verifiedLandings)],
+            ['Manual / unverified', String(totals.manualLandings)],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <span className="logbook-stat__label">{label}</span>
+              <strong className="mono" style={{ display: 'block', fontSize: '1.15rem' }}>{value}</strong>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <div className="logbook-charts">
         <section className="card card--pad logbook-chart">
@@ -528,6 +557,20 @@ function LandingDetail({ log }: { log: FlightLog }) {
         <div><span>Aircraft</span><strong>{aircraft?.name ?? log.aircraftCode}</strong><small className="mono">{log.aircraftCode} · Vref {log.metrics.vref} kt</small></div>
         <div><span>Route</span><strong>{log.origin} → {log.destination}</strong><small>{formatDuration(log.blockMinutes)} · {log.distanceNm.toLocaleString('en-US')} nm</small></div>
         <div><span>Date</span><strong>{formatDate(log.date)}</strong><small className="mono">{new Date(log.date).toISOString().slice(11, 16)}z</small></div>
+        {log.tailNumber && <div><span>Tail number</span><strong className="mono">{log.tailNumber}</strong><small>{airline?.name ?? ''}</small></div>}
+        {log.landingContext?.runwayIdent && <div><span>Landing runway</span><strong className="mono">{log.landingContext.runwayIdent}</strong><small>{log.landingContext.flightCategory ?? '—'}</small></div>}
+        {log.landingContext?.wind && log.landingContext.wind.speedKt !== null && (
+          <div>
+            <span>Arrival wind</span>
+            <strong className="mono">{log.landingContext.wind.direction !== null ? `${String(log.landingContext.wind.direction).padStart(3, '0')}° ` : ''}{log.landingContext.wind.speedKt} kt{log.landingContext.wind.gustKt ? ` G ${log.landingContext.wind.gustKt}` : ''}</strong>
+            <small>Headwind {log.landingContext.headwindKt} kt · crosswind {log.landingContext.crosswindKt} kt</small>
+          </div>
+        )}
+        {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong><small>{log.comfort.notes[0]}</small></div>}
+        {log.flightTimes && (
+          <div><span>Flight times</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.airborneMinutes ?? 0))} airborne</strong><small>{formatDuration(Math.round(log.flightTimes.blockMinutes))} gate to gate</small></div>
+        )}
+        {log.approachType && <div><span>Approach</span><strong>{log.approachType}</strong><small>{log.landingContext?.flightCategory ?? 'Weather category not saved'}</small></div>}
       </div>
       <p className="landing-detail__route">{airportLabel}</p>
 
@@ -585,7 +628,9 @@ function LandingDetail({ log }: { log: FlightLog }) {
               {log.pay.reviewFee > 0 && (
                 <div className="pay-rows__fee"><dt>Landing review fee</dt><dd className="mono text-bad">-{formatMoney(log.pay.reviewFee)}</dd></div>
               )}
-              <div className="pay-rows__total"><dt>Total pay</dt><dd className="mono">{formatMoney(log.pay.total)}</dd></div>
+              {(log.perDiem ?? 0) > 0 && <div><dt>Trip per diem</dt><dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd></div>}
+              {(log.payloadBonus ?? 0) > 0 && <div><dt>Payload bonus</dt><dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd></div>}
+              <div className="pay-rows__total"><dt>Total pay</dt><dd className="mono">{formatMoney(log.pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0))}</dd></div>
             </dl>
             <div className="landing-detail__chips">
               <span className="tag tag--brand">+{log.xpEarned.toLocaleString('en-US')} XP</span>
@@ -602,6 +647,24 @@ function LandingDetail({ log }: { log: FlightLog }) {
                   Unverified PIREP: no landing bonus was paid, and this landing is excluded from your landing average and rank
                   landing requirement.
                 </span>
+              </div>
+            )}
+            {log.diversion && (
+              <div className="callout callout--warn" style={{ marginTop: 12 }}>
+                <AlertTriangle size={15} />
+                <span>Diversion to {log.diversion.alternateIata} from {log.diversion.originalDestination}. Pay is 80% of sector pay.</span>
+              </div>
+            )}
+            {(log.landing?.windPenalty ?? 0) > 0 && (
+              <div className="callout callout--warn" style={{ marginTop: 12 }}>
+                <CloudSun size={15} />
+                <span>Wind penalty -{log.landing.windPenalty}: {log.landing.windSummary}</span>
+              </div>
+            )}
+            {(log.landing?.stabilityPenalty ?? 0) > 0 && (
+              <div className="callout callout--warn" style={{ marginTop: 12 }}>
+                <AlertTriangle size={15} />
+                <span>Unstable approach penalty -{log.landing.stabilityPenalty}: {log.landing.stabilitySummary}</span>
               </div>
             )}
             {log.conditions && (

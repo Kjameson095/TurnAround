@@ -81,6 +81,54 @@ export function canonicalReceiptPayload(telemetry) {
   if (!metrics || typeof metrics !== 'object' || !METRIC_KEYS.every((key) => isFiniteNumber(metrics[key]))) {
     throw new Error('Telemetry verification metrics are incomplete.');
   }
+  let wind = null;
+  if (telemetry.wind !== undefined && telemetry.wind !== null) {
+    const raw = telemetry.wind;
+    if (
+      typeof raw !== 'object' ||
+      Array.isArray(raw) ||
+      !isFiniteNumber(raw.direction) ||
+      raw.direction < 0 ||
+      raw.direction > 360 ||
+      !isFiniteNumber(raw.speedKt) ||
+      raw.speedKt < 0 ||
+      raw.speedKt > 200 ||
+      (raw.gustKt !== undefined && raw.gustKt !== null && (!isFiniteNumber(raw.gustKt) || raw.gustKt < 0 || raw.gustKt > 250))
+    ) {
+      throw new Error('Telemetry verification wind data is invalid.');
+    }
+    wind = {
+      direction: raw.direction,
+      speedKt: raw.speedKt,
+      gustKt: raw.gustKt ?? null,
+    };
+  }
+  let approach = null;
+  if (telemetry.approach !== undefined && telemetry.approach !== null) {
+    const raw = telemetry.approach;
+    if (
+      typeof raw !== 'object' ||
+      Array.isArray(raw) ||
+      typeof raw.stable !== 'boolean' ||
+      typeof raw.gearDown !== 'boolean' ||
+      typeof raw.landingLights !== 'boolean' ||
+      !isFiniteNumber(raw.flapsPercent) ||
+      !isFiniteNumber(raw.spoilersPercent) ||
+      !isFiniteNumber(raw.maxBankDeg) ||
+      !isFiniteNumber(raw.maxG)
+    ) {
+      throw new Error('Telemetry verification approach data is invalid.');
+    }
+    approach = {
+      stable: raw.stable,
+      gearDown: raw.gearDown,
+      flapsPercent: raw.flapsPercent,
+      spoilersPercent: raw.spoilersPercent,
+      landingLights: raw.landingLights,
+      maxBankDeg: raw.maxBankDeg,
+      maxG: raw.maxG,
+    };
+  }
 
   return {
     v: RECEIPT_VERSION,
@@ -108,6 +156,8 @@ export function canonicalReceiptPayload(telemetry) {
         lengthFt: runway.lengthFt,
       },
       metrics: Object.fromEntries(METRIC_KEYS.map((key) => [key, metrics[key]])),
+      ...(approach ? { approach } : {}),
+      ...(wind ? { wind } : {}),
       pathNm: telemetry.pathNm,
       directNm: telemetry.directNm,
       flightMinutes: telemetry.flightMinutes,

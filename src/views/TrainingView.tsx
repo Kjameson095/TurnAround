@@ -17,7 +17,7 @@ import { AIRLINES_BY_ID } from '../data/airlines';
 import { AIRCRAFT, TYPE_RATINGS } from '../data/fleet';
 import { RANKS } from '../data/ranks';
 import { formatMoney } from '../lib/aviation';
-import { completeTypeRating, ratingEligibility, type RatingEligibility } from '../lib/career';
+import { RECURRENT_COST, completeRecurrentTraining, completeTypeRating, currencyStatus, ratingEligibility, type RatingEligibility } from '../lib/career';
 import { Modal, PageHeader } from '../components/ui';
 
 interface TrainingViewProps {
@@ -61,6 +61,18 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
   const nextMajorUnlock = pilot.ratingIds.length < 2 ? 2 - pilot.ratingIds.length : 0;
 
   const reviewItem = trackRatings.find((item) => item.rating.id === reviewId) ?? null;
+  const currency = currencyStatus(career, new Date().toISOString());
+  const needsRecurrent = Boolean(pilot.employerId) && !currency.current;
+
+  function handleRecurrent() {
+    try {
+      const next = completeRecurrentTraining(career);
+      onCareerChange(next);
+      toast(`Recurrent training complete. You are landing current again and earned +200 XP.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not complete recurrent training.', 'error');
+    }
+  }
 
   function closeModal() {
     setReviewId(null);
@@ -107,6 +119,30 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
           </div>
         }
       />
+
+      {pilot.employerId && (
+        <div className={`callout ${needsRecurrent ? 'callout--warn' : 'callout--info'} training-note`}>
+          <ShieldCheck size={16} />
+          <span>
+            <strong>{needsRecurrent ? 'Landing currency lapsed.' : 'Landing currency: current.'}</strong> {currency.detail}.{' '}
+            {needsRecurrent
+              ? `Complete a recurrent training line check for ${formatMoney(RECURRENT_COST)} to fly again.`
+              : 'Keep at least 3 telemetry-verified landings in any 90-day window.'}
+            {needsRecurrent && (
+              <span style={{ display: 'block', marginTop: 9 }}>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  disabled={pilot.balance < RECURRENT_COST}
+                  onClick={handleRecurrent}
+                >
+                  Complete recurrent line check · {formatMoney(RECURRENT_COST)}
+                </button>
+              </span>
+            )}
+          </span>
+        </div>
+      )}
 
       <div className="training-stats">
         <div className="training-stat card">

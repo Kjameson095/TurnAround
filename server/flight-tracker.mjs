@@ -175,6 +175,15 @@ export class FlightTracker {
       _linkLost: false,
       _offGroundT: null,
       _offGroundMaxAgl: 0,
+      _approach: {
+        seen: false,
+        gearDown: true,
+        flapsPercent: 100,
+        spoilersPercent: 0,
+        landingLights: true,
+        maxBankDeg: 0,
+        maxG: 1,
+      },
     };
     return this.getSession();
   }
@@ -274,6 +283,14 @@ export class FlightTracker {
       tdLatDeg: finiteNumber(input.tdLatDeg),
       tdLonDeg: finiteNumber(input.tdLonDeg),
       tdHeading: finiteNumber(input.tdHeading),
+      bankDeg: Math.abs(finiteNumber(input.bankDeg) ?? 0),
+      gForce: finiteNumber(input.gForce) ?? 1,
+      flapsPercent: clamp(finiteNumber(input.flapsPercent) ?? 100, 0, 100),
+      spoilersPercent: clamp(finiteNumber(input.spoilersPercent) ?? 0, 0, 100),
+      gearDown: input.gearDown === undefined ? true : Boolean(input.gearDown),
+      landingLights: input.landingLights === undefined ? true : Boolean(input.landingLights),
+      windDirection: finiteNumber(input.windDirection),
+      windSpeedKt: finiteNumber(input.windSpeedKt),
     };
 
     this.sampleCount += 1;
@@ -354,6 +371,16 @@ export class FlightTracker {
       // PLANE TOUCHDOWN NORMAL VELOCITY latches the last landing, so remember its
       // airborne value. A new value at touchdown is the fresh contact rate.
       session._latchTdFps = sample.tdNormalVelocityFps;
+      if (sample.aglFt <= 1000) {
+        const approach = session._approach;
+        approach.seen = true;
+        approach.gearDown = approach.gearDown && sample.gearDown;
+        approach.flapsPercent = Math.min(approach.flapsPercent, sample.flapsPercent);
+        approach.spoilersPercent = Math.max(approach.spoilersPercent, sample.spoilersPercent);
+        approach.landingLights = approach.landingLights && sample.landingLights;
+        approach.maxBankDeg = Math.max(approach.maxBankDeg, sample.bankDeg);
+        approach.maxG = Math.max(approach.maxG, sample.gForce);
+      }
       return;
     }
 
@@ -549,6 +576,32 @@ export class FlightTracker {
     session.rolloutAt = iso(sample.t);
     session.completedAt = iso(sample.t);
     session.metrics = metrics;
+    let wind = null;
+    if (sample.windDirection !== null && sample.windSpeedKt !== null && sample.windDirection !== undefined && sample.windSpeedKt !== undefined) {
+      const direction = ((sample.windDirection % 360) + 360) % 360;
+      wind = {
+        direction: Math.round(direction) % 360,
+        speedKt: Math.round(Math.max(0, sample.windSpeedKt) * 10) / 10,
+        gustKt: null,
+      };
+    }
+    const rawApproach = session._approach;
+    const approach = rawApproach.seen
+      ? {
+          stable:
+            rawApproach.gearDown &&
+            rawApproach.landingLights &&
+            rawApproach.flapsPercent >= 50 &&
+            rawApproach.maxBankDeg <= 15 &&
+            rawApproach.maxG <= 1.35,
+          gearDown: rawApproach.gearDown,
+          flapsPercent: Math.round(rawApproach.flapsPercent),
+          spoilersPercent: Math.round(rawApproach.spoilersPercent),
+          landingLights: rawApproach.landingLights,
+          maxBankDeg: Math.round(rawApproach.maxBankDeg * 10) / 10,
+          maxG: Math.round(rawApproach.maxG * 100) / 100,
+        }
+      : null;
     session.filingToken = randomBytes(32).toString('base64url');
     session.tokenIssuedAt = sample.t;
     session.verification = {
@@ -564,6 +617,8 @@ export class FlightTracker {
       destination: session.destination,
       originIcao: origin.icao,
       destinationIcao: destination.icao,
+      ...(approach ? { approach } : {}),
+      ...(wind ? { wind } : {}),
       runway: touchdown.runway,
       pathNm: Math.round(pathNm * 10) / 10,
       directNm: Math.round(directNm * 10) / 10,

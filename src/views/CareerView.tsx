@@ -21,7 +21,7 @@ import { getAirport } from '../data/airports';
 import { getAirline } from '../data/airlines';
 import { AIRCRAFT } from '../data/fleet';
 import { RANKS, TIER_LABEL } from '../data/ranks';
-import { formatDate, formatMoney } from '../lib/aviation';
+import { formatDate, formatMoney, tailNumberFor } from '../lib/aviation';
 import {
   acceptOffer,
   getOffers,
@@ -240,6 +240,35 @@ export function CareerView({
           </div>
         </section>
       </div>
+
+      {currentAirline && (
+        <section className="card card--pad" style={{ marginBottom: 18 }}>
+          <div className="section-head">
+            <div>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Company fleet</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>{currentAirline.name} aircraft and tails</h2>
+              <p className="section-head__sub">
+                Each sector is assigned a tail number from your airline’s fleet. Check your PIREP and debrief for the aircraft you flew.
+              </p>
+            </div>
+            <span className="tag tag--outline">{currentAirline.fleet.length} type{currentAirline.fleet.length === 1 ? '' : 's'} on the line</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+            {currentAirline.fleet.map((code) => {
+              const aircraft = AIRCRAFT[code];
+              return (
+                <div key={code} className="card" style={{ padding: 12 }}>
+                  <span className="eyebrow eyebrow--plain">{code}</span>
+                  <strong style={{ display: 'block', marginTop: 4 }}>{aircraft?.name ?? code}</strong>
+                  <small className="mono" style={{ display: 'block', marginTop: 6 }}>
+                    {tailNumberFor(currentAirline.country, `${currentAirline.id}|${code}|1`)} · {tailNumberFor(currentAirline.country, `${currentAirline.id}|${code}|2`)} · {tailNumberFor(currentAirline.country, `${currentAirline.id}|${code}|3`)}
+                  </small>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="career-tabs-row">
         <div className="seg" role="tablist" aria-label="Career sections">

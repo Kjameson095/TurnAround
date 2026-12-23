@@ -34,7 +34,8 @@ import {
   computeXp,
   getAlternateIata,
 } from '../lib/aviation';
-import { getRank, startFlight } from '../lib/career';
+import { bidRoster, getRank, startFlight } from '../lib/career';
+import { buildRoster, rosterWeekDates, rosterWeekStart } from '../lib/roster';
 import { formatSimBriefWeight, planMatchesRoute, weatherConditions } from '../lib/weather';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
 import { WeatherPanel, type WeatherSnapshot } from '../components/WeatherPanel';
@@ -52,6 +53,7 @@ interface FlightBoardProps {
   initialRouteId: string | null;
   onConsumeInitialRoute: () => void;
   onStartFlight: (state: CareerState) => void;
+  onCareerChange: (state: CareerState) => void;
   onNavigate: (view: ViewId) => void;
   onRefreshSimbrief: () => void;
 }
@@ -81,6 +83,7 @@ export function FlightBoard({
   initialRouteId,
   onConsumeInitialRoute,
   onStartFlight,
+  onCareerChange,
   onNavigate,
   onRefreshSimbrief,
 }: FlightBoardProps) {
@@ -88,6 +91,14 @@ export function FlightBoard({
   const airline = getAirline(pilot.employerId);
   const rank = getRank(pilot.rankIndex);
   const routes = useMemo(() => (airline ? getAirlineRoutes(airline.id) : []), [airline]);
+  const weekStart = rosterWeekStart(new Date().toISOString());
+  const weekDates = rosterWeekDates(weekStart);
+  const rosterLines = useMemo(
+    () => (airline ? buildRoster(airline, routes, pilot, weekStart) : []),
+    [airline, routes, pilot, weekStart],
+  );
+  const activeBid = career.roster?.weekStart === weekStart ? career.roster : null;
+  const selectedLine = activeBid ? rosterLines.find((line) => line.id === activeBid.lineId) ?? null : null;
 
   const enriched = useMemo<EnrichedRoute[]>(() => {
     if (!airline) return [];
@@ -271,6 +282,7 @@ export function FlightBoard({
     try {
       setStartError(null);
       const arrival = weatherSnap?.arrival ?? null;
+      const decoded = arrival?.decoded ?? null;
       const next = startFlight(career, selectedRoute.id, {
         weatherSource: arrival
           ? arrival.sourceId === 'awc'
@@ -280,6 +292,10 @@ export function FlightBoard({
         conditions: arrival ? weatherConditions(arrival) : null,
         simbriefUsed: simMatch,
         simbriefPlan: simMatch && simbrief.plan ? simbrief.plan : null,
+        arrivalWind: decoded
+          ? { direction: decoded.windDir, speedKt: decoded.windSpeed, gustKt: decoded.windGust }
+          : null,
+        flightCategory: decoded?.flightCategory ?? null,
       });
       onStartFlight(next);
     } catch (error) {
@@ -314,6 +330,57 @@ export function FlightBoard({
 
       <div className="board-layout">
         <div className="board-main">
+          <section className="card card--pad" style={{ marginBottom: 16 }}>
+            <div className="section-head">
+              <div>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Weekly roster</div>
+                <h2 className="section-title" style={{ marginTop: 8 }}>Bid a line for this week</h2>
+                <p className="section-head__sub">
+                  Week of {weekStart}. Bid priority: {rank.name}. Each line mixes flying days, one reserve day and days off.
+                </p>
+              </div>
+              <span className="tag tag--outline">{weekDates[0]} → {weekDates[6]}</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {rosterLines.map((line) => (
+                <button
+                  key={line.id}
+                  type="button"
+                  className={`seg__btn ${activeBid?.lineId === line.id ? 'seg__btn--active' : ''}`}
+                  aria-pressed={activeBid?.lineId === line.id}
+                  onClick={() => onCareerChange(bidRoster(career, line.id))}
+                  title={line.pattern}
+                >
+                  {line.name}
+                </button>
+              ))}
+            </div>
+            {selectedLine ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginTop: 14 }}>
+                {selectedLine.days.map((day) => (
+                  <div key={day.date} className="card" style={{ padding: 12 }}>
+                    <div className="eyebrow eyebrow--plain" style={{ marginBottom: 4 }}>{day.date.slice(5)} · {day.kind === 'flight' ? 'Flying' : day.kind === 'reserve' ? 'Reserve' : 'Off'}</div>
+                    {day.reportTime && <strong className="mono">Report {day.reportTime}</strong>}
+                    {day.sectors.length > 0 ? (
+                      <div style={{ marginTop: 6 }}>
+                        {day.sectors.map((sector) => (
+                          <div key={`${sector.routeId}-${sector.reportTime}`}>
+                            <strong>{sector.flightNo}</strong> <span className="mono">{sector.origin} → {sector.destination}</span>
+                            <small style={{ display: 'block', opacity: 0.7 }}>{sector.reportTime} · {formatDuration(sector.blockMinutes)}</small>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <small style={{ display: 'block', marginTop: 6, opacity: 0.75 }}>{day.note}</small>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="board-list-head" style={{ marginTop: 12 }}>No line bid yet this week. Pick a line to see your report times and reserve day.</p>
+            )}
+          </section>
+
           <div className="board-filters card">
             <div className="board-filters__search">
               <Search size={16} aria-hidden="true" />

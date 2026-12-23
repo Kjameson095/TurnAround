@@ -75,6 +75,8 @@ function buildFlight({
   startOffsetNm = 0,
   timeScale = 1,
   customAirports = null,
+  windDirection = 280,
+  windSpeedKt = 8,
 } = {}) {
   const map = customAirports || airports;
   const originAp = map[origin];
@@ -241,6 +243,10 @@ function buildFlight({
     groundSpeed = gs;
     if (gs <= 24) break;
   }
+  for (const sample of samples) {
+    if (sample.windDirection === undefined) sample.windDirection = windDirection;
+    if (sample.windSpeedKt === undefined) sample.windSpeedKt = windSpeedKt;
+  }
   return { samples, landEnd, landingAp, tdPoint };
 }
 
@@ -297,7 +303,13 @@ near(normal.session.metrics.fpm, 135, 1, 'touchdown rate comes from touchdown no
 near(normal.session.metrics.speed, 140, 0.1, 'landing speed comes from IAS at touchdown');
 near(normal.session.metrics.centerlineFt, 8, 2, 'centerline offset measured from runway centerline');
 near(normal.session.metrics.touchdownZoneFt, 1200, 8, 'touchdown zone measured from threshold');
-eq(normal.session.metrics.bounces, 0, 'no bounces on a smooth landing');
+  eq(normal.session.metrics.bounces, 0, 'no bounces on a smooth landing');
+  ok(normal.session.verification.approach && normal.session.verification.approach.stable, 'stable approach data is recorded');
+  eq(normal.session.verification.approach.gearDown, true, 'approach records gear down');
+  ok(normal.session.verification.approach.flapsPercent >= 50, 'approach records landing flaps');
+  eq(normal.session.verification.wind.direction, 280, 'verification signs the ambient wind direction at touchdown');
+  eq(normal.session.verification.wind.speedKt, 8, 'verification signs the ambient wind speed at touchdown');
+  eq(normal.session.verification.wind.gustKt, null, 'verification wind has a null gust when the simulator gives no gust');
 ok(normal.session.metrics.rollFt >= 500 && normal.session.metrics.rollFt <= 12000, 'rollout distance is in range');
 ok(normal.session.verification.pathNm >= 0.85 * normal.session.verification.directNm, 'tracked distance covers the route');
 near(normal.session.verification.maxAglFt, 30000, 600, 'max AGL recorded from cruise');
@@ -306,6 +318,32 @@ ok(normal.session.verification.takeoffAt && normal.session.verification.touchdow
 ok(normal.tracker.getLive()?.onGround === true, 'live telemetry shows the aircraft on the ground at the end');
 // A second sample sequence from a later flight requires ack/arm reset.
 const firstId = normal.session.id;
+
+// ── 3a. Unstable approach data ───────────────────────────────────────────────
+console.log('Approach stability');
+{
+  const built = buildFlight({ fpm: 135 });
+  for (const s of built.samples) {
+    if (!s.onGround && s.aglFt <= 1000) {
+      s.bankDeg = 24;
+      s.gForce = 1.5;
+      s.gearDown = false;
+      s.flapsPercent = 20;
+      s.landingLights = false;
+    }
+  }
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_unstable', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'complete', 'unstable approach still completes verification');
+  ok(session.verification.approach && session.verification.approach.stable === false, 'unstable approach is marked unstable');
+  eq(session.verification.approach.gearDown, false, 'gear state is recorded');
+  eq(session.verification.approach.landingLights, false, 'landing light state is recorded');
+  near(session.verification.approach.maxBankDeg, 24, 0.5, 'maximum bank below 1,000 ft is recorded');
+  near(session.verification.approach.maxG, 1.5, 0.05, 'maximum load is recorded');
+  eq(session.verification.approach.flapsPercent, 20, 'minimum flaps below 1,000 ft are recorded');
+}
 
 // ── 3b. Time acceleration should not look like a position jump ─────────────
 console.log('Time acceleration');
@@ -517,7 +555,7 @@ console.log('Telemetry manager');
   const connected = manager.getStatus();
   ok(connected.connected && connected.sim === 'MSFS Test', 'manager connects and reports the simulator name');
   eq(connected.phase, 'connected', 'phase is connected');
-  eq(fakeHandle.definitions.length, 12, '12 SimConnect variables are registered');
+  eq(fakeHandle.definitions.length, 20, '20 SimConnect variables are registered');
   eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
   const { SimConnectPeriod, SimConnectConstants } = await import('node-simconnect');
   eq(fakeHandle.requests[0][3], SimConnectPeriod.SECOND, 'data is requested once per second');
@@ -541,8 +579,14 @@ console.log('Telemetry manager');
       sample.lat * (Math.PI / 180),
       sample.lon * (Math.PI / 180),
       sample.heading,
+      sample.bankDeg ?? 0,
+      sample.gForce ?? 1,
+      sample.flapsPercent ?? 100,
+      sample.spoilersPercent ?? 0,
+      sample.windDirection ?? 0,
+      sample.windSpeedKt ?? 0,
     ];
-    const ints = [sample.onGround ? 1 : 0];
+    const ints = [sample.onGround ? 1 : 0, sample.gearDown === undefined ? 1 : sample.gearDown ? 1 : 0, sample.landingLights === undefined ? 1 : sample.landingLights ? 1 : 0];
     let fi = 0;
     let ii = 0;
     const buffer = {
@@ -554,6 +598,8 @@ console.log('Telemetry manager');
   const after = manager.getStatus();
   eq(after.session.state, 'complete', 'mock SimConnect packets complete the session');
   eq(after.session.verification.runway.ident, fake.landEnd.ident, 'mock session verification uses the destination runway');
+  eq(after.session.verification.wind.direction, 280, 'mock session wind direction comes from SimConnect packets');
+  eq(after.session.verification.wind.speedKt, 8, 'mock session wind speed comes from SimConnect packets');
   near(after.session.metrics.fpm, 135, 1, 'mock session touchdown rate matches packets');
   near(after.session.metrics.centerlineFt, 8, 2, 'mock session centerline matches packets');
   ok(after.live && after.live.gsKt === 24, 'live telemetry reflects the last packet');
@@ -625,6 +671,10 @@ function claimRequest(session, overrides = {}) {
   ok(receipts.verify(claimed.verification), 'server receipt verifies against the signing key');
   const editedMetrics = { ...claimed.verification, metrics: { ...claimed.verification.metrics, fpm: claimed.verification.metrics.fpm + 1 } };
   ok(!receipts.verify(editedMetrics), 'edited metrics in a stored PIREP break the receipt');
+  const editedApproach = { ...claimed.verification, approach: { ...claimed.verification.approach, maxBankDeg: 45 } };
+  ok(!receipts.verify(editedApproach), 'edited approach data in a stored PIREP breaks the receipt');
+  const editedWind = { ...claimed.verification, wind: { ...claimed.verification.wind, speedKt: 2 } };
+  ok(!receipts.verify(editedWind), 'edited wind data in a stored PIREP breaks the receipt');
   eq(claimed.status.session.filingToken, null, 'filing token is cleared after the claim');
   eq(claimed.status.session.verification, null, 'unsigned verification is cleared after the claim');
   eq(claimed.status.session.state, 'complete', 'claimed session remains complete until acknowledged');

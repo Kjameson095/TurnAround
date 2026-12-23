@@ -8,6 +8,7 @@ import { AIRLINES } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
 import { ALL_ROUTES } from '../src/data/networks';
 import { RANKS } from '../src/data/ranks';
+import { getAlternateIata } from '../src/lib/aviation';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outputPath = path.join(root, 'server', 'career-data.json');
@@ -40,8 +41,15 @@ const data = {
         name: airline.name,
         tier: airline.tier,
         cargo: airline.cargo,
+        country: airline.country,
         payMultiplier: airline.payMultiplier,
       },
+    ]),
+  ),
+  alternates: Object.fromEntries(
+    [...new Set(ALL_ROUTES.map((route) => route.destination))].map((destination) => [
+      destination,
+      getAlternateIata(destination),
     ]),
   ),
   ratings: TYPE_RATINGS.map((rating) => ({

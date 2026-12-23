@@ -62,6 +62,7 @@ interface ActiveFlightViewProps {
   result: CompleteFlightResult | null;
   telemetry: TelemetryStatus | null;
   onCompleteFlight: (metrics: LandingMetrics, remarks: string) => CompleteFlightResult;
+  onDivertFlight: () => void;
   onRestartTelemetry: () => void | Promise<void>;
   onAbortFlight: () => void;
   onFinishDebrief: (view: 'overview' | 'logbook' | 'flights') => void;
@@ -198,6 +199,7 @@ export function ActiveFlightView({
   result,
   telemetry,
   onCompleteFlight,
+  onDivertFlight,
   onRestartTelemetry,
   onAbortFlight,
   onFinishDebrief,
@@ -267,6 +269,10 @@ export function ActiveFlightView({
   const preview = previewState.landing;
   const supported = telemetry?.supported ?? false;
   const manualMode = !connected && manualOpen;
+  const canDivert = !connected && !active.diversion && Boolean(active.alternateIata) && active.alternateIata !== active.destination;
+  const windText = active.arrivalWind && active.arrivalWind.speedKt !== null
+    ? `${active.arrivalWind.direction !== null ? `${String(active.arrivalWind.direction).padStart(3, '0')}° at ` : ''}${active.arrivalWind.speedKt} kt${active.arrivalWind.gustKt ? ` G ${active.arrivalWind.gustKt} kt` : ''}`
+    : null;
   const session = telemetry?.session && telemetry.session.flightId === active.id ? telemetry.session : null;
   const live = connected ? (telemetry?.live ?? null) : null;
   const telemetryTitle = !session
@@ -336,6 +342,17 @@ export function ActiveFlightView({
           </>
         }
       />
+
+      {(active.diversion || active.delayMinutes) && (
+        <div className={`callout ${active.diversion ? 'callout--warn' : 'callout--info'}`} style={{ marginBottom: 16 }}>
+          <Info size={15} />
+          <span>
+            {active.diversion
+              ? `Diversion in progress: ${active.diversion.originalDestination} → ${active.diversion.alternateIata}. The landing review is filed manually as unverified, and diversion pay is 80% of sector pay.`
+              : `Delayed ${active.delayMinutes} min: ${active.delayReason ?? 'operational delay'}.${windText ? ` Arrival wind ${windText}${active.flightCategory ? ` · ${active.flightCategory}` : ''}.` : ''}`}
+          </span>
+        </div>
+      )}
 
       <ol className="sector-steps" aria-label="Sector progress">
         <li className="sector-steps__item sector-steps__item--done">
@@ -729,8 +746,15 @@ export function ActiveFlightView({
               <span>
                 MSFS telemetry is not connected. This PIREP is saved as <strong>unverified</strong>: base sector pay only, no
                 landing bonus, and the landing does not count toward your landing average or rank landing requirement.
+                {windText && <> Arrival wind from dispatch: {windText}{active.flightCategory ? ` · ${active.flightCategory}` : ''}.</>}
               </span>
             </div>
+
+            {canDivert && (
+              <button type="button" className="btn btn--outline btn--block" style={{ marginBottom: 12 }} onClick={onDivertFlight}>
+                <MapPin size={15} /> Divert to alternate {active.alternateIata} (80% pay)
+              </button>
+            )}
 
             <div className="pirep-form">
               <MetricField
@@ -927,6 +951,11 @@ function Debrief({
   const bonusPct = Math.round(log.pay.landingBonusRate * 100);
   const hoursAdded = log.blockMinutes / 60;
   const landingTone = gradeClass(landing.overall);
+  const totalCredited = pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0);
+  const runwayLabel = log.landingContext?.runwayIdent ?? log.telemetry?.runway.ident ?? null;
+  const windLabel = log.landingContext?.wind && log.landingContext.wind.speedKt !== null
+    ? `${log.landingContext.wind.direction !== null ? `${String(log.landingContext.wind.direction).padStart(3, '0')}° at ` : ''}${log.landingContext.wind.speedKt} kt${log.landingContext.wind.gustKt ? ` G ${log.landingContext.wind.gustKt} kt` : ''}${log.landingContext.crosswindKt > 0 ? ` · xwind ${log.landingContext.crosswindKt} kt` : ''}`
+    : null;
 
   return (
     <>
@@ -1056,7 +1085,44 @@ function Debrief({
                   </div>
                 </div>
               )}
+              {(landing.windPenalty ?? 0) > 0 && (
+                <div className="score-row score-row--penalty">
+                  <div className="score-row__head">
+                    <div>
+                      <strong>Wind penalty</strong>
+                      <span className="mono">{landing.windSummary}</span>
+                    </div>
+                    <div className="score-row__score">
+                      <strong className="mono">-{landing.windPenalty}</strong>
+                      <small>{runwayLabel ? `Runway ${runwayLabel}` : 'Runway wind'}</small>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {(landing.stabilityPenalty ?? 0) > 0 && (
+                <div className="score-row score-row--penalty">
+                  <div className="score-row__head">
+                    <div>
+                      <strong>Unstable approach penalty</strong>
+                      <span className="mono">{landing.stabilitySummary}</span>
+                    </div>
+                    <div className="score-row__score">
+                      <strong className="mono">-{landing.stabilityPenalty}</strong>
+                      <small>Telemetry check</small>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
+            {(log.comfort || windLabel) && (
+              <div className="debrief-conditions">
+                <CloudSun size={15} />
+                <span>
+                  {log.comfort ? `Cabin comfort ${log.comfort.score}/100 · ${log.comfort.label}. ` : ''}
+                  {windLabel ? `Arrival wind ${windLabel}${runwayLabel ? ` · Runway ${runwayLabel}` : ''}${landing.windSummary ? ` · ${landing.windSummary}` : ''}.` : ''}
+                </span>
+              </div>
+            )}
 
             {log.remarks && (
               <div className="debrief-remarks">
@@ -1104,9 +1170,21 @@ function Debrief({
                   <dd className="mono text-bad">-{formatMoney(pay.reviewFee)}</dd>
                 </div>
               )}
+              {(log.perDiem ?? 0) > 0 && (
+                <div>
+                  <dt>Trip per diem <span className="pay-rows__rate">{formatDuration(log.blockMinutes)}</span></dt>
+                  <dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd>
+                </div>
+              )}
+              {(log.payloadBonus ?? 0) > 0 && (
+                <div>
+                  <dt>Payload bonus <span className="pay-rows__rate">{Math.round((log.payloadFactor ?? 0) * 100)}% load</span></dt>
+                  <dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd>
+                </div>
+              )}
               <div className="pay-rows__total">
                 <dt>Total credited</dt>
-                <dd className="mono">{formatMoney(pay.total)}</dd>
+                <dd className="mono">{formatMoney(totalCredited)}</dd>
               </div>
               {promotions.length > 0 && (
                 <div className="pay-rows__promo">
@@ -1122,7 +1200,20 @@ function Debrief({
               <div><span>Rank</span><strong>{newRank.name}</strong></div>
               <div><span>XP earned</span><strong className="mono">+{log.xpEarned.toLocaleString('en-US')}</strong></div>
               <div><span>Hours added</span><strong className="mono">+{formatHours(hoursAdded, 1)}</strong></div>
+              {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
+              {log.flightTimes && <div><span>Airborne</span><strong className="mono">{formatDuration(Math.round((log.flightTimes.airborneMinutes ?? 0)))}</strong></div>}
+              {log.flightTimes && <div><span>Gate to gate</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.blockMinutes))}</strong></div>}
+              {log.tailNumber && <div><span>Aircraft</span><strong className="mono">{log.tailNumber}</strong></div>}
             </div>
+            {log.diversion && (
+              <div className="callout callout--warn" style={{ marginTop: 16 }}>
+                <MapPin size={15} />
+                <span>
+                  Diversion to {log.diversion.alternateIata} from {log.diversion.originalDestination}. Diversion pay is 80% of
+                  sector pay and the landing is recorded as unverified.
+                </span>
+              </div>
+            )}
             {log.telemetry?.verified && (
               <div className="callout callout--good" style={{ marginTop: 16 }}>
                 <ShieldCheck size={15} />

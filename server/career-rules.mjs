@@ -1,7 +1,8 @@
-// Server-side recomputation of verified PIREP results and career totals.
+// Server-side recomputation of PIREP results and career totals.
 // The local server never trusts stored landing, pay, XP, pilot totals or
-// ledger amounts for verified flights: it recomputes them from the signed
-// landing metrics, the career data snapshot and the ledger history.
+// ledger amounts: it recomputes landing grades for every log from the landing
+// metrics, and pay and XP for verified, manual and legacy flights from the
+// route data, rank history, the career data snapshot and the ledger history.
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -17,6 +18,7 @@ const AIRCRAFT = CAREER_DATA.aircraft;
 const AIRLINES = CAREER_DATA.airlines;
 const RATINGS = CAREER_DATA.ratings;
 const ROUTES = CAREER_DATA.routes;
+const ALTERNATES = CAREER_DATA.alternates || {};
 
 const RATINGS_BY_NAME = new Map(RATINGS.map((rating) => [rating.name, rating]));
 const RANKS_BY_NAME = new Map(RANKS.map((rank) => [rank.name, rank]));
@@ -27,7 +29,20 @@ const REGIONAL_ADVANCE = 7500;
 const DEMO_OPENING = 30000;
 const DEMO_SIGNING_BONUS = 22000;
 const DEMO_SEED_RATINGS = new Set(['Airbus A320 family', 'Boeing 787', 'Boeing 777']);
-const LEDGER_TYPES = new Set(['opening', 'flight', 'training', 'signing', 'promotion', 'fee']);
+const LEDGER_TYPES = new Set(['opening', 'flight', 'training', 'signing', 'promotion', 'fee', 'salary', 'recurrent']);
+const RECURRENT_COST = 2500;
+const RECURRENT_XP = 200;
+const SALARY_INTERVAL_DAYS = 30;
+const DIVERSION_PAY_FACTOR = 0.8;
+const APPROACH_TYPES = new Set(['Visual', 'Instrument', 'ILS', 'RNAV', 'VOR', 'LOC']);
+const FLIGHT_CATEGORIES = new Set(['VFR', 'MVFR', 'IFR', 'LIFR', 'UNKNOWN']);
+const TAIL_PREFIX = {
+  US: 'N', GB: 'G', CA: 'C', AU: 'VH', NZ: 'ZK', DE: 'D', FR: 'F', NL: 'PH', IE: 'EI', ES: 'EC', IT: 'I', PT: 'CS',
+  BR: 'PR', MX: 'XA', CL: 'CC', AR: 'LV', CO: 'HK', AE: 'A6', QA: 'A7', TR: 'TC', IL: '4X', EG: 'SU', ZA: 'ZS',
+  KE: '5Y', ET: 'ET', IN: 'VT', TH: 'HS', MY: '9M', SG: '9V', ID: 'PK', PH: 'RP', CN: 'B', JP: 'JA', KR: 'HL',
+  SE: 'SE', NO: 'LN', DK: 'OY', FI: 'OH', PL: 'SP', AT: 'OE', CH: 'HB', BE: 'OO', GR: 'SX', HU: 'HA', CZ: 'OK',
+  IS: 'TF', SA: 'HZ', OM: 'A4', HK: 'B-H', TW: 'B-',
+};
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -111,7 +126,72 @@ function gradeFor(overall) {
   return { grade: 'F', label: 'Unsatisfactory' };
 }
 
-export function gradeLanding(metrics, aircraft) {
+export function crosswindComponents(windDirection, windSpeedKt, runwayHeading) {
+  if (windDirection === null || windDirection === undefined || windSpeedKt === null || windSpeedKt === undefined || runwayHeading === null || runwayHeading === undefined || !windSpeedKt) {
+    return { crosswindKt: 0, headwindKt: 0 };
+  }
+  const angle = ((windDirection - runwayHeading) * Math.PI) / 180;
+  const crosswindKt = Math.round(Math.abs(windSpeedKt * Math.sin(angle)) * 10) / 10;
+  const headwindKt = Math.round(windSpeedKt * Math.cos(angle) * 10) / 10;
+  return { crosswindKt, headwindKt };
+}
+
+function windPenaltyFor(context) {
+  if (!context || !context.wind || context.wind.speedKt === null || context.wind.speedKt === undefined || context.runwayHeading === null || context.runwayHeading === undefined) {
+    return { penalty: 0, summary: '' };
+  }
+  const { crosswindKt, headwindKt } = crosswindComponents(context.wind.direction, context.wind.speedKt, context.runwayHeading);
+  let penalty = 0;
+  const notes = [];
+  const tailwind = Math.max(0, -headwindKt);
+  if (tailwind > 5) {
+    const extra = Math.min(15, Math.round((tailwind - 5) * 1.5));
+    penalty += extra;
+    notes.push(`Tailwind ${Math.round(tailwind)} kt (-${extra})`);
+  }
+  if (crosswindKt > 15) {
+    const extra = Math.min(10, Math.round((crosswindKt - 15) * 0.5));
+    penalty += extra;
+    notes.push(`Crosswind ${Math.round(crosswindKt)} kt (-${extra})`);
+  }
+  const gustSpread = (context.wind.gustKt ?? context.wind.speedKt) - context.wind.speedKt;
+  if (gustSpread > 10 && crosswindKt > 8) {
+    penalty += 2;
+    notes.push(`Gust spread ${Math.round(gustSpread)} kt (-2)`);
+  }
+  penalty = Math.min(20, penalty);
+  return { penalty, summary: notes.join(' · ') };
+}
+
+function stabilityPenaltyFor(approach) {
+  if (!approach) return { penalty: 0, summary: '' };
+  let penalty = 0;
+  const notes = [];
+  if (!approach.gearDown) {
+    penalty += 10;
+    notes.push('Gear not down in the approach (-10)');
+  }
+  if (approach.flapsPercent < 50) {
+    penalty += 5;
+    notes.push('Flaps not set for landing (-5)');
+  }
+  if (approach.maxBankDeg > 15) {
+    penalty += 5;
+    notes.push(`Bank ${Math.round(approach.maxBankDeg)}° below 1,000 ft (-5)`);
+  }
+  if (!approach.landingLights) {
+    penalty += 3;
+    notes.push('Landing lights off (-3)');
+  }
+  if (approach.maxG > 1.35) {
+    penalty += 4;
+    notes.push(`Load ${approach.maxG.toFixed(1)} g (-4)`);
+  }
+  penalty = Math.min(20, penalty);
+  return { penalty, summary: notes.join(' · ') };
+}
+
+export function gradeLanding(metrics, aircraft, context = null, approach = null) {
   const fpm = metrics.fpm;
   const speedDev = Math.abs(metrics.speed - metrics.vref);
   const centerlineFt = Math.abs(metrics.centerlineFt);
@@ -125,6 +205,8 @@ export function gradeLanding(metrics, aircraft) {
   const rollScore = scoreLandingRoll(metrics.rollFt, aircraft.landingRollRef);
   const tdzScore = scoreTouchdownZone(tdz);
   const bouncePenalty = Math.min(30, bounces * 8);
+  const wind = windPenaltyFor(context);
+  const stability = stabilityPenaltyFor(approach);
 
   const subscores = [
     {
@@ -193,20 +275,80 @@ export function gradeLanding(metrics, aircraft) {
     centerScore * 0.2 +
     rollScore * 0.18 +
     tdzScore * 0.1;
-  const overall = Math.round(clamp(weighted - bouncePenalty, 0, 100));
+  const overall = Math.round(clamp(weighted - bouncePenalty - wind.penalty - stability.penalty, 0, 100));
   const { grade, label } = gradeFor(overall);
 
   const weakest = [...subscores].sort((a, b) => a.score - b.score)[0];
   let summary = 'A balanced arrival across every metric. Keep it consistent.';
-  if (bouncePenalty > 0) {
+  if (stability.penalty > 0) {
+    summary = `Unstable approach: ${stability.summary}.`;
+  } else if (bouncePenalty > 0) {
     summary = 'Bounces cost you points. Hold the flare and avoid taxiing back into the air.';
+  } else if (wind.penalty > 0) {
+    summary = `Conditions cost you points: ${wind.summary}.`;
   } else if (weakest && weakest.score < 85) {
     summary = `Focus next: ${weakest.label.toLowerCase()}. ${weakest.note}`;
   } else if (overall >= 93) {
     summary = 'Textbook arrival. Smooth, centred and on speed.';
   }
 
-  return { overall, grade, label, subscores, bouncePenalty, summary };
+  const result = { overall, grade, label, subscores, bouncePenalty, summary };
+  if (context) {
+    result.windPenalty = wind.penalty;
+    result.windSummary = wind.summary;
+  }
+  if (approach) {
+    result.stabilityPenalty = stability.penalty;
+    result.stabilitySummary = stability.summary;
+  }
+  return result;
+}
+
+export function computeComfort(metrics, aircraft, approach = null) {
+  let score = 100;
+  const notes = [];
+  const fpm = Math.abs(metrics.fpm);
+  if (fpm > 300) {
+    const d = Math.min(18, Math.round((fpm - 300) / 60) * 3);
+    score -= d;
+    notes.push(`${Math.round(fpm)} fpm touchdown (-${d})`);
+  } else if (fpm < 60) {
+    score -= 3;
+    notes.push('Very gentle touchdown, long float (-3)');
+  }
+  const speedDev = Math.abs(metrics.speed - metrics.vref);
+  if (speedDev > 10) {
+    score -= 5;
+    notes.push(`Speed ${Math.round(speedDev)} kt off Vref (-5)`);
+  }
+  const rollRatio = metrics.rollFt / aircraft.landingRollRef;
+  if (rollRatio > 1.25) {
+    score -= 6;
+    notes.push('Long landing roll (-6)');
+  }
+  if (metrics.bounces > 0) {
+    const d = Math.min(20, metrics.bounces * 8);
+    score -= d;
+    notes.push(`${metrics.bounces} bounce${metrics.bounces === 1 ? '' : 's'} (-${d})`);
+  }
+  if (metrics.centerlineFt > 15) {
+    score -= 4;
+    notes.push('Well off the centerline (-4)');
+  }
+  if (approach) {
+    if (approach.maxBankDeg > 10) {
+      score -= Math.min(10, Math.round((approach.maxBankDeg - 10) / 3) * 2);
+      notes.push(`Bank ${Math.round(approach.maxBankDeg)}° in the flare (-2 per 3°)`);
+    }
+    if (Math.abs(approach.maxG - 1) > 0.25) {
+      score -= 6;
+      notes.push(`Load ${approach.maxG.toFixed(1)} g (-6)`);
+    }
+  }
+  score = Math.round(clamp(score, 0, 100));
+  const label = score >= 95 ? 'Silk smooth' : score >= 85 ? 'Comfortable' : score >= 70 ? 'Noticeable' : 'Uncomfortable';
+  if (notes.length === 0) notes.push('No discomfort reported in the cabin.');
+  return { score, label, notes };
 }
 
 function validateLandingMetrics(metrics) {
@@ -258,6 +400,34 @@ export function computeXp(route, overall) {
   const landingXp = Math.round(overall * 4);
   const butterBonus = overall >= 93 ? 150 : 0;
   return route.xpBase + landingXp + butterBonus;
+}
+
+export function perDiemFor(route, airline, aircraft) {
+  const rate = airline.tier === 'regional' ? 65 : airline.tier === 'lcc' ? 85 : 110;
+  const hours = route.blockMinutes / 60;
+  return roundTo(rate * hours * (airline.cargo || aircraft.cargo ? 1.1 : 1), 5);
+}
+
+export function payloadBonusFor(basePay, payloadFactor) {
+  if (payloadFactor === null || payloadFactor === undefined || !Number.isFinite(payloadFactor)) return 0;
+  return roundTo(basePay * 0.08 * clamp(payloadFactor, 0, 1), 5);
+}
+
+export function vrefForPayload(aircraft, payloadFactor) {
+  if (payloadFactor === null || payloadFactor === undefined || !Number.isFinite(payloadFactor)) return aircraft.vref;
+  if (payloadFactor >= 0.85) return aircraft.vref + 3;
+  if (payloadFactor <= 0.35) return aircraft.vref - 2;
+  return aircraft.vref;
+}
+
+export function monthlySalaryFor(airline, rank) {
+  const base = airline.tier === 'regional' ? 2800 : airline.tier === 'lcc' ? 4200 : 6200;
+  const cargo = airline.cargo ? 1.05 : 1;
+  return roundTo(base * cargo * rank.payMultiplier, 100);
+}
+
+function tailPrefixFor(country) {
+  return (country && TAIL_PREFIX[String(country).toUpperCase()]) || 'N';
 }
 
 // ───────────────────────────── Career validation helpers ─────────────────────────────
@@ -321,10 +491,35 @@ function validateLedger(career, fail) {
   }
 
   const promotions = ledger.filter((entry) => entry.type === 'promotion');
+  const salaryEntries = ledger.filter((entry) => entry.type === 'salary');
+  if (salaryEntries.length > 1) {
+    const times = salaryEntries.map((entry) => Date.parse(entry.timestamp)).sort((a, b) => a - b);
+    for (let index = 1; index < times.length; index += 1) {
+      if (times[index] - times[index - 1] < SALARY_INTERVAL_DAYS * 86400000 - 1000) {
+        fail('Monthly salary was claimed more than once in 30 days.');
+      }
+    }
+  }
   let signingCount = 0;
+  let recurrentCount = 0;
   const trainingNames = [];
   for (const entry of ledger) {
-    if (entry.type === 'training') {
+    if (entry.type === 'recurrent') {
+      if (entry.description !== 'Recurrent training — Line check') fail('Recurrent training ledger entry is invalid.');
+      if (entry.amount !== -RECURRENT_COST) fail('Recurrent training ledger amount was edited.');
+      recurrentCount += 1;
+    } else if (entry.type === 'salary') {
+      const name = descriptionTail(entry.description, 'Monthly salary — ');
+      const airline = name ? AIRLINES_BY_NAME.get(name) : null;
+      if (!airline) fail(`Ledger entry "${entry.description}" does not match an airline.`);
+      const salaryTime = Date.parse(entry.timestamp);
+      const promotionsAfter = promotions.filter((promotion) => Date.parse(promotion.timestamp) >= salaryTime).length;
+      const rankIndex = career.pilot.rankIndex - promotionsAfter;
+      const rank = RANKS[rankIndex];
+      if (!rank) fail('Monthly salary rank history does not match the pilot.');
+      const expectedSalary = monthlySalaryFor(airline, rank);
+      if (entry.amount !== expectedSalary) fail(`Monthly salary amount for ${name} was edited.`);
+    } else if (entry.type === 'training') {
       const name = descriptionTail(entry.description, 'Type rating — ');
       const rating = name ? RATINGS_BY_NAME.get(name) : null;
       if (!rating) fail(`Ledger entry "${entry.description}" does not match a type rating.`);
@@ -355,14 +550,16 @@ function validateLedger(career, fail) {
     opening,
     demo,
     signingCount,
+    recurrentCount,
     trainingNames,
     promotions,
   };
 }
 
 /**
- * Recompute landing results, pay and XP for verified PIREPs, and check every
- * ledger entry plus the pilot totals. `fail` must throw a validation error.
+ * Recompute landing results for every PIREP, pay and XP for verified, manual
+ * and legacy PIREPs, and check every ledger entry plus the pilot totals.
+ * `fail` must throw a validation error.
  */
 export function validateCareerEconomics(career, fail) {
   const { pilot, log } = career;
@@ -381,7 +578,7 @@ export function validateCareerEconomics(career, fail) {
   if (pilot.xp < 0) fail('Pilot XP is invalid.');
   // A balance may be negative after a review fee; the ledger total check below covers it.
 
-  const { opening, demo, signingCount, trainingNames, promotions } = validateLedger(career, fail);
+  const { opening, demo, signingCount, recurrentCount, trainingNames, promotions } = validateLedger(career, fail);
   if (!Array.isArray(log)) fail('Career logbook must be an array.');
 
   const usedLedgerIds = new Set();
@@ -427,38 +624,249 @@ export function validateCareerEconomics(career, fail) {
 
     const aircraft = AIRCRAFT[entry.aircraftCode];
     if (!aircraft) fail(`${label}: aircraft does not exist.`);
-    if (!isFiniteNumber(entry.metrics.vref) || entry.metrics.vref !== aircraft.vref) {
-      fail(`${label}: Vref does not match the aircraft.`);
+    if (entry.payloadFactor !== undefined) {
+      if (!isFiniteNumber(entry.payloadFactor) || entry.payloadFactor < 0 || entry.payloadFactor > 1) {
+        fail(`${label}: payload factor is invalid.`);
+      }
+    }
+    const expectedVref = vrefForPayload(aircraft, entry.payloadFactor ?? null);
+    if (!isFiniteNumber(entry.metrics.vref) || entry.metrics.vref !== expectedVref) {
+      fail(`${label}: Vref does not match the aircraft${entry.payloadFactor !== undefined ? ' and load' : ''}.`);
     }
     const metricError = validateLandingMetrics(entry.metrics);
     if (metricError) fail(`${label}: ${metricError}`);
-    const expectedLanding = gradeLanding(entry.metrics, aircraft);
+
+    const telemetry = entry.telemetry ?? null;
+    const verified = telemetry !== null;
+    let signedWind = null;
+    if (verified && telemetry.wind !== undefined && telemetry.wind !== null) {
+      const raw = telemetry.wind;
+      if (
+        typeof raw !== 'object' ||
+        Array.isArray(raw) ||
+        !isFiniteNumber(raw.direction) ||
+        raw.direction < 0 ||
+        raw.direction > 360 ||
+        !isFiniteNumber(raw.speedKt) ||
+        raw.speedKt < 0 ||
+        raw.speedKt > 200 ||
+        (raw.gustKt !== undefined && raw.gustKt !== null && (!isFiniteNumber(raw.gustKt) || raw.gustKt < 0 || raw.gustKt > 250))
+      ) {
+        fail(`${label}: telemetry wind data is invalid.`);
+      }
+      signedWind = {
+        direction: raw.direction,
+        speedKt: raw.speedKt,
+        gustKt: raw.gustKt ?? null,
+      };
+    }
+    let landingContext = null;
+    if (entry.landingContext !== undefined && entry.landingContext !== null) {
+      const context = entry.landingContext;
+      if (typeof context !== 'object' || Array.isArray(context)) fail(`${label}: landing context is invalid.`);
+      const runwayIdent = context.runwayIdent ?? null;
+      const runwayHeading = context.runwayHeading ?? null;
+      const runwayLengthFt = context.runwayLengthFt ?? null;
+      if (runwayIdent !== null && !isNonEmptyString(runwayIdent)) fail(`${label}: runway ident is invalid.`);
+      if (runwayHeading !== null && (!isFiniteNumber(runwayHeading) || runwayHeading < 0 || runwayHeading > 360)) {
+        fail(`${label}: runway heading is invalid.`);
+      }
+      if (runwayLengthFt !== null && (!isFiniteNumber(runwayLengthFt) || runwayLengthFt <= 0)) {
+        fail(`${label}: runway length is invalid.`);
+      }
+      let wind = null;
+      if (context.wind !== null && context.wind !== undefined) {
+        const raw = context.wind;
+        if (typeof raw !== 'object' || Array.isArray(raw)) fail(`${label}: landing wind is invalid.`);
+        const direction = raw.direction ?? null;
+        const speedKt = raw.speedKt ?? null;
+        const gustKt = raw.gustKt ?? null;
+        if (direction !== null && (!isFiniteNumber(direction) || direction < 0 || direction > 360)) fail(`${label}: wind direction is invalid.`);
+        if (speedKt !== null && (!isFiniteNumber(speedKt) || speedKt < 0 || speedKt > 200)) fail(`${label}: wind speed is invalid.`);
+        if (gustKt !== null && (!isFiniteNumber(gustKt) || gustKt < 0 || gustKt > 250)) fail(`${label}: wind gust is invalid.`);
+        wind = { direction, speedKt, gustKt };
+      }
+      if (verified) {
+        if (!signedWind && wind) {
+          fail(`${label}: landing wind is not signed in the telemetry receipt.`);
+        }
+        if (signedWind && (!wind || !isDeepStrictEqual(wind, signedWind))) {
+          fail(`${label}: landing wind does not match the telemetry receipt.`);
+        }
+      }
+      const category = context.flightCategory ?? null;
+      if (category !== null && (typeof category !== 'string' || !FLIGHT_CATEGORIES.has(category))) {
+        fail(`${label}: flight category is invalid.`);
+      }
+      const components = crosswindComponents(wind?.direction ?? null, wind?.speedKt ?? null, runwayHeading);
+      if (context.crosswindKt !== components.crosswindKt || context.headwindKt !== components.headwindKt) {
+        fail(`${label}: landing wind components were edited.`);
+      }
+      if (verified && telemetry.runway) {
+        if (
+          runwayIdent !== telemetry.runway.ident ||
+          runwayHeading !== telemetry.runway.heading ||
+          runwayLengthFt !== telemetry.runway.lengthFt
+        ) {
+          fail(`${label}: landing runway does not match the telemetry receipt.`);
+        }
+      }
+      landingContext = {
+        runwayIdent,
+        runwayHeading,
+        runwayLengthFt,
+        wind,
+        crosswindKt: components.crosswindKt,
+        headwindKt: components.headwindKt,
+        flightCategory: category,
+      };
+    }
+
+    // Verified flights with signed wind must always be graded with that wind, even if the
+    // landing context was removed from the PIREP. This makes deleting the context fail.
+    if (verified && !landingContext && signedWind) {
+      if (!telemetry.runway) fail(`${label}: telemetry receipt is missing the landing runway.`);
+      const components = crosswindComponents(signedWind.direction, signedWind.speedKt, telemetry.runway.heading);
+      landingContext = {
+        runwayIdent: telemetry.runway.ident,
+        runwayHeading: telemetry.runway.heading,
+        runwayLengthFt: telemetry.runway.lengthFt,
+        wind: signedWind,
+        crosswindKt: components.crosswindKt,
+        headwindKt: components.headwindKt,
+        flightCategory: null,
+      };
+    }
+
+    let approach = null;
+    if (telemetry && telemetry.approach !== undefined && telemetry.approach !== null) {
+      const raw = telemetry.approach;
+      if (
+        typeof raw !== 'object' ||
+        Array.isArray(raw) ||
+        typeof raw.stable !== 'boolean' ||
+        typeof raw.gearDown !== 'boolean' ||
+        typeof raw.landingLights !== 'boolean' ||
+        !isFiniteNumber(raw.flapsPercent) ||
+        !isFiniteNumber(raw.spoilersPercent) ||
+        !isFiniteNumber(raw.maxBankDeg) ||
+        !isFiniteNumber(raw.maxG)
+      ) {
+        fail(`${label}: approach data is invalid.`);
+      }
+      approach = {
+        stable: raw.stable,
+        gearDown: raw.gearDown,
+        flapsPercent: raw.flapsPercent,
+        spoilersPercent: raw.spoilersPercent,
+        landingLights: raw.landingLights,
+        maxBankDeg: raw.maxBankDeg,
+        maxG: raw.maxG,
+      };
+    }
+
+    const expectedLanding = gradeLanding(entry.metrics, aircraft, landingContext, approach);
     if (!isDeepStrictEqual(entry.landing, expectedLanding)) {
       fail(`${label}: landing grade was edited or does not match the landing metrics.`);
     }
-
-    const verified = entry.telemetry !== null && entry.telemetry !== undefined;
-    if (verified) {
-      const route = ROUTES[entry.routeId];
-      if (!route) fail(`${label}: route does not exist.`);
-      for (const key of ['airlineId', 'origin', 'destination', 'aircraftCode', 'flightNo', 'callsign', 'cargo', 'distanceNm', 'blockMinutes', 'cruiseAltFt']) {
-        if (entry[key] !== route[key]) fail(`${label}: ${key} does not match the route.`);
+    if (entry.comfort !== undefined) {
+      const expectedComfort = computeComfort(entry.metrics, aircraft, approach);
+      if (!isDeepStrictEqual(entry.comfort, expectedComfort)) {
+        fail(`${label}: cabin comfort result was edited.`);
       }
-      const airline = AIRLINES[route.airlineId];
-      if (!airline) fail(`${label}: route airline data is missing.`);
+    }
 
-      const logTime = Date.parse(entry.date);
-      const promotionsAfter = promotions.filter((promotion) => Date.parse(promotion.timestamp) >= logTime).length;
-      const rankIndex = pilot.rankIndex - promotionsAfter;
-      const rank = RANKS[rankIndex];
-      if (!Number.isInteger(rankIndex) || !rank) fail(`${label}: rank history does not match the pilot.`);
+    // Manual PIREPs have no telemetry (or are marked unverified): base sector pay
+    // only and capped XP. Legacy PIREPs from before telemetry have no telemetry
+    // field and no unverified flag: they keep full pay and XP.
+    const manual = !verified && (entry.telemetry === null || entry.unverified === true);
 
-      const expectedPay = computePay(route, airline, aircraft, rank, expectedLanding.overall);
-      if (!isDeepStrictEqual(entry.pay, expectedPay)) {
-        fail(`${label}: pay breakdown was edited or does not match the route and landing.`);
+    const route = ROUTES[entry.routeId];
+    if (!route) fail(`${label}: route does not exist.`);
+    let diversion = null;
+    if (entry.diversion !== undefined) {
+      const raw = entry.diversion;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(`${label}: diversion data is invalid.`);
+      if (!isNonEmptyString(raw.alternateIata) || !isNonEmptyString(raw.originalDestination)) {
+        fail(`${label}: diversion route is incomplete.`);
       }
-      const expectedXp = computeXp(route, expectedLanding.overall);
-      if (entry.xpEarned !== expectedXp) fail(`${label}: XP was edited or does not match the route and landing.`);
+      if (raw.originalDestination !== route.destination) fail(`${label}: diversion does not start from the route destination.`);
+      if (ALTERNATES[route.destination] !== raw.alternateIata) fail(`${label}: diversion airport is not the route alternate.`);
+      if (entry.destination !== raw.alternateIata) fail(`${label}: diversion destination does not match the diversion data.`);
+      if (verified && telemetry && telemetry.destination !== raw.alternateIata) {
+        fail(`${label}: diversion destination does not match the telemetry receipt.`);
+      }
+      if (!isNonEmptyString(raw.divertedAt) || !Number.isFinite(Date.parse(raw.divertedAt))) fail(`${label}: diversion time is invalid.`);
+      diversion = { alternateIata: raw.alternateIata, originalDestination: raw.originalDestination, divertedAt: raw.divertedAt };
+    }
+    for (const key of ['airlineId', 'origin', 'destination', 'aircraftCode', 'flightNo', 'callsign', 'cargo', 'distanceNm', 'blockMinutes', 'cruiseAltFt']) {
+      if (key === 'destination' && diversion) continue;
+      if (entry[key] !== route[key]) fail(`${label}: ${key} does not match the route.`);
+    }
+    if (!diversion && entry.destination !== route.destination) fail(`${label}: destination does not match the route.`);
+    const airline = AIRLINES[route.airlineId];
+    if (!airline) fail(`${label}: route airline data is missing.`);
+
+    if (entry.tailNumber !== undefined) {
+      if (typeof entry.tailNumber !== 'string' || !/^[A-Z0-9][A-Z0-9-]{3,9}$/.test(entry.tailNumber)) {
+        fail(`${label}: tail number is invalid.`);
+      }
+      if (!entry.tailNumber.startsWith(tailPrefixFor(airline.country))) fail(`${label}: tail number does not match the airline country.`);
+    }
+    if (entry.approachType !== undefined && (typeof entry.approachType !== 'string' || !APPROACH_TYPES.has(entry.approachType))) {
+      fail(`${label}: approach type is invalid.`);
+    }
+    if (entry.flightTimes !== undefined) {
+      const raw = entry.flightTimes;
+      if (!telemetry) fail(`${label}: flight times need telemetry verification.`);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(`${label}: flight times are invalid.`);
+      for (const key of ['startedAt', 'takeoffAt', 'touchdownAt', 'rolloutAt']) {
+        if (raw[key] !== telemetry[key]) fail(`${label}: flight ${key} does not match the telemetry receipt.`);
+      }
+      const airborne = Math.round(Math.max(0, (Date.parse(telemetry.touchdownAt) - Date.parse(telemetry.takeoffAt)) / 60000) * 10) / 10;
+      const block = Math.round(Math.max(0, (Date.parse(telemetry.rolloutAt) - Date.parse(telemetry.startedAt)) / 60000) * 10) / 10;
+      if (raw.airborneMinutes !== airborne || raw.blockMinutes !== block) {
+        fail(`${label}: flight times do not match the telemetry receipt.`);
+      }
+    }
+
+    const logTime = Date.parse(entry.date);
+    const promotionsAfter = promotions.filter((promotion) => Date.parse(promotion.timestamp) >= logTime).length;
+    const rankIndex = pilot.rankIndex - promotionsAfter;
+    const rank = RANKS[rankIndex];
+    if (!Number.isInteger(rankIndex) || !rank) fail(`${label}: rank history does not match the pilot.`);
+
+    let fullPay = computePay(route, airline, aircraft, rank, expectedLanding.overall);
+    if (diversion) {
+      fullPay = {
+        ...fullPay,
+        basePay: roundTo(fullPay.basePay * DIVERSION_PAY_FACTOR, 5),
+        landingBonus: roundTo(fullPay.landingBonus * DIVERSION_PAY_FACTOR, 5),
+      };
+      fullPay.total = fullPay.basePay + fullPay.landingBonus - fullPay.reviewFee;
+    }
+    const expectedPay = manual
+      ? { ...fullPay, landingBonusRate: 0, landingBonus: 0, total: fullPay.basePay - fullPay.reviewFee }
+      : fullPay;
+    if (!isDeepStrictEqual(entry.pay, expectedPay)) {
+      fail(`${label}: pay breakdown was edited or does not match the route${manual ? '' : ' and landing'}.`);
+    }
+    const expectedXp = manual ? computeXp(route, 70) : computeXp(route, expectedLanding.overall);
+    if (entry.xpEarned !== expectedXp) {
+      fail(`${label}: XP was edited or does not match the route${manual ? '' : ' and landing'}.`);
+    }
+
+    const expectedPerDiem = perDiemFor(route, airline, aircraft);
+    if (entry.perDiem !== undefined) {
+      if (!isFiniteNumber(entry.perDiem) || entry.perDiem !== expectedPerDiem) {
+        fail(`${label}: per diem was edited or does not match the route.`);
+      }
+    }
+    const expectedPayloadBonus = payloadBonusFor(expectedPay.basePay, entry.payloadFactor ?? null);
+    if (entry.payloadBonus !== undefined) {
+      if (!isFiniteNumber(entry.payloadBonus) || entry.payloadBonus !== expectedPayloadBonus) {
+        fail(`${label}: payload bonus was edited or does not match the load.`);
+      }
     }
 
     // Match the sector pay and review fee ledger entries to this PIREP.
@@ -472,7 +880,8 @@ export function validateCareerEconomics(career, fail) {
     );
     if (flightMatches.length !== 1) fail(`${label}: sector pay ledger entry is missing or duplicated.`);
     const flightEntry = flightMatches[0];
-    if (flightEntry.amount !== entry.pay.basePay + entry.pay.landingBonus) {
+    const expectedSectorPay = entry.pay.basePay + entry.pay.landingBonus + (entry.perDiem ?? 0) + (entry.payloadBonus ?? 0);
+    if (flightEntry.amount !== expectedSectorPay) {
       fail(`${label}: sector pay ledger amount was edited.`);
     }
     usedLedgerIds.add(flightEntry.id);
@@ -538,8 +947,21 @@ export function validateCareerEconomics(career, fail) {
     trainingXp = trainingNames.length * 400;
     signingXp = signingCount * 500;
   }
-  const expectedXp = baseXp + trainingXp + signingXp + loggedXp;
+  const expectedXp = baseXp + trainingXp + signingXp + recurrentCount * RECURRENT_XP + loggedXp;
   if (pilot.xp !== expectedXp) fail('Pilot XP does not match the logbook and ledger.');
 }
 
-export default { CAREER_DATA, RANKS, gradeLanding, computePay, computeXp, validateCareerEconomics };
+export default {
+  CAREER_DATA,
+  RANKS,
+  crosswindComponents,
+  gradeLanding,
+  computeComfort,
+  computePay,
+  computeXp,
+  perDiemFor,
+  payloadBonusFor,
+  vrefForPayload,
+  monthlySalaryFor,
+  validateCareerEconomics,
+};

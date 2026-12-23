@@ -38,6 +38,7 @@ import {
   completeFlight,
   createCareer,
   createDemoCareer,
+  divertFlight,
   getRank,
   prepareCareerForStorage,
   roleTitleFor,
@@ -531,6 +532,22 @@ export default function App() {
     [career],
   );
 
+  const handleDivertFlight = useCallback(() => {
+    if (!career) return;
+    try {
+      const next = divertFlight(career);
+      setCareer(next);
+      setResult(null);
+      void cancelTelemetry()
+        .then((status) => setTelemetry(status))
+        .catch(() => undefined);
+      const alt = next.activeFlight?.destination ?? 'alternate';
+      toast(`Diverting to ${alt}. File a manual PIREP after landing; diversion pay is 80% of sector pay.`, 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not divert this sector.', 'error');
+    }
+  }, [career, toast]);
+
   const handleRestartTelemetry = useCallback(async () => {
     if (!career?.activeFlight) return;
     const active = career.activeFlight;
@@ -783,6 +800,7 @@ export default function App() {
               initialRouteId={pendingRouteId}
               onConsumeInitialRoute={consumeInitialRoute}
               onStartFlight={handleStartFlight}
+              onCareerChange={setCareer}
               onNavigate={navigate}
               onRefreshSimbrief={refreshSimbrief}
             />
@@ -794,6 +812,7 @@ export default function App() {
               result={result}
               telemetry={telemetry}
               onCompleteFlight={handleCompleteFlight}
+              onDivertFlight={handleDivertFlight}
               onRestartTelemetry={handleRestartTelemetry}
               onAbortFlight={handleAbortFlight}
               onFinishDebrief={handleFinishDebrief}
@@ -819,7 +838,7 @@ export default function App() {
             />
           )}
           {effectiveView === 'logbook' && <LogbookView career={career} onNavigate={navigate} />}
-          {effectiveView === 'finances' && <FinancesView career={career} />}
+          {effectiveView === 'finances' && <FinancesView career={career} onCareerChange={setCareer} />}
           {effectiveView === 'integrations' && (
             <IntegrationsView
               career={career}

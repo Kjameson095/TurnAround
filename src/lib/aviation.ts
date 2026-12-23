@@ -1,5 +1,10 @@
 import type {
   Aircraft,
+  Airline,
+  ApproachData,
+  ComfortResult,
+  FlightLog,
+  LandingContext,
   LandingMetrics,
   LandingResult,
   LandingSubscore,
@@ -211,7 +216,86 @@ export function gradeClass(overall: number): 'excellent' | 'good' | 'fair' | 'po
   return 'poor';
 }
 
-export function gradeLanding(metrics: LandingMetrics, aircraft: Aircraft): LandingResult {
+export function crosswindComponents(
+  windDirection: number | null,
+  windSpeedKt: number | null,
+  runwayHeading: number | null,
+): { crosswindKt: number; headwindKt: number } {
+  if (windDirection === null || windSpeedKt === null || runwayHeading === null || !windSpeedKt) {
+    return { crosswindKt: 0, headwindKt: 0 };
+  }
+  const angle = ((windDirection - runwayHeading) * Math.PI) / 180;
+  const crosswindKt = Math.round(Math.abs(windSpeedKt * Math.sin(angle)) * 10) / 10;
+  const headwindKt = Math.round(windSpeedKt * Math.cos(angle) * 10) / 10;
+  return { crosswindKt, headwindKt };
+}
+
+/** Extra landing score penalties from runway wind and a stable approach. Zero when data is absent. */
+function windPenaltyFor(context: LandingContext | null): { penalty: number; summary: string } {
+  if (!context || !context.wind || context.wind.speedKt === null || context.runwayHeading === null) {
+    return { penalty: 0, summary: '' };
+  }
+  const { crosswindKt, headwindKt } = crosswindComponents(
+    context.wind.direction,
+    context.wind.speedKt,
+    context.runwayHeading,
+  );
+  let penalty = 0;
+  const notes: string[] = [];
+  const tailwind = Math.max(0, -headwindKt);
+  if (tailwind > 5) {
+    const extra = Math.min(15, Math.round((tailwind - 5) * 1.5));
+    penalty += extra;
+    notes.push(`Tailwind ${Math.round(tailwind)} kt (-${extra})`);
+  }
+  if (crosswindKt > 15) {
+    const extra = Math.min(10, Math.round((crosswindKt - 15) * 0.5));
+    penalty += extra;
+    notes.push(`Crosswind ${Math.round(crosswindKt)} kt (-${extra})`);
+  }
+  const gustSpread = (context.wind.gustKt ?? context.wind.speedKt) - context.wind.speedKt;
+  if (gustSpread > 10 && crosswindKt > 8) {
+    penalty += 2;
+    notes.push(`Gust spread ${Math.round(gustSpread)} kt (-2)`);
+  }
+  penalty = Math.min(20, penalty);
+  return { penalty, summary: notes.join(' · ') };
+}
+
+function stabilityPenaltyFor(approach: ApproachData | null): { penalty: number; summary: string } {
+  if (!approach) return { penalty: 0, summary: '' };
+  let penalty = 0;
+  const notes: string[] = [];
+  if (!approach.gearDown) {
+    penalty += 10;
+    notes.push('Gear not down in the approach (-10)');
+  }
+  if (approach.flapsPercent < 50) {
+    penalty += 5;
+    notes.push('Flaps not set for landing (-5)');
+  }
+  if (approach.maxBankDeg > 15) {
+    penalty += 5;
+    notes.push(`Bank ${Math.round(approach.maxBankDeg)}° below 1,000 ft (-5)`);
+  }
+  if (!approach.landingLights) {
+    penalty += 3;
+    notes.push('Landing lights off (-3)');
+  }
+  if (approach.maxG > 1.35) {
+    penalty += 4;
+    notes.push(`Load ${approach.maxG.toFixed(1)} g (-4)`);
+  }
+  penalty = Math.min(20, penalty);
+  return { penalty, summary: notes.join(' · ') };
+}
+
+export function gradeLanding(
+  metrics: LandingMetrics,
+  aircraft: Aircraft,
+  context: LandingContext | null = null,
+  approach: ApproachData | null = null,
+): LandingResult {
   const fpm = metrics.fpm;
   const speedDev = Math.abs(metrics.speed - metrics.vref);
   const centerlineFt = Math.abs(metrics.centerlineFt);
@@ -225,6 +309,8 @@ export function gradeLanding(metrics: LandingMetrics, aircraft: Aircraft): Landi
   const rollScore = scoreLandingRoll(metrics.rollFt, aircraft.landingRollRef);
   const tdzScore = scoreTouchdownZone(tdz);
   const bouncePenalty = Math.min(30, bounces * 8);
+  const wind = windPenaltyFor(context);
+  const stability = stabilityPenaltyFor(approach);
 
   const subscores: LandingSubscore[] = [
     {
@@ -293,20 +379,85 @@ export function gradeLanding(metrics: LandingMetrics, aircraft: Aircraft): Landi
     centerScore * 0.2 +
     rollScore * 0.18 +
     tdzScore * 0.1;
-  const overall = Math.round(clamp(weighted - bouncePenalty, 0, 100));
+  const overall = Math.round(clamp(weighted - bouncePenalty - wind.penalty - stability.penalty, 0, 100));
   const { grade, label } = gradeFor(overall);
 
   const weakest = [...subscores].sort((a, b) => a.score - b.score)[0];
   let summary = 'A balanced arrival across every metric. Keep it consistent.';
-  if (bouncePenalty > 0) {
+  if (stability.penalty > 0) {
+    summary = `Unstable approach: ${stability.summary}.`;
+  } else if (bouncePenalty > 0) {
     summary = 'Bounces cost you points. Hold the flare and avoid taxiing back into the air.';
+  } else if (wind.penalty > 0) {
+    summary = `Conditions cost you points: ${wind.summary}.`;
   } else if (weakest && weakest.score < 85) {
     summary = `Focus next: ${weakest.label.toLowerCase()}. ${weakest.note}`;
   } else if (overall >= 93) {
     summary = 'Textbook arrival. Smooth, centred and on speed.';
   }
 
-  return { overall, grade, label, subscores, bouncePenalty, summary };
+  const result: LandingResult = { overall, grade, label, subscores, bouncePenalty, summary };
+  if (context) {
+    result.windPenalty = wind.penalty;
+    result.windSummary = wind.summary;
+  }
+  if (approach) {
+    result.stabilityPenalty = stability.penalty;
+    result.stabilitySummary = stability.summary;
+  }
+  return result;
+}
+
+/** Cabin comfort 0–100 from the landing and the approach. It is shown to the pilot, not used for pay. */
+export function computeComfort(
+  metrics: LandingMetrics,
+  aircraft: Aircraft,
+  approach: ApproachData | null = null,
+): ComfortResult {
+  let score = 100;
+  const notes: string[] = [];
+  const fpm = Math.abs(metrics.fpm);
+  if (fpm > 300) {
+    const d = Math.min(18, Math.round((fpm - 300) / 60) * 3);
+    score -= d;
+    notes.push(`${Math.round(fpm)} fpm touchdown (-${d})`);
+  } else if (fpm < 60) {
+    score -= 3;
+    notes.push('Very gentle touchdown, long float (-3)');
+  }
+  const speedDev = Math.abs(metrics.speed - metrics.vref);
+  if (speedDev > 10) {
+    score -= 5;
+    notes.push(`Speed ${Math.round(speedDev)} kt off Vref (-5)`);
+  }
+  const rollRatio = metrics.rollFt / aircraft.landingRollRef;
+  if (rollRatio > 1.25) {
+    score -= 6;
+    notes.push('Long landing roll (-6)');
+  }
+  if (metrics.bounces > 0) {
+    const d = Math.min(20, metrics.bounces * 8);
+    score -= d;
+    notes.push(`${metrics.bounces} bounce${metrics.bounces === 1 ? '' : 's'} (-${d})`);
+  }
+  if (metrics.centerlineFt > 15) {
+    score -= 4;
+    notes.push('Well off the centerline (-4)');
+  }
+  if (approach) {
+    if (approach.maxBankDeg > 10) {
+      score -= Math.min(10, Math.round((approach.maxBankDeg - 10) / 3) * 2);
+      notes.push(`Bank ${Math.round(approach.maxBankDeg)}° in the flare (-2 per 3°)`);
+    }
+    if (Math.abs(approach.maxG - 1) > 0.25) {
+      score -= 6;
+      notes.push(`Load ${approach.maxG.toFixed(1)} g (-6)`);
+    }
+  }
+  score = Math.round(clamp(score, 0, 100));
+  const label = score >= 95 ? 'Silk smooth' : score >= 85 ? 'Comfortable' : score >= 70 ? 'Noticeable' : 'Uncomfortable';
+  if (notes.length === 0) notes.push('No discomfort reported in the cabin.');
+  return { score, label, notes };
 }
 
 export function validateLandingMetrics(metrics: LandingMetrics): string | null {
@@ -379,6 +530,156 @@ export function computeXp(route: RouteDef, overall: number): number {
   const landingXp = Math.round(overall * 4);
   const butterBonus = overall >= 93 ? 150 : 0;
   return route.xpBase + landingXp + butterBonus;
+}
+
+/** Trip per diem by airline tier and block time. */
+export function perDiemFor(route: RouteDef, airline: Airline, aircraft: Aircraft): number {
+  const rate = airline.tier === 'regional' ? 65 : airline.tier === 'lcc' ? 85 : 110;
+  const hours = route.blockMinutes / 60;
+  return roundTo(rate * hours * (airline.cargo || aircraft.cargo ? 1.1 : 1), 5);
+}
+
+/** Extra pay for carrying a fuller load. Runs from 0 to 8% of base pay. */
+export function payloadBonusFor(basePay: number, payloadFactor: number | null | undefined): number {
+  if (payloadFactor === null || payloadFactor === undefined || !Number.isFinite(payloadFactor)) return 0;
+  return roundTo(basePay * 0.08 * clamp(payloadFactor, 0, 1), 5);
+}
+
+/** Heavier loads need a slightly faster approach speed. */
+export function vrefForPayload(aircraft: Aircraft, payloadFactor: number | null | undefined): number {
+  if (payloadFactor === null || payloadFactor === undefined || !Number.isFinite(payloadFactor)) return aircraft.vref;
+  if (payloadFactor >= 0.85) return aircraft.vref + 3;
+  if (payloadFactor <= 0.35) return aircraft.vref - 2;
+  return aircraft.vref;
+}
+
+/** Monthly base salary by airline tier and rank. */
+export function monthlySalaryFor(airline: Pick<Airline, 'tier' | 'cargo'>, rank: Pick<Rank, 'payMultiplier'>): number {
+  const base = airline.tier === 'regional' ? 2800 : airline.tier === 'lcc' ? 4200 : 6200;
+  const cargo = airline.cargo ? 1.05 : 1;
+  return roundTo(base * cargo * rank.payMultiplier, 100);
+}
+
+const TAIL_PREFIX: Record<string, string> = {
+  US: 'N',
+  GB: 'G',
+  CA: 'C',
+  AU: 'VH',
+  NZ: 'ZK',
+  DE: 'D',
+  FR: 'F',
+  NL: 'PH',
+  IE: 'EI',
+  ES: 'EC',
+  IT: 'I',
+  PT: 'CS',
+  BR: 'PR',
+  MX: 'XA',
+  CL: 'CC',
+  AR: 'LV',
+  CO: 'HK',
+  AE: 'A6',
+  QA: 'A7',
+  TR: 'TC',
+  IL: '4X',
+  EG: 'SU',
+  ZA: 'ZS',
+  KE: '5Y',
+  ET: 'ET',
+  IN: 'VT',
+  TH: 'HS',
+  MY: '9M',
+  SG: '9V',
+  ID: 'PK',
+  PH: 'RP',
+  CN: 'B',
+  JP: 'JA',
+  KR: 'HL',
+  SE: 'SE',
+  NO: 'LN',
+  DK: 'OY',
+  FI: 'OH',
+  PL: 'SP',
+  AT: 'OE',
+  CH: 'HB',
+  BE: 'OO',
+  GR: 'SX',
+  HU: 'HA',
+  CZ: 'OK',
+  IS: 'TF',
+  SA: 'HZ',
+  OM: 'A4',
+  HK: 'B-H',
+  TW: 'B-',
+};
+
+export function tailPrefixFor(country: string | undefined): string {
+  return (country && TAIL_PREFIX[country.toUpperCase()]) || 'N';
+}
+
+function seedHash(seed: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash;
+}
+
+/** A stable tail number for a sector. Same airline and seed always give the same registration. */
+export function tailNumberFor(country: string | undefined, seed: string): string {
+  const prefix = tailPrefixFor(country);
+  const hash = seedHash(seed);
+  const digits = String(1000 + (hash % 9000));
+  const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'];
+  const code = Array.from({ length: 4 }, (_, index) => {
+    const value = (hash >>> (index * 5)) & 31;
+    return letters[value % letters.length];
+  }).join('');
+  if (prefix === 'N') return `N${digits}`;
+  if (prefix.length === 1) return `${prefix}-${code}`;
+  return `${prefix}-${code.slice(0, 3)}`;
+}
+
+export interface LogbookTotals {
+  totalHours: number;
+  picHours: number;
+  dayHours: number;
+  nightHours: number;
+  crosswindLandings: number;
+  instrumentApproaches: number;
+  verifiedLandings: number;
+  manualLandings: number;
+}
+
+/** Derived pilot log totals. All sectors in TurnAround are flown by you as pilot flying. */
+export function logbookTotals(logs: FlightLog[]): LogbookTotals {
+  let dayHours = 0;
+  let nightHours = 0;
+  let crosswindLandings = 0;
+  let instrumentApproaches = 0;
+  let verifiedLandings = 0;
+  let manualLandings = 0;
+  for (const log of logs) {
+    const hours = log.blockMinutes / 60;
+    const origin = getAirport(log.origin);
+    const dest = getAirport(log.destination);
+    const lon = ((origin?.lon ?? 0) + (dest?.lon ?? origin?.lon ?? 0)) / 2;
+    const startMs = log.flightTimes?.takeoffAt ? Date.parse(log.flightTimes.takeoffAt) : Date.parse(log.date) - log.blockMinutes * 60000;
+    const midMs = (Number.isFinite(startMs) ? startMs : Date.now()) + (log.blockMinutes * 60000) / 2;
+    const utcHours = (((midMs / 3600000) % 24) + 24) % 24;
+    const localHours = (utcHours + lon / 15 + 24) % 24;
+    const night = localHours < 6 || localHours >= 20;
+    if (night) nightHours += hours;
+    else dayHours += hours;
+    if ((log.landingContext?.crosswindKt ?? 0) >= 10) crosswindLandings += 1;
+    const category = (log.landingContext?.flightCategory ?? '').toUpperCase();
+    if (['MVFR', 'IFR', 'LIFR'].includes(category) || (log.approachType && log.approachType !== 'Visual')) instrumentApproaches += 1;
+    if (log.telemetry?.verified && log.unverified !== true) verifiedLandings += 1;
+    else if (log.unverified === true) manualLandings += 1;
+  }
+  const totalHours = logs.reduce((sum, log) => sum + log.blockMinutes / 60, 0);
+  return { totalHours, picHours: totalHours, dayHours, nightHours, crosswindLandings, instrumentApproaches, verifiedLandings, manualLandings };
 }
 
 export function routeTier(route: RouteDef, overall: number): 'elite' | 'standard' | 'review' {

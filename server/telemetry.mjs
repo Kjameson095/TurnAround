@@ -37,6 +37,14 @@ const SIM_VARIABLES = [
   ['PLANE TOUCHDOWN LATITUDE', 'Radians', 'FLOAT64'],
   ['PLANE TOUCHDOWN LONGITUDE', 'Radians', 'FLOAT64'],
   ['PLANE TOUCHDOWN HEADING DEGREES TRUE', 'degrees', 'FLOAT64'],
+  ['PLANE BANK DEGREES', 'degrees', 'FLOAT64'],
+  ['G FORCE', 'G units', 'FLOAT64'],
+  ['FLAPS HANDLE PERCENT', 'percent', 'FLOAT64'],
+  ['SPOILERS HANDLE POSITION', 'percent', 'FLOAT64'],
+  ['GEAR HANDLE POSITION', 'Bool', 'INT32'],
+  ['LIGHT LANDING', 'Bool', 'INT32'],
+  ['AMBIENT WIND DIRECTION', 'degrees', 'FLOAT64'],
+  ['AMBIENT WIND VELOCITY', 'knots', 'FLOAT64'],
 ];
 
 function errorMessage(error) {
@@ -321,6 +329,14 @@ export class TelemetryManager {
         const tdLatRad = data.readFloat64();
         const tdLonRad = data.readFloat64();
         const tdHeading = data.readFloat64();
+        const bankDeg = data.readFloat64();
+        const gForce = data.readFloat64();
+        const flapsPercent = data.readFloat64();
+        const spoilersPercent = data.readFloat64();
+        const gearDown = data.readInt32() !== 0;
+        const landingLights = data.readInt32() !== 0;
+        const windDirection = data.readFloat64();
+        const windSpeedKt = data.readFloat64();
         this.tracker.sample({
           t: this.now(),
           lat,
@@ -335,6 +351,14 @@ export class TelemetryManager {
           tdLatDeg: Number.isFinite(tdLatRad) ? radToDeg(tdLatRad) : null,
           tdLonDeg: Number.isFinite(tdLonRad) ? radToDeg(tdLonRad) : null,
           tdHeading: Number.isFinite(tdHeading) ? tdHeading : null,
+          bankDeg,
+          gForce,
+          flapsPercent,
+          spoilersPercent,
+          gearDown,
+          landingLights,
+          windDirection: Number.isFinite(windDirection) ? windDirection : null,
+          windSpeedKt: Number.isFinite(windSpeedKt) ? windSpeedKt : null,
         });
       } catch (error) {
         this.error = `Telemetry data could not be read: ${errorMessage(error)}`;

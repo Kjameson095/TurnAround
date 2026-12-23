@@ -116,6 +116,8 @@ export type LedgerType =
   | 'signing'
   | 'promotion'
   | 'fee'
+  | 'salary'
+  | 'recurrent'
   | 'other';
 
 export interface LedgerEntry {
@@ -152,6 +154,88 @@ export interface LandingResult {
   subscores: LandingSubscore[];
   bouncePenalty: number;
   summary: string;
+  windPenalty?: number;
+  windSummary?: string;
+  stabilityPenalty?: number;
+  stabilitySummary?: string;
+}
+
+export interface ApproachData {
+  stable: boolean;
+  gearDown: boolean;
+  flapsPercent: number;
+  spoilersPercent: number;
+  landingLights: boolean;
+  maxBankDeg: number;
+  maxG: number;
+}
+
+export interface LandingWind {
+  direction: number | null;
+  speedKt: number | null;
+  gustKt: number | null;
+}
+
+export interface LandingContext {
+  runwayIdent: string | null;
+  runwayHeading: number | null;
+  runwayLengthFt: number | null;
+  wind: LandingWind | null;
+  crosswindKt: number;
+  headwindKt: number;
+  flightCategory: string | null;
+}
+
+export interface ComfortResult {
+  score: number;
+  label: string;
+  notes: string[];
+}
+
+export interface FlightTimes {
+  startedAt: string;
+  takeoffAt: string | null;
+  touchdownAt: string | null;
+  rolloutAt: string | null;
+  airborneMinutes: number | null;
+  blockMinutes: number;
+}
+
+export interface Diversion {
+  alternateIata: string;
+  originalDestination: string;
+  divertedAt: string;
+}
+
+export interface RosterSector {
+  routeId: string;
+  flightNo: string;
+  origin: string;
+  destination: string;
+  blockMinutes: number;
+  aircraftCode: string;
+  reportTime: string;
+}
+
+export interface RosterDay {
+  date: string;
+  kind: 'flight' | 'reserve' | 'off';
+  reportTime: string | null;
+  sectors: RosterSector[];
+  note: string;
+}
+
+export interface RosterBidLine {
+  id: 'A' | 'B' | 'C';
+  name: string;
+  pattern: string;
+  days: RosterDay[];
+}
+
+export interface RosterBid {
+  weekStart: string;
+  lineId: 'A' | 'B' | 'C';
+  bidAt: string;
 }
 
 export interface PayBreakdown {
@@ -188,6 +272,15 @@ export interface FlightLog {
   simbriefPlan?: SimBriefPlan | null;
   telemetry?: TelemetryVerification | null;
   unverified?: boolean;
+  landingContext?: LandingContext;
+  comfort?: ComfortResult;
+  flightTimes?: FlightTimes;
+  tailNumber?: string;
+  perDiem?: number;
+  payloadBonus?: number;
+  payloadFactor?: number;
+  approachType?: string;
+  diversion?: Diversion;
 }
 
 export interface ActiveFlight {
@@ -209,6 +302,13 @@ export interface ActiveFlight {
   conditions: string | null;
   simbriefUsed: boolean;
   simbriefPlan?: SimBriefPlan | null;
+  tailNumber?: string;
+  arrivalWind?: LandingWind | null;
+  flightCategory?: string | null;
+  payloadFactor?: number | null;
+  delayMinutes?: number;
+  delayReason?: string | null;
+  diversion?: Diversion | null;
 }
 
 export interface CareerState {
@@ -217,6 +317,7 @@ export interface CareerState {
   log: FlightLog[];
   ledger: LedgerEntry[];
   activeFlight: ActiveFlight | null;
+  roster?: RosterBid | null;
 }
 
 export interface IntegrationSettings {
@@ -419,6 +520,8 @@ export interface TelemetryMetrics {
 export interface TelemetryVerification {
   verified: true;
   source: 'simconnect';
+  approach?: ApproachData;
+  wind?: LandingWind;
   sessionId: string;
   flightId: string;
   logId: string;

@@ -29,12 +29,13 @@ import {
   formatDate,
   formatDuration,
   formatHours,
+  formatHoursMinutes,
   formatMoney,
   formatShortDate,
   formatUtcDate,
   xpProgressInLevel,
 } from '../lib/aviation';
-import { getRank, landingAverage, nextRankInfo } from '../lib/career';
+import { currencyStatus, dutyStatus, getRank, landingAverage, nextRankInfo } from '../lib/career';
 import { planMatchesRoute } from '../lib/weather';
 import { AirlineMark, EmptyState, GradeBadge, PageHeader, ProgressRing } from '../components/ui';
 
@@ -70,6 +71,10 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCar
   const firstName = pilot.name.trim().split(/\s+/)[0] || 'Captain';
   const xpInfo = xpProgressInLevel(pilot.xp);
   const hasRatings = pilot.ratingIds.length > 0;
+  const nowIso = new Date().toISOString();
+  const duty = dutyStatus(career.log, nowIso);
+  const currency = currencyStatus(career, nowIso);
+  const baseDelay = activeFlight?.delayMinutes ?? 0;
 
   const suggested = useMemo(() => {
     if (!airline) return null;
@@ -135,6 +140,28 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCar
           </span>
         </button>
       )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, marginBottom: 18 }}>
+        <section className="card card--pad">
+          <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Duty and rest</div>
+          <strong style={{ display: 'block', marginTop: 8 }}>
+            {duty.dutyUsedMinutes > 0
+              ? `Duty ${formatHoursMinutes(duty.dutyUsedMinutes / 60)} of ${duty.maxDutyMinutes / 60} h · ${duty.sectors}/${duty.maxSectors} sectors`
+              : `Rest complete · max ${duty.maxDutyMinutes / 60} h duty`}
+          </strong>
+          <small className="mono">
+            {duty.restUntil ? `Next duty period after ${formatDate(duty.restUntil, true)}` : 'Ready for a new duty period'}
+            {baseDelay > 0 && activeFlight ? ` · Delay ${baseDelay} min` : ''}
+          </small>
+        </section>
+        <section className="card card--pad">
+          <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Landing currency</div>
+          <strong style={{ display: 'block', marginTop: 8 }}>
+            {currency.current ? 'Current' : 'Not current — recurrent training needed'}
+          </strong>
+          <small className="mono">{currency.detail}</small>
+        </section>
+      </div>
 
       <div className="ov-hero">
         <section className="card card--dark ov-rank">

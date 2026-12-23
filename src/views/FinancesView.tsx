@@ -13,11 +13,13 @@ import type { CareerState, LedgerEntry, LedgerType } from '../types';
 import { getAirline } from '../data/airlines';
 import { RANKS } from '../data/ranks';
 import { formatDate, formatMoney, formatSignedMoney } from '../lib/aviation';
-import { getRank } from '../lib/career';
+import { claimMonthlySalary, getRank, nextSalaryAvailableAt } from '../lib/career';
+import { monthlySalaryFor } from '../lib/aviation';
 import { PageHeader } from '../components/ui';
 
 interface FinancesViewProps {
   career: CareerState;
+  onCareerChange: (state: CareerState) => void;
 }
 
 type LedgerFilter = 'all' | 'in' | 'out';
@@ -29,6 +31,8 @@ const LEDGER_META: Record<LedgerType, { label: string; tone: 'neutral' | 'good' 
   signing: { label: 'Signing bonus', tone: 'brand' },
   promotion: { label: 'Promotion', tone: 'brand' },
   fee: { label: 'Review fee', tone: 'bad' },
+  salary: { label: 'Salary', tone: 'good' },
+  recurrent: { label: 'Recurrent check', tone: 'neutral' },
   other: { label: 'Other', tone: 'neutral' },
 };
 
@@ -41,24 +45,39 @@ function sumEntries(entries: LedgerEntry[], predicate: (entry: LedgerEntry) => b
   return entries.filter(predicate).reduce((sum, entry) => sum + entry.amount, 0);
 }
 
-export function FinancesView({ career }: FinancesViewProps) {
+export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
   const pilot = career.pilot;
   const airline = getAirline(pilot.employerId);
   const rank = getRank(pilot.rankIndex);
   const ledger = career.ledger;
   const [filter, setFilter] = useState<LedgerFilter>('all');
   const [visibleCount, setVisibleCount] = useState(12);
+  const [salaryError, setSalaryError] = useState<string | null>(null);
+  const nextSalaryAt = nextSalaryAvailableAt(career);
+  const canClaimSalary = Boolean(airline) && (!nextSalaryAt || Date.now() >= Date.parse(nextSalaryAt) - 1000);
+  const salaryAmount = airline ? monthlySalaryFor(airline, rank) : 0;
+
+  function handleClaimSalary() {
+    try {
+      setSalaryError(null);
+      onCareerChange(claimMonthlySalary(career));
+    } catch (error) {
+      setSalaryError(error instanceof Error ? error.message : 'Could not claim salary.');
+    }
+  }
 
   const totals = useMemo(() => {
     const opening = sumEntries(ledger, (entry) => entry.type === 'opening');
     const flightPay = sumEntries(ledger, (entry) => entry.type === 'flight');
     const signing = sumEntries(ledger, (entry) => entry.type === 'signing');
     const promotion = sumEntries(ledger, (entry) => entry.type === 'promotion');
+    const salary = sumEntries(ledger, (entry) => entry.type === 'salary');
     const training = Math.abs(sumEntries(ledger, (entry) => entry.type === 'training'));
+    const recurrent = Math.abs(sumEntries(ledger, (entry) => entry.type === 'recurrent'));
     const fees = Math.abs(sumEntries(ledger, (entry) => entry.type === 'fee'));
-    const income = opening + flightPay + signing + promotion;
-    const spent = training + fees;
-    return { opening, flightPay, signing, promotion, training, fees, income, spent };
+    const income = opening + flightPay + signing + promotion + salary;
+    const spent = training + recurrent + fees;
+    return { opening, flightPay, signing, promotion, salary, training, recurrent, fees, income, spent };
   }, [ledger]);
 
   const withBalance = useMemo<BalanceRow[]>(() => {
@@ -90,17 +109,19 @@ export function FinancesView({ career }: FinancesViewProps) {
     return { base, bonus, total };
   }, [career.log]);
 
-  const incomeMax = Math.max(totals.opening, totals.flightPay, totals.signing, totals.promotion, 1);
-  const expenseMax = Math.max(totals.training, totals.fees, 1);
+  const incomeMax = Math.max(totals.opening, totals.flightPay, totals.signing, totals.promotion, totals.salary, 1);
+  const expenseMax = Math.max(totals.training, totals.recurrent, totals.fees, 1);
 
   const incomeRows = [
     { label: 'Opening funds & advances', value: totals.opening, tone: 'neutral' as const },
-    { label: 'Sector pay & landing bonuses', value: totals.flightPay, tone: 'good' as const },
+    { label: 'Sector pay, per diem & bonuses', value: totals.flightPay, tone: 'good' as const },
+    { label: 'Monthly salary', value: totals.salary, tone: 'good' as const },
     { label: 'Signing bonuses', value: totals.signing, tone: 'brand' as const },
     { label: 'Promotion bonuses', value: totals.promotion, tone: 'gold' as const },
   ];
   const expenseRows = [
     { label: 'Type ratings & training', value: totals.training, tone: 'neutral' as const },
+    { label: 'Recurrent line checks', value: totals.recurrent, tone: 'neutral' as const },
     { label: 'Landing review fees', value: totals.fees, tone: 'bad' as const },
   ];
 
@@ -164,6 +185,19 @@ export function FinancesView({ career }: FinancesViewProps) {
             <span className="fin-stat__label">Landing review fees</span>
             <strong>{formatMoney(totals.fees)}</strong>
             <small>{totals.fees === 0 ? 'No unsatisfactory arrivals' : `${formatMoney(2000)} per grade below 60`}</small>
+          </div>
+          <div className="card fin-stat">
+            <span className="fin-stat__icon"><Landmark size={17} /></span>
+            <span className="fin-stat__label">Monthly salary</span>
+            <strong>{airline ? formatMoney(salaryAmount) : '—'}</strong>
+            {airline ? (
+              <button type="button" className="btn btn--sm btn--primary" disabled={!canClaimSalary} onClick={handleClaimSalary}>
+                {canClaimSalary ? `Collect ${formatMoney(salaryAmount)}` : `Next on ${nextSalaryAt?.slice(0, 10)}`}
+              </button>
+            ) : (
+              <small>Sign an airline contract to earn a monthly salary</small>
+            )}
+            {salaryError && <small className="text-bad">{salaryError}</small>}
           </div>
         </div>
       </div>
@@ -253,6 +287,13 @@ export function FinancesView({ career }: FinancesViewProps) {
               <div>
                 <strong>Review fee</strong>
                 <p>Any landing graded below 60 triggers a $2,000 landing review fee, taken from the same sector’s pay.</p>
+              </div>
+            </li>
+            <li>
+              <span className="rule-list__icon"><Wallet size={15} /></span>
+              <div>
+                <strong>Per diem, payload &amp; salary</strong>
+                <p>Trip per diem pays $65/h at regionals, $85/h at low-cost carriers and $110/h at majors (cargo adds 10%). Carrying a fuller SimBrief load adds up to 8% of base pay. Claim a monthly salary once every 30 days while employed.</p>
               </div>
             </li>
             <li>

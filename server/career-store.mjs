@@ -68,6 +68,14 @@ export function validateCareer(career, receipts) {
   if (career.activeFlight !== null && career.activeFlight !== undefined && !isObject(career.activeFlight)) {
     fail('Career active sector is invalid.');
   }
+  if (career.roster !== null && career.roster !== undefined) {
+    const roster = career.roster;
+    if (!isObject(roster) || !['A', 'B', 'C'].includes(roster.lineId)) fail('Roster bid is invalid.');
+    if (typeof roster.weekStart !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(roster.weekStart)) fail('Roster week is invalid.');
+    const weekStart = Date.parse(`${roster.weekStart}T00:00:00.000Z`);
+    if (!Number.isFinite(weekStart) || new Date(weekStart).getUTCDay() !== 1) fail('Roster week must start on a Monday.');
+    if (typeof roster.bidAt !== 'string' || !Number.isFinite(Date.parse(roster.bidAt))) fail('Roster bid time is invalid.');
+  }
   if (!receipts || typeof receipts.verify !== 'function') {
     throw new Error('Receipt verification is not configured.');
   }

@@ -22,16 +22,34 @@ import { AIRCRAFT, RATINGS_BY_ID, TYPE_RATINGS } from '../data/fleet';
 import { getAirlineRoutes, getRoute } from '../data/networks';
 import { RANKS, TIER_VALUE } from '../data/ranks';
 import {
+  computeComfort,
   computePay,
   computeXp,
+  crosswindComponents,
   formatMoney,
   getAlternateIata,
   gradeLanding,
+  monthlySalaryFor,
+  payloadBonusFor,
+  perDiemFor,
   roundTo,
+  tailNumberFor,
   validateLandingMetrics,
+  vrefForPayload,
 } from './aviation';
+import type { LandingContext, LandingWind } from '../types';
+import { rosterWeekStart } from './roster';
 
 export const STATE_VERSION = 1;
+export const DUTY_LIMIT_MINUTES = 12 * 60;
+export const REST_MINIMUM_MINUTES = 10 * 60;
+export const MAX_SECTORS_PER_DUTY = 6;
+export const RECURRENT_COST = 2500;
+export const RECURRENT_XP = 200;
+export const CURRENCY_DAYS = 90;
+export const CURRENCY_LANDINGS = 3;
+export const SALARY_INTERVAL_DAYS = 30;
+export const DIVERSION_PAY_FACTOR = 0.8;
 
 export function uid(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 10);
@@ -344,6 +362,145 @@ export interface FlightIntel {
   conditions?: string | null;
   simbriefUsed?: boolean;
   simbriefPlan?: SimBriefPlan | null;
+  arrivalWind?: LandingWind | null;
+  flightCategory?: string | null;
+}
+
+export interface DutyStatus {
+  dutyUsedMinutes: number;
+  projectedMinutes: number;
+  maxDutyMinutes: number;
+  sectors: number;
+  maxSectors: number;
+  restUntil: string | null;
+  canStart: boolean;
+  reason: string | null;
+}
+
+export interface CurrencyStatus {
+  current: boolean;
+  landingsLast90: number;
+  required: number;
+  graceUntil: string | null;
+  detail: string;
+}
+
+function logStartMs(log: FlightLog): number {
+  if (log.flightTimes?.startedAt) return Date.parse(log.flightTimes.startedAt);
+  return Date.parse(log.date) - log.blockMinutes * 60000;
+}
+
+function logEndMs(log: FlightLog): number {
+  if (log.flightTimes?.rolloutAt) return Date.parse(log.flightTimes.rolloutAt);
+  return Date.parse(log.date);
+}
+
+/** Flight duty and rest check based on the pilot's log times. */
+export function dutyStatus(logs: FlightLog[], nowIso: string, pendingBlockMinutes = 0, delayMinutes = 0): DutyStatus {
+  const now = Date.parse(nowIso);
+  const sorted = [...logs]
+    .filter((log) => Number.isFinite(logStartMs(log)) && Number.isFinite(logEndMs(log)))
+    .sort((a, b) => logStartMs(a) - logStartMs(b));
+  const past = sorted.filter((log) => logEndMs(log) <= now);
+  const last = past[past.length - 1];
+  const restUntilMs = last ? logEndMs(last) + REST_MINIMUM_MINUTES * 60000 : now;
+  const onRest = last ? now < restUntilMs : false;
+  let dutyStart = now;
+  let sectors = 0;
+  if (last && onRest) {
+    // Walk back to the first flight of the current duty period (no 10 h rest inside it).
+    dutyStart = logStartMs(last);
+    sectors = 1;
+    for (let index = past.length - 2; index >= 0; index -= 1) {
+      const gapMinutes = (logStartMs(past[index + 1]) - logEndMs(past[index])) / 60000;
+      if (gapMinutes >= REST_MINIMUM_MINUTES) break;
+      dutyStart = Math.min(dutyStart, logStartMs(past[index]));
+      sectors += 1;
+    }
+  }
+  const dutyUsedMinutes = onRest ? Math.round((now - dutyStart) / 60000) : 0;
+  const projectedMinutes =
+    (onRest ? (now - dutyStart) / 60000 : 0) + Math.max(0, delayMinutes) + Math.max(0, pendingBlockMinutes);
+  let reason: string | null = null;
+  if (pendingBlockMinutes > 0) {
+    if (onRest && sectors >= MAX_SECTORS_PER_DUTY) {
+      reason = `Duty limit reached: ${sectors} of ${MAX_SECTORS_PER_DUTY} sectors flown in this duty period. Rest 10 hours before the next sector.`;
+    } else if (projectedMinutes > DUTY_LIMIT_MINUTES) {
+      reason = `Flight duty limit reached: this sector would make ${(projectedMinutes / 60).toFixed(1)} h of duty, above the ${DUTY_LIMIT_MINUTES / 60} h limit. Rest 10 hours before the next duty period.`;
+    }
+  }
+  return {
+    dutyUsedMinutes,
+    projectedMinutes: Math.round(projectedMinutes),
+    maxDutyMinutes: DUTY_LIMIT_MINUTES,
+    sectors,
+    maxSectors: MAX_SECTORS_PER_DUTY,
+    restUntil: onRest && last ? new Date(restUntilMs).toISOString() : null,
+    canStart: reason === null,
+    reason,
+  };
+}
+
+/** Landing currency: 3 counted landings in the last 90 days, with a 90-day grace period after hire or a recurrent check. */
+export function currencyStatus(career: CareerState, nowIso: string): CurrencyStatus {
+  const { pilot, log: logs, ledger } = career;
+  const now = Date.parse(nowIso);
+  const windowStart = now - CURRENCY_DAYS * 86400000;
+  const landingsLast90 = logs.filter((log) => {
+    if (log.unverified === true || log.telemetry === null) return false;
+    const time = Date.parse(log.date);
+    return Number.isFinite(time) && time >= windowStart && time <= now;
+  }).length;
+  const lastRecurrent = ledger
+    .filter((entry) => entry.type === 'recurrent' && Number.isFinite(Date.parse(entry.timestamp)))
+    .map((entry) => entry.timestamp)
+    .sort()
+    .pop();
+  const baseTimes = [pilot.createdAt, pilot.hiredAt ?? pilot.createdAt, lastRecurrent].filter(
+    (value): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value)),
+  );
+  const baseline = baseTimes.reduce((latest, value) => Math.max(latest, Date.parse(value)), 0);
+  const graceUntilMs = baseline + CURRENCY_DAYS * 86400000;
+  const inGrace = now < graceUntilMs;
+  const current = landingsLast90 >= CURRENCY_LANDINGS || inGrace;
+  const detail = current
+    ? inGrace && landingsLast90 < CURRENCY_LANDINGS
+      ? `In initial currency grace until ${new Date(graceUntilMs).toISOString().slice(0, 10)} (${landingsLast90} of ${CURRENCY_LANDINGS} landings in 90 days)`
+      : `${landingsLast90} landings in the last 90 days`
+    : `Landing currency lapsed: ${landingsLast90} of ${CURRENCY_LANDINGS} landings in 90 days. Complete recurrent training in the Academy.`;
+  return {
+    current,
+    landingsLast90,
+    required: CURRENCY_LANDINGS,
+    graceUntil: inGrace ? new Date(graceUntilMs).toISOString() : null,
+    detail,
+  };
+}
+
+function delayFor(routeId: string, conditions: string | null, nowMs: number): { minutes: number; reason: string | null } {
+  let hash = 2166136261;
+  const seed = `${routeId}|${new Date(nowMs).toISOString().slice(0, 10)}`;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  if (hash % 100 < 45) return { minutes: 0, reason: null };
+  const badWeather = conditions ? /IFR|LIFR/i.test(conditions) : false;
+  const reasons = badWeather
+    ? ['Weather holding', 'Flow control into arrival', 'Low visibility arrival spacing']
+    : ['ATC flow control', 'Late inbound aircraft', 'Gate hold', 'Holding pattern for arrival spacing'];
+  return { minutes: 10 + (hash % 36), reason: reasons[hash % reasons.length] };
+}
+
+function payloadFactorFor(aircraft: { seats: number; payloadT: number }, plan: SimBriefPlan | null | undefined): number | null {
+  if (!plan) return null;
+  const raw = plan.cargoKg && plan.cargoKg > 0 && aircraft.payloadT > 0
+    ? plan.cargoKg / (aircraft.payloadT * 1000)
+    : plan.passengers && plan.passengers > 0 && aircraft.seats > 0
+      ? plan.passengers / aircraft.seats
+      : null;
+  if (raw === null || !Number.isFinite(raw)) return null;
+  return Math.round(Math.max(0, Math.min(1, raw)) * 100) / 100;
 }
 
 export function startFlight(state: CareerState, routeId: string, intel: FlightIntel = {}): CareerState {
@@ -351,9 +508,20 @@ export function startFlight(state: CareerState, routeId: string, intel: FlightIn
   if (!route) throw new Error('That route is no longer in the schedule.');
   const check = canFlyRoute(state, route);
   if (!check.ok) throw new Error(check.reason ?? 'You cannot fly this sector.');
+  const nowIso = new Date().toISOString();
+  if (state.pilot.employerId) {
+    const currency = currencyStatus(state, nowIso);
+    if (!currency.current) throw new Error(`${currency.detail} You cannot start a sector until you are current again.`);
+  }
+  const airline = getAirline(route.airlineId);
+  const aircraft = AIRCRAFT[route.aircraftCode];
+  const delay = delayFor(route.id, intel.conditions ?? null, Date.parse(nowIso));
+  const duty = dutyStatus(state.log, nowIso, route.blockMinutes, delay.minutes);
+  if (!duty.canStart) throw new Error(duty.reason ?? 'Duty limit reached.');
   const next = structuredClone(state);
+  const flightId = uid('flt');
   const active: ActiveFlight = {
-    id: uid('flt'),
+    id: flightId,
     routeId: route.id,
     flightNo: route.flightNo,
     callsign: route.callsign,
@@ -366,13 +534,40 @@ export function startFlight(state: CareerState, routeId: string, intel: FlightIn
     distanceNm: route.distanceNm,
     blockMinutes: route.blockMinutes,
     cruiseAltFt: route.cruiseAltFt,
-    startedAt: new Date().toISOString(),
+    startedAt: nowIso,
     weatherSource: intel.weatherSource ?? null,
     conditions: intel.conditions ?? null,
     simbriefUsed: intel.simbriefUsed ?? false,
     simbriefPlan: intel.simbriefPlan ? structuredClone(intel.simbriefPlan) : null,
+    tailNumber: tailNumberFor(airline?.country, flightId),
+    arrivalWind: intel.arrivalWind ?? null,
+    flightCategory: intel.flightCategory ?? null,
+    payloadFactor: payloadFactorFor(aircraft, intel.simbriefPlan),
+    delayMinutes: delay.minutes,
+    delayReason: delay.reason,
+    diversion: null,
   };
   next.activeFlight = active;
+  return next;
+}
+
+export function divertFlight(state: CareerState): CareerState {
+  if (!state.activeFlight) throw new Error('There is no active flight to divert.');
+  if (state.activeFlight.diversion) throw new Error('This sector is already diverting.');
+  const alternate = state.activeFlight.alternateIata;
+  if (!alternate || alternate === state.activeFlight.destination) throw new Error('This sector has no alternate airport.');
+  const next = structuredClone(state);
+  const active = next.activeFlight!;
+  const originalDestination = active.destination;
+  active.diversion = { alternateIata: alternate, originalDestination, divertedAt: new Date().toISOString() };
+  active.destination = alternate;
+  active.alternateIata = originalDestination;
+  return next;
+}
+
+export function bidRoster(state: CareerState, lineId: 'A' | 'B' | 'C', nowIso = new Date().toISOString()): CareerState {
+  const next = structuredClone(state);
+  next.roster = { weekStart: rosterWeekStart(nowIso), lineId, bidAt: nowIso };
   return next;
 }
 
@@ -474,8 +669,40 @@ export function completeFlight(
   const verified = telemetry !== null;
   const next = structuredClone(state);
   const rankBefore = getRank(next.pilot.rankIndex);
-  const landing = gradeLanding(cleanMetrics, aircraft);
-  const basePay = computePay(route, airline, aircraft, rankBefore, landing.overall);
+  const now = new Date().toISOString();
+  const hoursFlown = route.blockMinutes / 60;
+  const expectedVref = vrefForPayload(aircraft, active.payloadFactor ?? null);
+  cleanMetrics.vref = expectedVref;
+
+  const telemetryRunway = telemetry?.runway ?? null;
+  // Verified flights use the wind signed in the telemetry receipt. The briefing wind is
+  // only used for manual PIREPs, where it cannot be trusted by the server.
+  const wind: LandingWind | null = telemetry ? (telemetry.wind ?? null) : (active.arrivalWind ?? null);
+  const hasContext = Boolean(telemetryRunway || wind || active.flightCategory);
+  const components = crosswindComponents(wind?.direction ?? null, wind?.speedKt ?? null, telemetryRunway?.heading ?? null);
+  const landingContext: LandingContext | null = hasContext
+    ? {
+        runwayIdent: telemetryRunway?.ident ?? null,
+        runwayHeading: telemetryRunway?.heading ?? null,
+        runwayLengthFt: telemetryRunway?.lengthFt ?? null,
+        wind: wind ? { direction: wind.direction, speedKt: wind.speedKt, gustKt: wind.gustKt } : null,
+        crosswindKt: components.crosswindKt,
+        headwindKt: components.headwindKt,
+        flightCategory: active.flightCategory ?? null,
+      }
+    : null;
+  const approach = telemetry?.approach ?? null;
+  const landing = gradeLanding(cleanMetrics, aircraft, landingContext, approach);
+  let basePay = computePay(route, airline, aircraft, rankBefore, landing.overall);
+  const diversion = active.diversion ?? null;
+  if (diversion) {
+    basePay = {
+      ...basePay,
+      basePay: roundTo(basePay.basePay * DIVERSION_PAY_FACTOR, 5),
+      landingBonus: roundTo(basePay.landingBonus * DIVERSION_PAY_FACTOR, 5),
+    };
+    basePay.total = basePay.basePay + basePay.landingBonus - basePay.reviewFee;
+  }
   // Unverified manual PIREPs are a fallback only: base sector pay, no landing bonus,
   // capped XP, and the landing does not count toward the pilot's landing average.
   const pay: PayBreakdown = verified
@@ -487,8 +714,22 @@ export function completeFlight(
         total: basePay.basePay - basePay.reviewFee,
       };
   const xpEarned = verified ? computeXp(route, landing.overall) : computeXp(route, 70);
-  const now = new Date().toISOString();
-  const hoursFlown = route.blockMinutes / 60;
+  const perDiem = perDiemFor(route, airline, aircraft);
+  const payloadFactor = typeof active.payloadFactor === 'number' ? active.payloadFactor : null;
+  const payloadBonus = payloadBonusFor(pay.basePay, payloadFactor);
+  const comfort = computeComfort(cleanMetrics, aircraft, approach);
+  const flightTimes = telemetry
+    ? {
+        startedAt: telemetry.startedAt,
+        takeoffAt: telemetry.takeoffAt,
+        touchdownAt: telemetry.touchdownAt,
+        rolloutAt: telemetry.rolloutAt,
+        airborneMinutes: Math.round(Math.max(0, (Date.parse(telemetry.touchdownAt) - Date.parse(telemetry.takeoffAt)) / 60000) * 10) / 10,
+        blockMinutes: Math.round(Math.max(0, (Date.parse(telemetry.rolloutAt) - Date.parse(telemetry.startedAt)) / 60000) * 10) / 10,
+      }
+    : null;
+  const category = (active.flightCategory ?? '').toUpperCase();
+  const approachType = ['MVFR', 'IFR', 'LIFR'].includes(category) ? 'Instrument' : 'Visual';
 
   next.pilot.hours = Math.round((next.pilot.hours + hoursFlown) * 100) / 100;
   next.pilot.flights += 1;
@@ -524,6 +765,15 @@ export function completeFlight(
     simbriefPlan: active.simbriefPlan ?? null,
     telemetry: telemetry ? structuredClone(telemetry) : null,
     ...(verified ? {} : { unverified: true }),
+    tailNumber: active.tailNumber ?? tailNumberFor(airline.country, telemetry ? telemetry.logId : active.id),
+    perDiem,
+    payloadBonus,
+    ...(payloadFactor !== null ? { payloadFactor } : {}),
+    ...(landingContext ? { landingContext } : {}),
+    comfort,
+    ...(flightTimes ? { flightTimes } : {}),
+    approachType,
+    ...(diversion ? { diversion } : {}),
   };
 
   next.log.unshift(log);
@@ -531,7 +781,7 @@ export function completeFlight(
     next,
     'flight',
     `${active.flightNo} · ${active.origin} → ${active.destination} · Sector pay`,
-    pay.basePay + pay.landingBonus,
+    pay.basePay + pay.landingBonus + perDiem + payloadBonus,
     now,
   );
   if (pay.reviewFee > 0) {
@@ -542,6 +792,42 @@ export function completeFlight(
   const promoted = applyPromotions(next);
   const finalLog = promoted.state.log[0] ?? log;
   return { state: promoted.state, log: finalLog, landing, pay, promotions: promoted.promotions };
+}
+
+// ───────────────────────────── Currency, salary and roster actions ─────────────────────────────
+
+export function completeRecurrentTraining(state: CareerState, nowIso = new Date().toISOString()): CareerState {
+  if (!state.pilot.employerId) throw new Error('Recurrent training is for line pilots with an airline. Earn a type rating and sign a contract first.');
+  if (state.pilot.balance < RECURRENT_COST) {
+    throw new Error(`Recurrent training costs ${formatMoney(RECURRENT_COST)}; your balance is ${formatMoney(state.pilot.balance)}.`);
+  }
+  const next = structuredClone(state);
+  addLedger(next, 'recurrent', 'Recurrent training — Line check', -RECURRENT_COST, nowIso);
+  next.pilot.xp += RECURRENT_XP;
+  return next;
+}
+
+export function nextSalaryAvailableAt(state: CareerState): string | null {
+  const salaryTimes = state.ledger
+    .filter((entry) => entry.type === 'salary' && Number.isFinite(Date.parse(entry.timestamp)))
+    .map((entry) => Date.parse(entry.timestamp));
+  if (salaryTimes.length === 0) return null;
+  return new Date(Math.max(...salaryTimes) + SALARY_INTERVAL_DAYS * 86400000).toISOString();
+}
+
+export function claimMonthlySalary(state: CareerState, nowIso = new Date().toISOString()): CareerState {
+  const airline = getAirline(state.pilot.employerId);
+  if (!airline) throw new Error('You need an airline contract to earn a monthly salary.');
+  const next = nextSalaryAvailableAt(state);
+  const now = Date.parse(nowIso);
+  if (next && now < Date.parse(next) - 1000) {
+    throw new Error(`Your next monthly salary is available on ${next.slice(0, 10)}.`);
+  }
+  const rank = getRank(state.pilot.rankIndex);
+  const amount = monthlySalaryFor(airline, rank);
+  const cloned = structuredClone(state);
+  addLedger(cloned, 'salary', `Monthly salary — ${airline.name}`, amount, nowIso);
+  return cloned;
 }
 
 // ───────────────────────────── Career creation ─────────────────────────────

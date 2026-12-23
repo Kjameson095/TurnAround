@@ -6,7 +6,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { ReceiptAuthority } from '../server/receipts.mjs';
 import { CareerStore, CareerValidationError, resolveDataDir, validateCareer } from '../server/career-store.mjs';
-import { CAREER_DATA, RANKS, computePay, computeXp, gradeLanding } from '../server/career-rules.mjs';
+import {
+  CAREER_DATA,
+  RANKS,
+  computeComfort,
+  computePay,
+  computeXp,
+  crosswindComponents,
+  gradeLanding,
+  monthlySalaryFor,
+  payloadBonusFor,
+  perDiemFor,
+  vrefForPayload,
+} from '../server/career-rules.mjs';
 
 let checks = 0;
 function ok(condition, message) {
@@ -59,7 +71,7 @@ function badMetrics() {
   };
 }
 
-function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE }) {
+function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, wind = null }) {
   const six = {
     fpm: metrics.fpm,
     speed: metrics.speed,
@@ -95,9 +107,56 @@ function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE })
     touchdownLon: 2.55,
     issuedAt: NOW,
     claimedAt: NOW,
+    ...(wind ? { wind } : {}),
   };
   telemetry.receipt = receipts.sign(telemetry);
   return telemetry;
+}
+
+function verifiedWindLog(receipts, { logId, sessionId, metrics = goodMetrics(), route = ROUTE, date = NOW }) {
+  const aircraft = CAREER_DATA.aircraft[route.aircraftCode];
+  const airline = CAREER_DATA.airlines[route.airlineId];
+  const wind = { direction: 320, speedKt: 32, gustKt: null };
+  const runway = { ident: '26L', heading: 265, lengthFt: 8858 };
+  const comps = crosswindComponents(wind.direction, wind.speedKt, runway.heading);
+  const landingContext = {
+    runwayIdent: runway.ident,
+    runwayHeading: runway.heading,
+    runwayLengthFt: runway.lengthFt,
+    wind,
+    crosswindKt: comps.crosswindKt,
+    headwindKt: comps.headwindKt,
+    flightCategory: 'MVFR',
+  };
+  const landing = gradeLanding(metrics, aircraft, landingContext);
+  const pay = computePay(route, airline, aircraft, RANK, landing.overall);
+  const xpEarned = computeXp(route, landing.overall);
+  return {
+    id: logId,
+    flightNo: route.flightNo,
+    callsign: route.callsign,
+    airlineId: route.airlineId,
+    routeId: route.id,
+    origin: route.origin,
+    destination: route.destination,
+    alternateIata: null,
+    aircraftCode: route.aircraftCode,
+    cargo: route.cargo,
+    distanceNm: route.distanceNm,
+    blockMinutes: route.blockMinutes,
+    cruiseAltFt: route.cruiseAltFt,
+    date,
+    metrics: { ...metrics },
+    landingContext,
+    landing,
+    pay,
+    xpEarned,
+    remarks: '',
+    weatherSource: 'VATSIM',
+    conditions: null,
+    simbriefUsed: false,
+    telemetry: signedTelemetry(receipts, { logId, sessionId, metrics, route, wind }),
+  };
 }
 
 function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), route = ROUTE, date = NOW }) {
@@ -290,7 +349,19 @@ try {
   ok(!authority.verify({ ...telemetry, claimedAt: '2026-12-23T12:01:00.000Z' }), 'edited claim time breaks the receipt');
   ok(!authority.verify({ ...telemetry, receipt: 'eyJmb28iOiJiYXIifQ.bad' }), 'forged receipt text is rejected');
   ok(!authority.verify({ ...telemetry, receipt: undefined }), 'missing receipt is rejected');
-  ok(!authority.verify({ ...telemetry, receipt: telemetry.receipt.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) }), 'edited receipt signature is rejected');
+  ok(
+    !authority.verify({
+      ...telemetry,
+      receipt: telemetry.receipt.replace(/\.(.)/, (_, c) => `.${c === 'A' ? 'B' : 'A'}`),
+    }),
+    'edited receipt signature is rejected',
+  );
+
+  const windRecord = { ...telemetry, wind: { direction: 320, speedKt: 32, gustKt: null } };
+  windRecord.receipt = authority.sign(windRecord);
+  ok(authority.verify(windRecord), 'signed verification record with wind verifies');
+  ok(!authority.verify({ ...windRecord, wind: { ...windRecord.wind, speedKt: 3 } }), 'edited wind breaks the receipt');
+  ok(!authority.verify({ ...windRecord, wind: undefined }), 'deleted wind breaks the receipt');
 
   const emptyDir = path.join(root, 'empty');
   const emptyAuthority = new ReceiptAuthority({ dataDir: emptyDir });
@@ -314,13 +385,20 @@ try {
   checks += 1;
   console.log('  ok  valid career with a signed PIREP and an unverified manual PIREP reads back');
 
-  const legacyManual = manualLog('manual_legacy');
-  delete legacyManual.unverified;
-  delete legacyManual.telemetry;
-  const legacyCareer = makeCareer([legacyManual]);
+  const legacyLog = manualLog('legacy_1');
+  delete legacyLog.unverified;
+  delete legacyLog.telemetry;
+  legacyLog.pay = computePay(ROUTE, AIRLINE, AIRCRAFT, RANK, legacyLog.landing.overall);
+  legacyLog.xpEarned = computeXp(ROUTE, legacyLog.landing.overall);
+  const legacyCareer = makeCareer([legacyLog]);
   validateCareer(legacyCareer, receipts);
   checks += 1;
-  console.log('  ok  legacy manual PIREP without telemetry is accepted');
+  console.log('  ok  legacy PIREP without telemetry and with full pay and XP is accepted');
+
+  const manualCareer = makeCareer([verified, manualLog('manual_edit')]);
+  validateCareer(manualCareer, receipts);
+  checks += 1;
+  console.log('  ok  manual PIREP with base pay and capped XP is accepted');
 
   const training = trainingEntry();
   const trainingCareer = makeCareer([verified, manualLog()], { extraLedger: [training.entry], extraXp: training.xp });
@@ -534,6 +612,377 @@ try {
     broken.ledger.unshift({ id: 'led_extra', timestamp: NOW, type: 'flight', description: 'Fake sector', amount: 500 });
     broken.pilot.balance += 500;
     forgedCases.push({ name: 'extra flight ledger entry for no PIREP', career: broken, pattern: /does not match any PIREP/ });
+  }
+
+  // Manual PIREP derived values.
+  {
+    const broken = clone(manualCareer);
+    const log = broken.log[1];
+    log.landing.grade = 'A';
+    forgedCases.push({ name: 'manual PIREP with edited landing grade', career: broken, pattern: /landing grade was edited/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    const log = broken.log[1];
+    log.landing.subscores[0].score = 5;
+    forgedCases.push({ name: 'manual PIREP with edited landing subscore', career: broken, pattern: /landing grade was edited/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    const log = broken.log[1];
+    log.pay.landingBonus = 500;
+    log.pay.total = log.pay.basePay + log.pay.landingBonus - log.pay.reviewFee;
+    forgedCases.push({ name: 'manual PIREP with edited landing bonus', career: broken, pattern: /pay breakdown was edited/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    const log = broken.log[1];
+    log.pay.basePay += 500;
+    log.pay.total = log.pay.basePay - log.pay.reviewFee;
+    const manualFlightLedger = broken.ledger.find((entry) => entry.id === `led_flight_${log.id}`);
+    manualFlightLedger.amount += 500;
+    broken.pilot.balance += 500;
+    forgedCases.push({ name: 'manual PIREP with edited base pay, ledger and balance', career: broken, pattern: /pay breakdown was edited/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    const log = broken.log[1];
+    log.pay.landingBonusRate = 0.15;
+    forgedCases.push({ name: 'manual PIREP with edited landing bonus rate', career: broken, pattern: /pay breakdown was edited/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    broken.log[1].xpEarned += 100;
+    broken.pilot.xp += 100;
+    forgedCases.push({ name: 'manual PIREP with edited XP and matching pilot XP', career: broken, pattern: /XP was edited/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    broken.pilot.xp += 100;
+    forgedCases.push({ name: 'manual PIREP career with edited pilot XP', career: broken, pattern: /Pilot XP does not match/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    broken.pilot.hours += 1;
+    forgedCases.push({ name: 'manual PIREP career with edited pilot hours', career: broken, pattern: /flight hours do not match/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    broken.pilot.landingCount += 1;
+    broken.pilot.landingSum += broken.log[1].landing.overall;
+    forgedCases.push({ name: 'manual PIREP counted in pilot landing totals', career: broken, pattern: /landing count does not match/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    const manualFlightLedger = broken.ledger.find((entry) => entry.id === `led_flight_${broken.log[1].id}`);
+    manualFlightLedger.amount += 100;
+    broken.pilot.balance += 100;
+    forgedCases.push({ name: 'manual PIREP with edited sector pay ledger amount', career: broken, pattern: /sector pay ledger amount was edited/ });
+  }
+
+  // New realism fields: per diem, payload, runway wind context, comfort, tail, approach and diversion.
+  const richLog = manualLog('rich_manual');
+  const richWind = { direction: 320, speedKt: 32, gustKt: 45 };
+  const richComps = crosswindComponents(richWind.direction, richWind.speedKt, 270);
+  richLog.payloadFactor = 0.9;
+  richLog.metrics.vref = vrefForPayload(AIRCRAFT, richLog.payloadFactor);
+  richLog.landingContext = {
+    runwayIdent: '27L',
+    runwayHeading: 270,
+    runwayLengthFt: 12000,
+    wind: richWind,
+    crosswindKt: richComps.crosswindKt,
+    headwindKt: richComps.headwindKt,
+    flightCategory: 'MVFR',
+  };
+  richLog.landing = gradeLanding(richLog.metrics, AIRCRAFT, richLog.landingContext);
+  richLog.pay = {
+    ...richLog.pay,
+    reviewFee: richLog.landing.overall < 60 ? 2000 : 0,
+  };
+  richLog.pay.total = richLog.pay.basePay - richLog.pay.reviewFee;
+  richLog.perDiem = perDiemFor(ROUTE, AIRLINE, AIRCRAFT);
+  richLog.payloadBonus = payloadBonusFor(richLog.pay.basePay, richLog.payloadFactor);
+  richLog.comfort = computeComfort(richLog.metrics, AIRCRAFT, null);
+  richLog.approachType = 'Visual';
+  richLog.tailNumber = AIRLINE.country === 'US' ? 'N1234' : AIRLINE.country === 'GB' ? 'G-ABCD' : 'G-ABCD';
+  const richCareer = makeCareer([verified, richLog]);
+  {
+    const id = richLog.id;
+    const flightLedger = richCareer.ledger.find((entry) => entry.id === `led_flight_${id}`);
+    flightLedger.amount += richLog.perDiem + richLog.payloadBonus;
+    richCareer.pilot.balance += richLog.perDiem + richLog.payloadBonus;
+  }
+  validateCareer(richCareer, receipts);
+  checks += 1;
+  console.log('  ok  manual PIREP with per diem, payload bonus, wind context, comfort and tail passes checks');
+
+  for (const testCase of [
+    {
+      name: 'manual PIREP with edited per diem, ledger and balance',
+      pattern: /per diem was edited/,
+      mutate(career) {
+        const log = career.log[1];
+        log.perDiem += 100;
+        career.ledger.find((entry) => entry.id === `led_flight_${log.id}`).amount += 100;
+        career.pilot.balance += 100;
+      },
+    },
+    {
+      name: 'manual PIREP with edited payload bonus, ledger and balance',
+      pattern: /payload bonus was edited/,
+      mutate(career) {
+        const log = career.log[1];
+        log.payloadBonus += 100;
+        career.ledger.find((entry) => entry.id === `led_flight_${log.id}`).amount += 100;
+        career.pilot.balance += 100;
+      },
+    },
+    {
+      name: 'manual PIREP with edited landing wind components',
+      pattern: /wind components were edited/,
+      mutate(career) {
+        career.log[1].landingContext.crosswindKt += 2;
+      },
+    },
+    {
+      name: 'manual PIREP with edited wind speed without updating components',
+      pattern: /wind components were edited/,
+      mutate(career) {
+        career.log[1].landingContext.wind.speedKt += 5;
+      },
+    },
+    {
+      name: 'manual PIREP with edited cabin comfort',
+      pattern: /cabin comfort result was edited/,
+      mutate(career) {
+        career.log[1].comfort.score = 0;
+      },
+    },
+    {
+      name: 'manual PIREP with a tail number from another country',
+      pattern: /tail number does not match the airline country/,
+      mutate(career) {
+        career.log[1].tailNumber = 'N9999';
+      },
+    },
+    {
+      name: 'manual PIREP with an unsupported approach type',
+      pattern: /approach type is invalid/,
+      mutate(career) {
+        career.log[1].approachType = 'Stunt';
+      },
+    },
+    {
+      name: 'manual PIREP with telemetry-only flight times',
+      pattern: /flight times need telemetry verification/,
+      mutate(career) {
+        career.log[1].flightTimes = { startedAt: NOW, takeoffAt: NOW, touchdownAt: NOW, rolloutAt: NOW, airborneMinutes: 10, blockMinutes: 10 };
+      },
+    },
+  ]) {
+    const broken = clone(richCareer);
+    testCase.mutate(broken);
+    forgedCases.push({ name: testCase.name, career: broken, pattern: testCase.pattern });
+  }
+
+  // Recurrent training, monthly salary, diversion and roster entries.
+  const recurrentEntry = {
+    id: 'led_recurrent',
+    timestamp: NOW,
+    type: 'recurrent',
+    description: 'Recurrent training — Line check',
+    amount: -2500,
+  };
+  const recurrentCareer = makeCareer([verified, manualLog()], { extraLedger: [recurrentEntry], extraXp: 200 });
+  validateCareer(recurrentCareer, receipts);
+  checks += 1;
+  console.log('  ok  valid recurrent training ledger entry is accepted');
+  {
+    const broken = clone(recurrentCareer);
+    broken.ledger.find((entry) => entry.type === 'recurrent').amount += 100;
+    broken.pilot.balance += 100;
+    forgedCases.push({ name: 'edited recurrent training ledger amount', career: broken, pattern: /Recurrent training ledger amount was edited/ });
+  }
+  {
+    const broken = clone(recurrentCareer);
+    broken.pilot.xp += 100;
+    forgedCases.push({ name: 'recurrent training XP edited', career: broken, pattern: /Pilot XP does not match/ });
+  }
+
+  const salaryAmount = monthlySalaryFor(AIRLINE, RANK);
+  const salaryEntry = {
+    id: 'led_salary',
+    timestamp: NOW,
+    type: 'salary',
+    description: `Monthly salary — ${AIRLINE.name}`,
+    amount: salaryAmount,
+  };
+  const salaryCareer = makeCareer([verified, manualLog()], { extraLedger: [salaryEntry] });
+  validateCareer(salaryCareer, receipts);
+  checks += 1;
+  console.log('  ok  valid monthly salary ledger entry is accepted');
+  {
+    const broken = clone(salaryCareer);
+    broken.ledger.find((entry) => entry.type === 'salary').amount += 100;
+    broken.pilot.balance += 100;
+    forgedCases.push({ name: 'edited monthly salary ledger amount', career: broken, pattern: /Monthly salary amount/ });
+  }
+  {
+    const later = { ...salaryEntry, id: 'led_salary_2', timestamp: '2026-12-24T12:00:00.000Z' };
+    forgedCases.push({
+      name: 'second monthly salary inside 30 days',
+      career: makeCareer([verified, manualLog()], { extraLedger: [salaryEntry, later] }),
+      pattern: /more than once in 30 days/,
+    });
+  }
+
+  const divertAlternate = CAREER_DATA.alternates[ROUTE.destination];
+  const diversionLog = manualLog('divert_1');
+  diversionLog.destination = divertAlternate;
+  diversionLog.diversion = { alternateIata: divertAlternate, originalDestination: ROUTE.destination, divertedAt: '2026-12-23T13:30:00.000Z' };
+  {
+    const fullBase = computePay(ROUTE, AIRLINE, AIRCRAFT, RANK, diversionLog.landing.overall);
+    const scaledBase = Math.round((fullBase.basePay * 0.8) / 5) * 5;
+    diversionLog.pay = {
+      ...fullBase,
+      basePay: scaledBase,
+      landingBonusRate: 0,
+      landingBonus: 0,
+      total: scaledBase - fullBase.reviewFee,
+    };
+  }
+  const diversionCareer = makeCareer([diversionLog]);
+  validateCareer(diversionCareer, receipts);
+  checks += 1;
+  console.log('  ok  valid manual diversion PIREP with 80% pay is accepted');
+  {
+    const broken = clone(diversionCareer);
+    broken.log[0].destination = ROUTE.destination;
+    delete broken.log[0].diversion.originalDestination;
+    forgedCases.push({ name: 'diversion PIREP with missing original destination', career: broken, pattern: /diversion route is incomplete/ });
+  }
+  {
+    const broken = clone(diversionCareer);
+    broken.log[0].destination = ROUTE.destination;
+    forgedCases.push({ name: 'diversion PIREP with destination changed back to the scheduled airport', career: broken, pattern: /diversion destination does not match/ });
+  }
+  {
+    const broken = clone(diversionCareer);
+    broken.log[0].destination = 'XXX';
+    broken.log[0].diversion.alternateIata = 'XXX';
+    forgedCases.push({ name: 'diversion to an airport that is not the route alternate', career: broken, pattern: /not the route alternate/ });
+  }
+
+  const rosterCareer = makeCareer([verified]);
+  rosterCareer.roster = { weekStart: '2026-12-21', lineId: 'A', bidAt: NOW };
+  validateCareer(rosterCareer, receipts);
+  checks += 1;
+  console.log('  ok  valid weekly roster bid is accepted');
+  {
+    const broken = clone(rosterCareer);
+    broken.roster.lineId = 'D';
+    forgedCases.push({ name: 'roster bid with an unknown line', career: broken, pattern: /Roster bid is invalid/ });
+  }
+  {
+    const broken = clone(rosterCareer);
+    broken.roster.weekStart = '2026-12-22';
+    forgedCases.push({ name: 'roster week that does not start on Monday', career: broken, pattern: /Roster week must start on a Monday/ });
+  }
+
+  // Signed arrival wind on verified PIREPs.
+  const windCareer = makeCareer([verifiedWindLog(receipts, { logId: 'log_wind', sessionId: 'session_wind' })]);
+  validateCareer(windCareer, receipts);
+  checks += 1;
+  console.log('  ok  verified PIREP with signed wind and matching landing context is accepted');
+  {
+    const broken = clone(windCareer);
+    broken.log[0].landingContext.wind.speedKt = 4;
+    forgedCases.push({ name: 'verified PIREP with edited landing wind', career: broken, pattern: /landing wind does not match the telemetry receipt/ });
+  }
+  {
+    const broken = clone(windCareer);
+    broken.log[0].landingContext.crosswindKt += 1;
+    forgedCases.push({ name: 'verified PIREP with edited wind components', career: broken, pattern: /landing wind components were edited/ });
+  }
+  {
+    const broken = clone(windCareer);
+    delete broken.log[0].landingContext;
+    broken.log[0].landing = gradeLanding(broken.log[0].metrics, AIRCRAFT);
+    forgedCases.push({ name: 'verified PIREP with removed wind context to escape the penalty', career: broken, pattern: /landing grade was edited/ });
+  }
+  {
+    const broken = makeCareer([clone(verified)]);
+    const log = broken.log[0];
+    log.landingContext = {
+      runwayIdent: '26L',
+      runwayHeading: 265,
+      runwayLengthFt: 8858,
+      wind: { direction: 265, speedKt: 2, gustKt: null },
+      crosswindKt: 0,
+      headwindKt: 2,
+      flightCategory: null,
+    };
+    forgedCases.push({ name: 'verified PIREP with wind that is not signed in the receipt', career: broken, pattern: /landing wind is not signed in the telemetry receipt/ });
+  }
+
+  // Legacy PIREP derived values.
+  {
+    const broken = clone(legacyCareer);
+    broken.log[0].landing.grade = 'A';
+    forgedCases.push({ name: 'legacy PIREP with edited landing grade', career: broken, pattern: /landing grade was edited/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    const log = broken.log[0];
+    log.pay.basePay += 500;
+    log.pay.landingBonus += 500;
+    log.pay.total = log.pay.basePay + log.pay.landingBonus - log.pay.reviewFee;
+    const manualFlightLedger = broken.ledger.find((entry) => entry.id === `led_flight_${log.id}`);
+    manualFlightLedger.amount += 1000;
+    broken.pilot.balance += 1000;
+    forgedCases.push({ name: 'legacy PIREP with edited pay, ledger and balance', career: broken, pattern: /pay breakdown was edited/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    const log = broken.log[0];
+    log.pay.landingBonusRate = 0;
+    log.pay.landingBonus = 0;
+    log.pay.total = log.pay.basePay - log.pay.reviewFee;
+    forgedCases.push({ name: 'legacy PIREP changed to unverified pay', career: broken, pattern: /pay breakdown was edited/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    broken.log[0].xpEarned += 100;
+    broken.pilot.xp += 100;
+    forgedCases.push({ name: 'legacy PIREP with edited XP and matching pilot XP', career: broken, pattern: /XP was edited/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    broken.pilot.xp += 100;
+    forgedCases.push({ name: 'legacy PIREP career with edited pilot XP', career: broken, pattern: /Pilot XP does not match/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    broken.pilot.hours += 1;
+    forgedCases.push({ name: 'legacy PIREP career with edited pilot hours', career: broken, pattern: /flight hours do not match/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    broken.pilot.flights += 1;
+    forgedCases.push({ name: 'legacy PIREP career with edited pilot flights', career: broken, pattern: /flight count does not match/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    broken.pilot.landingSum += 10;
+    forgedCases.push({ name: 'legacy PIREP career with edited pilot landing sum', career: broken, pattern: /landing sum does not match/ });
+  }
+  {
+    const broken = clone(legacyCareer);
+    const legacyFlightLedger = broken.ledger.find((entry) => entry.id === `led_flight_${broken.log[0].id}`);
+    legacyFlightLedger.amount += 100;
+    broken.pilot.balance += 100;
+    forgedCases.push({ name: 'legacy PIREP with edited sector pay ledger amount', career: broken, pattern: /sector pay ledger amount was edited/ });
   }
 
   // Low-grade fee entry tests use the valid low-grade career.

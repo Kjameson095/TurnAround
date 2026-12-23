@@ -39,6 +39,11 @@ The download links need a public GitHub repository. If the repository is private
 - **Earn and spend.** Sector pay depends on distance, aircraft, airline, rank and cargo bonus. Landing bonuses, signing bonuses, promotion bonuses, training costs and review fees are tracked in a ledger with running balance.
 - **Brief with live weather.** Live METAR, decoded conditions, TAF, ATIS and online ATC at your departure, arrival and alternate airports, using BeyondATC, SayIntentions, VATSIM, IVAO or an automatic fallback.
 - **Link SimBrief.** Save your SimBrief Pilot ID to pull your latest OFP. It is attached to a sector automatically when the origin and destination match.
+- **Fly realistic arrivals.** The landing grade uses the runway used, arrival wind, headwind, crosswind and gusts. Verified flights use the touchdown wind signed in the telemetry receipt; manual flights use the briefing wind. Telemetry also checks a stable approach below 1,000 ft (gear, flaps, landing lights, bank and g-load), and every PIREP reports cabin comfort from the landing and the approach.
+- **Work a roster and duty clock.** Each week offers three bid lines with flying days, one reserve day and days off. Duty and rest times come from your logbook: sectors are limited to 12 h of duty and 6 sectors per duty period, with 10 h of rest between duty periods.
+- **Stay current.** Keep at least 3 telemetry-verified landings in 90 days. If currency lapses, complete a recurrent line check in the Academy to fly again.
+- **Cope with delays and diversions.** Sectors can start with an ATC, weather or holding delay. From the manual PIREP form you can divert to the route alternate for 80% of sector pay.
+- **Earn like an airline pilot.** Sector pay adds trip per diem by airline tier, a payload bonus from your SimBrief load, and a monthly salary you can claim every 30 days while employed. Each sector gets a tail number from the company fleet, and the logbook tracks PIC, day and night time, crosswind landings and instrument approaches.
 
 ## Run from source
 
@@ -117,7 +122,7 @@ TurnAround connects to a local Microsoft Flight Simulator 2020 or 2024 over SimC
 
 1. Start MSFS on Windows and load a flight on the ground at your departure airport.
 2. Start a sector in TurnAround. The local server arms a tracking session for that sector automatically.
-3. Fly the route. TurnAround reads position, altitude, indicated airspeed, ground speed, vertical speed, heading and ground contact once per second.
+3. Fly the route. TurnAround reads position, altitude, indicated airspeed, ground speed, vertical speed, heading, ground contact and ambient wind once per second.
 4. After touchdown, slow to taxi speed (30 kt or less). TurnAround measures the landing and files the PIREP and grade by itself. The Debrief opens with an **MSFS telemetry verified** badge.
 
 What is checked before a PIREP is imported:
@@ -127,11 +132,11 @@ What is checked before a PIREP is imported:
 - Tracked path distance against the direct origin-to-destination distance. Teleports and position jumps are rejected.
 - A landing rollout is measured from touchdown until taxi speed. Short bounces are counted as bounces; a real go-around discards that landing attempt and keeps tracking.
 
-Measured metrics come from the simulator: touchdown rate from `PLANE TOUCHDOWN NORMAL VELOCITY` (falling back to vertical speed if the value is stale), landing speed from indicated airspeed, centerline offset and touchdown zone from the latched touchdown position on the destination runway (falling back to the current position if the latched point is not nearby), landing roll from the ground track, and bounces from ground contact transitions. Values are clamped to the same limits as manual PIREPs. The jump check tolerates aircraft moved by time acceleration, and a dropped SimConnect link resumes tracking without a false jump failure (recorded as `linkLosses` on the verification).
+Measured metrics come from the simulator: touchdown rate from `PLANE TOUCHDOWN NORMAL VELOCITY` (falling back to vertical speed if the value is stale), landing speed from indicated airspeed, centerline offset and touchdown zone from the latched touchdown position on the destination runway (falling back to the current position if the latched point is not nearby), landing roll from the ground track, and bounces from ground contact transitions. Below 1,000 ft AGL the tracker also checks gear, flaps, landing lights, bank angle, g-load and spoilers to mark the approach stable or unstable. It records the ambient wind direction and speed at touchdown in the verification, so the wind is signed in the telemetry receipt. Values are clamped to the same limits as manual PIREPs. The jump check tolerates aircraft moved by time acceleration, and a dropped SimConnect link resumes tracking without a false jump failure (recorded as `linkLosses` on the verification).
 
 Manual entry is a fallback only while telemetry is not connected (for example when MSFS is closed, or on Linux and macOS). Manual PIREPs are marked **unverified** in the form, Debrief and Logbook. An unverified PIREP pays base sector pay only (no landing bonus), awards capped XP, and does not count toward your landing average or rank landing requirement. Manual inputs are locked while MSFS telemetry is connected. A failed verification shows the reason and a **Restart tracking** button instead of the manual form.
 
-Telemetry verification is enforced by the local TurnAround server on your PC. When a tracked flight finishes, the server issues a one-time filing token that expires after 30 minutes. The browser exchanges that token, the tracked flight ID, route and measured landing metrics for a signed verification receipt. The server rejects any verified PIREP without a valid receipt, and any verified PIREP with edited metrics, route or log ID, or with a reused receipt. It also recomputes landing grade, pay, XP, pilot totals and ledger entries from the signed landing metrics, route data, rank history and ledger, and rejects edits to those fields even when several linked values are changed together. Unverified manual flights do not earn landing bonuses or count toward landing average and rank landing requirements. This makes verified PIREPs tamper-resistant against editing browser saves; it is not a cloud anti-cheat for a determined user who controls the PC and its signing key.
+Telemetry verification is enforced by the local TurnAround server on your PC. When a tracked flight finishes, the server issues a one-time filing token that expires after 30 minutes. The browser exchanges that token, the tracked flight ID, route and measured landing metrics for a signed verification receipt. The server rejects any verified PIREP without a valid receipt, and any verified PIREP with edited metrics, route or log ID, or with a reused receipt. It also recomputes landing grade, pay, XP, pilot totals and ledger entries from the landing metrics, route data, rank history and ledger, and rejects edits to those fields even when several linked values are changed together. This covers verified PIREPs, unverified manual PIREPs (base sector pay only, capped XP) and legacy PIREPs from before telemetry (full pay and XP). For a verified PIREP, the server takes the arrival wind from the signed telemetry receipt and grades with that wind. It rejects a verified PIREP if the landing wind does not match the receipt, if the wind is not signed, or if the landing context was removed to avoid the wind penalty. For a manual PIREP, the wind is not verified: the server recomputes the wind penalty from the saved runway and wind. The server also recomputes approach-stability penalties from the signed telemetry approach data, cabin comfort, tail numbers, per diem, payload bonuses, diversion pay (80%), monthly salary entries and recurrent training entries. A diversion is a manual, unverified landing at the route alternate. Unverified manual flights do not earn landing bonuses or count toward landing average and rank landing requirements. This makes verified PIREPs tamper-resistant against editing browser saves; it is not a cloud anti-cheat for a determined user who controls the PC and its signing key.
 
 Runway threshold geometry in `server/telemetry-data.json` comes from OurAirports runway data (public domain) matched to TurnAround airports. Five airports with legacy or incomplete OurAirports runway records are handled: SPJC uses SPIM, FLKK uses FLLS, and runways without coordinates at FALE, SBRF and SBSV are placed using the airport reference point, published heading and length.
 
@@ -198,7 +203,7 @@ src/
                         CareerView, TrainingView, LogbookView, FinancesView,
                         IntegrationsView
   components/           Shared UI and WeatherPanel
-  lib/                  Career engine, aviation maths, storage, API client, weather helpers
+  lib/                  Career engine, aviation maths, roster builder, storage, API client, weather helpers
   data/                 Fleet, ranks, airports, airlines and route networks
   styles/               Base, shell, operations, active flight and module styles
 scripts/
@@ -230,7 +235,8 @@ Airline logos in `public/airlines` come from the FlightAware logo set supplied f
 
 - TurnAround is a career simulation, not a navigation or dispatch tool. Airline, airport and route data is based on real-world operations but is simplified for gameplay.
 - Automatic PIREP import needs MSFS 2020/2024 on the same Windows PC as TurnAround. On other systems, or when MSFS is closed, only the unverified manual PIREP is available.
-- The SimConnect integration is tested here with simulated samples and a mocked SimConnect handle only; it has not been run against a live MSFS installation in this environment.
+- The SimConnect integration is tested here with simulated samples and a mocked SimConnect handle only; it has not been run against a live MSFS installation in this environment. The bank, g-load, flaps, spoilers, gear and landing-light reads use the same simulated tests.
+- Roster lines, duty limits, delays, currency and salaries are career simulation rules. Delays and rosters do not block a flight except through the duty and currency checks.
 - BeyondATC, SayIntentions and the direct IVAO METAR/TAF API need their local apps or keys to return live data. Without them, the briefing shows a clear message and Auto falls back to the next available source.
 - Demo career data is generated in the browser and uses the same engine as a normal career.
 - Your career is saved in the local TurnAround data folder, not in the browser address. It stays available if the launcher uses a different port after an update or when port 3000 is busy.

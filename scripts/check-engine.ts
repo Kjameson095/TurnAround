@@ -1,14 +1,18 @@
-import { createCareer, createDemoCareer, createRegionalTest, completeTypeRating, getOffers, acceptOffer, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility } from '../src/lib/career';
+import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST } from '../src/lib/career';
 import { ALL_ROUTES, AIRLINE_ROUTES, getRoute } from '../src/data/networks';
 import { AIRLINES, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
 import { RANKS } from '../src/data/ranks';
-import { gradeLanding, sampleLandingMetrics, computePay, computeXp } from '../src/lib/aviation';
+import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents } from '../src/lib/aviation';
+import { buildRoster, rosterWeekStart } from '../src/lib/roster';
 import { getRank } from '../src/lib/career';
 import * as serverRules from '../server/career-rules.mjs';
 import type { TelemetryVerification } from '../src/types';
 
 const demo = createDemoCareer();
+serverRules.validateCareerEconomics(demo, (message: string) => {
+  throw new Error(`Demo career failed server economics checks: ${message}`);
+});
 console.log('DEMO pilot', {hours: demo.pilot.hours, flights: demo.pilot.flights, avg: landingAverage(demo.pilot).toFixed(2), balance: demo.pilot.balance, ledgerSum: demo.ledger.reduce((s,e)=>s+e.amount,0), logs: demo.log.length, priorHours: demo.pilot.priorHours, priorFlights: demo.pilot.priorFlights, xp: demo.pilot.xp});
 console.log('DEMO log grades', demo.log.map(l => `${l.flightNo} ${l.origin}-${l.destination} ${l.landing.grade} ${l.landing.overall} pay ${l.pay.total}`).join(' | '));
 const offers = getOffers(demo);
@@ -39,6 +43,9 @@ if (res.pay.landingBonus !== 0 || res.pay.total !== res.pay.basePay - res.pay.re
   throw new Error('Unverified PIREP should not earn a landing bonus.');
 }
 if (res.state.pilot.landingCount !== 0) throw new Error('Unverified landing counted toward landing average.');
+serverRules.validateCareerEconomics(res.state, (message: string) => {
+  throw new Error(`Manual PIREP state failed server economics checks: ${message}`);
+});
 console.log('unverified PIREP', { unverified: res.log.unverified, landingBonus: res.pay.landingBonus, landingCount: res.state.pilot.landingCount });
 console.log('ledger vs balance', s.pilot.balance, s.ledger.reduce((a,e)=>a+e.amount,0), 'hours', s.pilot.hours, 'flights', s.pilot.flights, 'avg', landingAverage(s.pilot));
 
@@ -101,6 +108,9 @@ if (verifiedResult.pay.landingBonus <= 0) throw new Error('Verified PIREP did no
 if (verifiedResult.state.pilot.landingCount !== landingCountBefore + 1) {
   throw new Error('Verified landing did not count toward landing average.');
 }
+serverRules.validateCareerEconomics(verifiedResult.state, (message: string) => {
+  throw new Error(`Verified PIREP state failed server economics checks: ${message}`);
+});
 console.log('telemetry PIREP', verifiedResult.log.telemetry.source, verifiedResult.log.telemetry.runway.ident, verifiedResult.log.landing.grade);
 let mismatchThrew = false;
 try {
@@ -135,6 +145,119 @@ try {
 }
 if (!metricMismatchThrew) throw new Error('Telemetry with edited landing metrics was not rejected.');
 console.log('telemetry verification checks passed');
+
+// Verified PIREPs use the wind signed in the telemetry receipt, not the briefing wind.
+{
+  const wf = startFlight(r, rr.id, {
+    arrivalWind: { direction: 270, speedKt: 3, gustKt: null },
+    flightCategory: 'VFR',
+  });
+  const wTelemetry: TelemetryVerification = {
+    ...telemetry,
+    sessionId: 'test-session-wind',
+    flightId: wf.activeFlight!.id,
+    logId: 'log_test_wind',
+    receipt: 'wind-payload.wind-signature',
+    wind: { direction: 320, speedKt: 32, gustKt: null },
+  };
+  const wRes = completeFlight(wf, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Signed crosswind', wTelemetry);
+  if (wRes.log.telemetry?.wind?.speedKt !== 32) throw new Error('Signed telemetry wind was not stored on the PIREP.');
+  if (wRes.log.landingContext?.wind?.speedKt !== 32 || wRes.log.landingContext.wind.direction !== 320) {
+    throw new Error('Verified PIREP did not use the signed telemetry wind.');
+  }
+  if (!wRes.log.landing.windPenalty || wRes.log.landing.windPenalty <= 0) {
+    throw new Error('Signed crosswind did not add a wind penalty to the landing grade.');
+  }
+  serverRules.validateCareerEconomics(wRes.state, (message: string) => {
+    throw new Error(`Signed wind PIREP failed server checks: ${message}`);
+  });
+  console.log('signed wind PIREP', { wind: wRes.log.landingContext.wind, windPenalty: wRes.log.landing.windPenalty, grade: wRes.log.landing.grade });
+}
+
+// New realism rules: wind and stability penalties, comfort, diversion, duty, currency, salary, recurrent and roster.
+{
+  const ac = AIRCRAFT.A320;
+  const base = sampleLandingMetrics(ac);
+  const comps = crosswindComponents(320, 32, 270);
+  const windyContext = { runwayIdent: '27L', runwayHeading: 270, runwayLengthFt: 12000, wind: { direction: 320, speedKt: 32, gustKt: 45 }, crosswindKt: comps.crosswindKt, headwindKt: comps.headwindKt, flightCategory: 'MVFR' };
+  const calmContext = { ...windyContext, wind: { direction: 270, speedKt: 4, gustKt: null }, crosswindKt: 0, headwindKt: 4 };
+  const windy = gradeLanding(base, ac, windyContext);
+  const calm = gradeLanding(base, ac, calmContext);
+  if ((windy.windPenalty ?? 0) <= 0) throw new Error('Crosswind and gusts did not add a wind penalty.');
+  if ((calm.windPenalty ?? 0) !== 0) throw new Error('Calm wind should not add a wind penalty.');
+  const unstableApproach = { stable: false, gearDown: false, flapsPercent: 20, spoilersPercent: 0, landingLights: true, maxBankDeg: 24, maxG: 1.5 };
+  const unstable = gradeLanding(base, ac, null, unstableApproach);
+  if ((unstable.stabilityPenalty ?? 0) <= 0 || unstable.overall >= gradeLanding(base, ac).overall) throw new Error('Unstable approach was not penalised.');
+  const rough = computeComfort({ ...base, fpm: 620, bounces: 2 }, ac, unstableApproach);
+  if (rough.score >= 100) throw new Error('Rough landing did not reduce cabin comfort.');
+  const smooth = computeComfort(base, ac, null);
+  if (smooth.score !== 100) throw new Error('Smooth landing should have full cabin comfort.');
+
+  const lapsed = structuredClone(r);
+  lapsed.pilot.createdAt = '2025-01-01T00:00:00.000Z';
+  lapsed.pilot.hiredAt = '2025-01-01T00:00:00.000Z';
+  if (currencyStatus(lapsed, nowIso).current) throw new Error('Old career with no landings should not be current.');
+  let currencyThrew = false;
+  try {
+    startFlight(lapsed, rr.id);
+  } catch {
+    currencyThrew = true;
+  }
+  if (!currencyThrew) throw new Error('A non-current pilot could start a sector.');
+  const recurrentState = completeRecurrentTraining(lapsed);
+  if (!currencyStatus(recurrentState, nowIso).current) throw new Error('Recurrent training did not restore currency.');
+  serverRules.validateCareerEconomics(recurrentState, (message: string) => {
+    throw new Error(`Recurrent state failed server checks: ${message}`);
+  });
+
+  const someHoursAgo = new Date(Date.parse(nowIso) - 6 * 3600000).toISOString();
+  const oneHourAgo = new Date(Date.parse(nowIso) - 1 * 3600000).toISOString();
+  const dutyLog = { ...verifiedResult.log, flightTimes: { startedAt: someHoursAgo, takeoffAt: someHoursAgo, touchdownAt: oneHourAgo, rolloutAt: oneHourAgo, airborneMinutes: 290, blockMinutes: 300 } };
+  const dutyHeavy = dutyStatus([dutyLog as typeof verifiedResult.log], nowIso, 420);
+  if (dutyHeavy.canStart) throw new Error('Duty limit did not block a sector that exceeds 12 h.');
+  const dutyRest = dutyStatus([], nowIso, 120);
+  if (!dutyRest.canStart) throw new Error('Fresh pilot should be able to start a sector.');
+
+  let diverted = startFlight(r, rr.id);
+  const alternate = diverted.activeFlight!.alternateIata;
+  diverted = divertFlight(diverted);
+  if (diverted.activeFlight!.destination !== alternate) throw new Error('Diversion did not change the destination to the alternate.');
+  const divRes = completeFlight(diverted, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Diverted for weather');
+  if (!divRes.log.diversion || divRes.log.destination !== alternate) throw new Error('Diversion was not stored on the PIREP.');
+  if (!divRes.log.unverified) throw new Error('Manual diversion should be unverified.');
+  const fullBase = computePay(rr, getAirline(rr.airlineId)!, AIRCRAFT[rr.aircraftCode], getRank(r.pilot.rankIndex), divRes.landing.overall).basePay;
+  if (divRes.pay.basePay >= fullBase) throw new Error('Diversion pay was not reduced.');
+  serverRules.validateCareerEconomics(divRes.state, (message: string) => {
+    throw new Error(`Diversion state failed server checks: ${message}`);
+  });
+
+  let salaried = claimMonthlySalary(verifiedResult.state);
+  if (!salaried.ledger.some((entry) => entry.type === 'salary')) throw new Error('Salary claim did not add a ledger entry.');
+  const nextSalary = nextSalaryAvailableAt(salaried);
+  if (!nextSalary) throw new Error('Next salary date was not set.');
+  let salaryThrew = false;
+  try {
+    claimMonthlySalary(salaried);
+  } catch {
+    salaryThrew = true;
+  }
+  if (!salaryThrew) throw new Error('Salary could be claimed twice in 30 days.');
+  salaried = claimMonthlySalary(salaried, new Date(Date.parse(nowIso) + 31 * 86400000).toISOString());
+  serverRules.validateCareerEconomics(salaried, (message: string) => {
+    throw new Error(`Salary state failed server checks: ${message}`);
+  });
+
+  const roster = buildRoster(getAirline('swiftair')!, AIRLINE_ROUTES.swiftair, r.pilot, rosterWeekStart(nowIso));
+  if (roster.length !== 3 || roster.some((line) => line.days.length !== 7)) throw new Error('Roster should have 3 bid lines of 7 days.');
+  if (roster.some((line) => !line.days.some((day) => day.kind === 'reserve') || !line.days.some((day) => day.kind === 'off'))) {
+    throw new Error('Roster lines should include reserve and off days.');
+  }
+  const bid = bidRoster(r, 'B', nowIso);
+  if (bid.roster?.lineId !== 'B' || new Date(`${bid.roster.weekStart}T00:00:00.000Z`).getUTCDay() !== 1) {
+    throw new Error('Roster bid was not stored on a Monday week.');
+  }
+  console.log('realism checks passed', { windPenalty: windy.windPenalty, stabilityPenalty: unstable.stabilityPenalty, comfort: rough.score, diversionBase: divRes.pay.basePay, recurrentCost: RECURRENT_COST });
+}
 
 // Server rules must match the app engine and the bundled career data snapshot.
 const serverData = serverRules.CAREER_DATA;
@@ -187,6 +310,18 @@ for (const route of ALL_ROUTES) {
       const clientXp = computeXp(route, overall);
       const serverXp = serverRules.computeXp(mirrorRoute, overall);
       if (clientXp !== serverXp) throw new Error(`Server XP rules differ for ${route.id}.`);
+      if (perDiemFor(route, airline, aircraft) !== serverRules.perDiemFor(mirrorRoute, mirrorAirline, mirrorAircraft)) {
+        throw new Error(`Server per diem rules differ for ${route.id}.`);
+      }
+      if (payloadBonusFor(clientPay.basePay, 0.72) !== serverRules.payloadBonusFor(serverPay.basePay, 0.72)) {
+        throw new Error(`Server payload bonus rules differ for ${route.id}.`);
+      }
+      if (vrefForPayload(aircraft, 0.9) !== serverRules.vrefForPayload(mirrorAircraft, 0.9)) {
+        throw new Error(`Server Vref load rules differ for ${route.id}.`);
+      }
+      if (monthlySalaryFor(airline, rank) !== serverRules.monthlySalaryFor(mirrorAirline, mirrorRank)) {
+        throw new Error(`Server salary rules differ for ${route.id}.`);
+      }
       comparedRules += 1;
     }
   }
@@ -203,6 +338,19 @@ for (const aircraft of Object.values(AIRCRAFT)) {
     const serverLanding = serverRules.gradeLanding(metrics, serverData.aircraft[aircraft.code]);
     if (JSON.stringify(clientLanding) !== JSON.stringify(serverLanding)) {
       throw new Error(`Server landing rules differ for ${aircraft.code}.`);
+    }
+    const comps = crosswindComponents(320, 32, 270);
+    const context = { runwayIdent: '27L', runwayHeading: 270, runwayLengthFt: 12000, wind: { direction: 320, speedKt: 32, gustKt: 45 }, crosswindKt: comps.crosswindKt, headwindKt: comps.headwindKt, flightCategory: 'IFR' };
+    const approach = { stable: metrics.bounces === 0, gearDown: true, flapsPercent: 30, spoilersPercent: 0, landingLights: true, maxBankDeg: 22, maxG: 1.45 };
+    const clientContextLanding = gradeLanding(metrics, aircraft, context, approach);
+    const serverContextLanding = serverRules.gradeLanding(metrics, serverData.aircraft[aircraft.code], context, approach);
+    if (JSON.stringify(clientContextLanding) !== JSON.stringify(serverContextLanding)) {
+      throw new Error(`Server wind/stability landing rules differ for ${aircraft.code}.`);
+    }
+    const clientComfort = computeComfort(metrics, aircraft, approach);
+    const serverComfort = serverRules.computeComfort(metrics, serverData.aircraft[aircraft.code], approach);
+    if (JSON.stringify(clientComfort) !== JSON.stringify(serverComfort)) {
+      throw new Error(`Server comfort rules differ for ${aircraft.code}.`);
     }
     comparedLandings += 1;
   }
