@@ -1,0 +1,197 @@
+// Server-issued proof for verified telemetry PIREPs. A completed tracked flight
+// is claimed with its one-time token; the server then signs the verification
+// record with a secret kept next to the career file. Browser saves without a
+// valid signature are rejected when the career file is stored.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
+const SECRET_FILE = 'telemetry-secret.key';
+const RECEIPT_VERSION = 1;
+
+export const RUNWAY_KEYS = ['airport', 'icao', 'ident', 'heading', 'lengthFt'];
+export const METRIC_KEYS = ['fpm', 'speed', 'centerlineFt', 'rollFt', 'touchdownZoneFt', 'bounces'];
+
+const STRING_KEYS = [
+  'sessionId',
+  'flightId',
+  'logId',
+  'armedAt',
+  'startedAt',
+  'takeoffAt',
+  'touchdownAt',
+  'rolloutAt',
+  'origin',
+  'destination',
+  'originIcao',
+  'destinationIcao',
+  'issuedAt',
+  'claimedAt',
+];
+
+const NUMBER_KEYS = [
+  'pathNm',
+  'directNm',
+  'flightMinutes',
+  'maxAglFt',
+  'goArounds',
+  'linkLosses',
+  'touchdownLat',
+  'touchdownLon',
+];
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Build the exact, fixed-order payload that the receipt signs. Throws when a field is missing or malformed. */
+export function canonicalReceiptPayload(telemetry) {
+  if (!telemetry || typeof telemetry !== 'object') {
+    throw new Error('Telemetry verification is missing.');
+  }
+  if (telemetry.verified !== true || telemetry.source !== 'simconnect') {
+    throw new Error('Telemetry verification is not a SimConnect verification.');
+  }
+  for (const key of STRING_KEYS) {
+    if (!isNonEmptyString(telemetry[key])) {
+      throw new Error(`Telemetry verification is missing ${key}.`);
+    }
+  }
+  for (const key of NUMBER_KEYS) {
+    if (!isFiniteNumber(telemetry[key])) {
+      throw new Error(`Telemetry verification has an invalid ${key}.`);
+    }
+  }
+  const runway = telemetry.runway;
+  if (!runway || typeof runway !== 'object') {
+    throw new Error('Telemetry verification is missing the runway.');
+  }
+  if (!isNonEmptyString(runway.airport) || !isNonEmptyString(runway.icao) || !isNonEmptyString(runway.ident)) {
+    throw new Error('Telemetry verification runway is incomplete.');
+  }
+  if (!isFiniteNumber(runway.heading) || !isFiniteNumber(runway.lengthFt)) {
+    throw new Error('Telemetry verification runway is invalid.');
+  }
+  const metrics = telemetry.metrics;
+  if (!metrics || typeof metrics !== 'object' || !METRIC_KEYS.every((key) => isFiniteNumber(metrics[key]))) {
+    throw new Error('Telemetry verification metrics are incomplete.');
+  }
+
+  return {
+    v: RECEIPT_VERSION,
+    logId: telemetry.logId,
+    verification: {
+      verified: true,
+      source: 'simconnect',
+      sessionId: telemetry.sessionId,
+      flightId: telemetry.flightId,
+      logId: telemetry.logId,
+      armedAt: telemetry.armedAt,
+      startedAt: telemetry.startedAt,
+      takeoffAt: telemetry.takeoffAt,
+      touchdownAt: telemetry.touchdownAt,
+      rolloutAt: telemetry.rolloutAt,
+      origin: telemetry.origin,
+      destination: telemetry.destination,
+      originIcao: telemetry.originIcao,
+      destinationIcao: telemetry.destinationIcao,
+      runway: {
+        airport: runway.airport,
+        icao: runway.icao,
+        ident: runway.ident,
+        heading: runway.heading,
+        lengthFt: runway.lengthFt,
+      },
+      metrics: Object.fromEntries(METRIC_KEYS.map((key) => [key, metrics[key]])),
+      pathNm: telemetry.pathNm,
+      directNm: telemetry.directNm,
+      flightMinutes: telemetry.flightMinutes,
+      maxAglFt: telemetry.maxAglFt,
+      goArounds: telemetry.goArounds,
+      linkLosses: telemetry.linkLosses,
+      touchdownLat: telemetry.touchdownLat,
+      touchdownLon: telemetry.touchdownLon,
+      issuedAt: telemetry.issuedAt,
+      claimedAt: telemetry.claimedAt,
+    },
+  };
+}
+
+export class ReceiptAuthority {
+  constructor({ dataDir = null, secret = null } = {}) {
+    this.dataDir = dataDir ? path.resolve(dataDir) : null;
+    this.secret = secret === null || secret === undefined ? null : Buffer.isBuffer(secret) ? secret : Buffer.from(String(secret), 'utf8');
+  }
+
+  get secretFile() {
+    if (!this.dataDir) throw new Error('A data folder is needed to store the telemetry signing key.');
+    return path.join(this.dataDir, SECRET_FILE);
+  }
+
+  /** Load the signing key. Verification never creates a key. */
+  _loadSecret(create) {
+    if (this.secret) return this.secret;
+    const file = this.secretFile;
+    try {
+      const text = fs.readFileSync(file, 'utf8').trim();
+      if (!/^[0-9a-f]{64}$/i.test(text)) {
+        throw new Error('The telemetry signing key file is damaged.');
+      }
+      this.secret = Buffer.from(text, 'hex');
+      return this.secret;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        if (create) throw error;
+        return null;
+      }
+    }
+    if (!create) return null;
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const fresh = crypto.randomBytes(32);
+    const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(temp, `${fresh.toString('hex')}\n`, { mode: 0o600 });
+    try {
+      fs.chmodSync(temp, 0o600);
+    } catch {
+      // Windows does not use POSIX file modes; the data folder is per-user.
+    }
+    fs.renameSync(temp, file);
+    this.secret = fresh;
+    return fresh;
+  }
+
+  /** Sign a verification record (without its receipt field). Returns receipt = payload.signature. */
+  sign(telemetry) {
+    const secret = this._loadSecret(true);
+    const payload = canonicalReceiptPayload(telemetry);
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const signature = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
+    return `${encoded}.${signature}`;
+  }
+
+  /** Check the receipt stored on a verification record. Returns true only for an unedited record signed by this data folder. */
+  verify(telemetry) {
+    try {
+      const receipt = telemetry?.receipt;
+      if (typeof receipt !== 'string') return false;
+      const parts = receipt.split('.');
+      if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]+$/.test(parts[1])) return false;
+      const secret = this._loadSecret(false);
+      if (!secret) return false;
+      const expected = crypto.createHmac('sha256', secret).update(parts[0]).digest();
+      const supplied = Buffer.from(parts[1], 'base64url');
+      if (supplied.length !== expected.length || !crypto.timingSafeEqual(expected, supplied)) return false;
+      const parsed = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+      return isDeepStrictEqual(parsed, canonicalReceiptPayload(telemetry));
+    } catch {
+      return false;
+    }
+  }
+}
+
+export default ReceiptAuthority;

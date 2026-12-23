@@ -3,8 +3,10 @@
 // On non-Windows systems it stays unsupported and never attempts a connection.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { FlightTracker } from './flight-tracker.mjs';
+import { FILING_TOKEN_TTL_MS, FlightTracker } from './flight-tracker.mjs';
+import { METRIC_KEYS } from './receipts.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = path.join(__dirname, 'telemetry-data.json');
@@ -44,6 +46,12 @@ function errorMessage(error) {
 
 const radToDeg = (rad) => (rad * 180) / Math.PI;
 
+function sameToken(a, b) {
+  const left = createHash('sha256').update(String(a)).digest();
+  const right = createHash('sha256').update(String(b)).digest();
+  return timingSafeEqual(left, right);
+}
+
 export class TelemetryManager {
   constructor({
     supported = process.platform === 'win32',
@@ -51,12 +59,16 @@ export class TelemetryManager {
     airports = loadedAirports,
     now = () => Date.now(),
     retryMs = DEFAULT_RETRY_MS,
+    receipts = null,
+    tokenTtlMs = FILING_TOKEN_TTL_MS,
   } = {}) {
     this.supported = supported;
     this.openSimConnect = openSimConnect;
     this.airports = airports || {};
     this.now = now;
     this.retryMs = retryMs;
+    this.receipts = receipts;
+    this.tokenTtlMs = tokenTtlMs;
     this.tracker = new FlightTracker({ airports: this.airports, now });
     this.phase = supported ? 'disconnected' : 'unsupported';
     this.connected = false;
@@ -109,6 +121,84 @@ export class TelemetryManager {
   ack(sessionId) {
     const acked = this.tracker.ack(typeof sessionId === 'string' ? sessionId : '');
     return { acked, status: this.getStatus() };
+  }
+
+  /**
+   * Exchange the one-time token of a completed tracked flight for a signed
+   * verification record. The token, tracked flight details and landing metrics
+   * must all match; any failed claim ends the session so the client can restart tracking.
+   */
+  claim(input = {}) {
+    const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+    const session = this.tracker.getSession();
+    if (!sessionId || !session || session.id !== sessionId || session.state !== 'complete') {
+      throw new Error('No completed flight is waiting for verification.');
+    }
+    if (!this.receipts) {
+      throw new Error('Telemetry receipt signing is not configured on this server.');
+    }
+
+    const nowMs = this.now();
+    const fail = (message) => {
+      this.tracker.expireVerification(sessionId, message, nowMs);
+      throw new Error(message);
+    };
+
+    if (!session.filingToken) {
+      fail('The one-time verification token was already used or expired. Restart tracking for this sector.');
+    }
+    const issuedAt = session.tokenIssuedAt ? Date.parse(session.tokenIssuedAt) : NaN;
+    if (!Number.isFinite(issuedAt)) {
+      fail('The one-time verification token is not valid. Restart tracking for this sector.');
+    }
+    if (nowMs - issuedAt > this.tokenTtlMs) {
+      fail('The one-time verification token expired. Restart tracking for this sector.');
+    }
+    const token = typeof input.token === 'string' ? input.token : '';
+    if (!sameToken(token, session.filingToken)) {
+      fail('The one-time verification token is not valid for this flight.');
+    }
+
+    const flightId = typeof input.flightId === 'string' ? input.flightId.trim() : '';
+    if (!flightId || flightId !== session.flightId) {
+      fail('Verification request does not match the tracked flight.');
+    }
+    const origin = typeof input.origin === 'string' ? input.origin.trim().toUpperCase() : '';
+    const destination = typeof input.destination === 'string' ? input.destination.trim().toUpperCase() : '';
+    if (origin !== session.origin || destination !== session.destination) {
+      fail('Verification request does not match the tracked route.');
+    }
+    if (!session.metrics || !session.verification) {
+      fail('The tracked flight has no landing metrics to verify.');
+    }
+    const metrics = input.metrics;
+    if (
+      !metrics ||
+      typeof metrics !== 'object' ||
+      !METRIC_KEYS.every((key) => typeof metrics[key] === 'number' && Number.isFinite(metrics[key]) && metrics[key] === session.metrics[key])
+    ) {
+      fail('Verification request landing metrics do not match the tracked flight.');
+    }
+
+    const logId = `log_${randomBytes(12).toString('hex')}`;
+    const verification = {
+      ...session.verification,
+      flightId: session.flightId,
+      logId,
+      metrics: Object.fromEntries(METRIC_KEYS.map((key) => [key, session.metrics[key]])),
+      issuedAt: new Date(issuedAt).toISOString(),
+      claimedAt: new Date(nowMs).toISOString(),
+    };
+    verification.receipt = this.receipts.sign(verification);
+    if (!this.tracker.consumeFilingToken(sessionId)) {
+      throw new Error('The one-time verification token could not be used. Restart tracking for this sector.');
+    }
+    return {
+      logId,
+      claimedAt: verification.claimedAt,
+      verification,
+      status: this.getStatus(),
+    };
   }
 
   getStatus() {

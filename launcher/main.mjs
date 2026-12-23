@@ -971,6 +971,7 @@ async function launchServer(ctx, tag, appDir) {
     TURNAROUND_INSTANCE_ID: ctx.instanceId,
     TURNAROUND_SERVER_MODE: '1',
     TURNAROUND_APP_DIR: appDir,
+    TURNAROUND_HOME: ctx.cfg.home,
   };
   // The app server never needs the GitHub token.
   delete env.TURNAROUND_GITHUB_TOKEN;
@@ -1415,7 +1416,7 @@ function printHelp() {
       '  TURNAROUND_NO_BROWSER=1     Do not open the browser',
       '  TURNAROUND_UPDATE_INTERVAL_MS  Update check interval in milliseconds',
       '',
-      'Files are kept in TURNAROUND_HOME. Your career stays in your browser.',
+      'App files are kept in TURNAROUND_HOME. Your career is saved in TURNAROUND_HOME\\data.',
     ].join('\n'),
   );
 }

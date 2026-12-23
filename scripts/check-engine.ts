@@ -50,10 +50,24 @@ console.log('bad landing', bad.grade, bad.overall, bad.summary);
 // Telemetry-verified PIREP
 let tf = startFlight(r, rr.id);
 const nowIso = new Date().toISOString();
+const verifiedMetrics = sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]);
 const telemetry: TelemetryVerification = {
   verified: true,
   source: 'simconnect',
   sessionId: 'test-session',
+  flightId: tf.activeFlight!.id,
+  logId: 'log_test_verified',
+  issuedAt: nowIso,
+  claimedAt: nowIso,
+  metrics: {
+    fpm: verifiedMetrics.fpm,
+    speed: verifiedMetrics.speed,
+    centerlineFt: verifiedMetrics.centerlineFt,
+    rollFt: verifiedMetrics.rollFt,
+    touchdownZoneFt: verifiedMetrics.touchdownZoneFt,
+    bounces: verifiedMetrics.bounces,
+  },
+  receipt: 'test-payload.test-signature',
   armedAt: nowIso,
   startedAt: tf.activeFlight!.startedAt,
   takeoffAt: nowIso,
@@ -74,10 +88,11 @@ const telemetry: TelemetryVerification = {
   touchdownLon: 0,
 };
 const landingCountBefore = r.pilot.landingCount;
-const verifiedResult = completeFlight(tf, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), '', telemetry);
+const verifiedResult = completeFlight(tf, verifiedMetrics, '', telemetry);
 if (verifiedResult.log.telemetry?.verified !== true || verifiedResult.log.telemetry.sessionId !== 'test-session') {
   throw new Error('Telemetry verification was not attached to the log.');
 }
+if (verifiedResult.log.id !== 'log_test_verified') throw new Error('Verified log did not use the server log ID.');
 if (verifiedResult.log.unverified) throw new Error('Verified PIREP was marked unverified.');
 if (verifiedResult.pay.landingBonus <= 0) throw new Error('Verified PIREP did not earn a landing bonus.');
 if (verifiedResult.state.pilot.landingCount !== landingCountBefore + 1) {
@@ -100,4 +115,20 @@ try {
   fakeThrew = true;
 }
 if (!fakeThrew) throw new Error('Unverified telemetry payload was not rejected.');
+let receiptThrew = false;
+try {
+  const tf4 = startFlight(r, rr.id);
+  completeFlight(tf4, verifiedMetrics, '', { ...telemetry, receipt: '' });
+} catch {
+  receiptThrew = true;
+}
+if (!receiptThrew) throw new Error('Verified telemetry without a server receipt was not rejected.');
+let metricMismatchThrew = false;
+try {
+  const tf5 = startFlight(r, rr.id);
+  completeFlight(tf5, { ...verifiedMetrics, fpm: verifiedMetrics.fpm + 25 }, '', telemetry);
+} catch {
+  metricMismatchThrew = true;
+}
+if (!metricMismatchThrew) throw new Error('Telemetry with edited landing metrics was not rejected.');
 console.log('telemetry verification checks passed');

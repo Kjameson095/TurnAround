@@ -1161,6 +1161,31 @@ textarea.input {
   animation: page-in 0.45s var(--ease) both;
 }
 
+.boot-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--paper);
+}
+.boot-gate__card {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 28px 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+.boot-gate__card p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

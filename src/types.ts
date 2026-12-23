@@ -420,6 +420,12 @@ export interface TelemetryVerification {
   verified: true;
   source: 'simconnect';
   sessionId: string;
+  flightId: string;
+  logId: string;
+  issuedAt: string;
+  claimedAt: string;
+  metrics: TelemetryMetrics;
+  receipt: string;
   armedAt: string;
   startedAt: string;
   takeoffAt: string;
@@ -463,6 +469,8 @@ export interface TelemetrySession {
   runway: TelemetryRunway | null;
   metrics: TelemetryMetrics | null;
   verification: TelemetryVerification | null;
+  filingToken: string | null;
+  tokenIssuedAt: string | null;
   failure: { message: string; at: string } | null;
 }
 
@@ -476,4 +484,11 @@ export interface TelemetryStatus {
   lastSampleAt: string | null;
   live: TelemetryLive | null;
   session: TelemetrySession | null;
+}
+
+export interface TelemetryClaimResult {
+  logId: string;
+  claimedAt: string;
+  verification: TelemetryVerification;
+  status: TelemetryStatus;
 }

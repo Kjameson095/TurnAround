@@ -1,9 +1,10 @@
 // Pure flight-tracking state machine used for automatic PIREP import.
 // It receives simulated-aircraft samples from server/telemetry.mjs (or tests) and
 // turns a tracked sector into landing metrics plus a verification record.
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 export const NM_TO_FT = 6076.12;
+export const FILING_TOKEN_TTL_MS = 30 * 60 * 1000;
 const EARTH_RADIUS_NM = 3440.065;
 const ORIGIN_AIRPORT_RADIUS_NM = 5;
 const ORIGIN_RUNWAY_RADIUS_NM = 2.5;
@@ -163,6 +164,8 @@ export class FlightTracker {
       failure: null,
       metrics: null,
       verification: null,
+      filingToken: null,
+      tokenIssuedAt: null,
       _lastT: null,
       _lastLat: null,
       _lastLon: null,
@@ -222,9 +225,33 @@ export class FlightTracker {
       linkLosses: session.linkLosses,
       runway: session.touchdown?.runway ?? null,
       metrics: session.metrics,
-      verification: session.verification,
+      verification: session.state === 'complete' ? session.verification : null,
+      filingToken: session.state === 'complete' ? session.filingToken : null,
+      tokenIssuedAt: session.state === 'complete' && session.tokenIssuedAt !== null ? iso(session.tokenIssuedAt) : null,
       failure: session.failure,
     };
+  }
+
+  /** Clear a used one-time token and the unsigned verification. */
+  consumeFilingToken(sessionId) {
+    const session = this.session;
+    if (!session || session.id !== sessionId || session.state !== 'complete' || !session.filingToken) return false;
+    session.filingToken = null;
+    session.verification = null;
+    return true;
+  }
+
+  /** End a completed session when its verification token cannot be used. */
+  expireVerification(sessionId, message, t = this.now()) {
+    const session = this.session;
+    if (!session || session.id !== sessionId || session.state !== 'complete') return false;
+    session.state = 'failed';
+    session.failure = { message: String(message || 'Telemetry verification failed.'), at: iso(t) };
+    session.metrics = null;
+    session.verification = null;
+    session.filingToken = null;
+    session.tokenIssuedAt = null;
+    return true;
   }
 
   sample(input = {}) {
@@ -522,6 +549,8 @@ export class FlightTracker {
     session.rolloutAt = iso(sample.t);
     session.completedAt = iso(sample.t);
     session.metrics = metrics;
+    session.filingToken = randomBytes(32).toString('base64url');
+    session.tokenIssuedAt = sample.t;
     session.verification = {
       verified: true,
       source: 'simconnect',
@@ -554,6 +583,8 @@ export class FlightTracker {
     session.completedAt = iso(t);
     session.metrics = null;
     session.verification = null;
+    session.filingToken = null;
+    session.tokenIssuedAt = null;
   }
 }
 

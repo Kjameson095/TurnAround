@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { resolveWeather } from './server/weather.mjs';
 import { fetchSimBriefPlan } from './server/simbrief.mjs';
 import { TelemetryManager } from './server/telemetry.mjs';
+import { ReceiptAuthority } from './server/receipts.mjs';
+import { CareerStore, resolveDataDir } from './server/career-store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.argv.includes('--prod') || process.env.NODE_ENV === 'production';
@@ -25,12 +27,15 @@ function readPackageVersion() {
 // detect a restarted server after an update. Direct dev and npm starts use package.json.
 const appVersion = (process.env.TURNAROUND_VERSION || `v${readPackageVersion()}`).trim();
 
-const telemetry = new TelemetryManager();
+const dataDir = resolveDataDir();
+const receipts = new ReceiptAuthority({ dataDir });
+const careerStore = new CareerStore({ dataDir, receipts });
+const telemetry = new TelemetryManager({ receipts });
 telemetry.start();
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '128kb' }));
+app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -40,6 +45,7 @@ app.get('/api/health', (_req, res) => {
     mode: isProd ? 'production' : 'development',
     version: appVersion,
     instanceId: process.env.TURNAROUND_INSTANCE_ID || null,
+    dataDir,
   });
 });
 
@@ -104,6 +110,58 @@ app.post('/api/telemetry/ack', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   res.set('Cache-Control', 'no-store');
   res.json(telemetry.ack(body.sessionId).status);
+});
+
+app.post('/api/telemetry/claim', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = telemetry.claim({
+      sessionId: body.sessionId,
+      token: body.token,
+      flightId: body.flightId,
+      origin: body.origin,
+      destination: body.destination,
+      metrics: body.metrics,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error?.message || 'Could not verify this flight.' });
+  }
+});
+
+app.get('/api/career', (_req, res) => {
+  try {
+    const career = careerStore.read();
+    res.set('Cache-Control', 'no-store');
+    res.json({ career });
+  } catch (error) {
+    res.set('Cache-Control', 'no-store');
+    res.status(error?.statusCode || 500).json({ error: error?.message || 'Could not read the career file.' });
+  }
+});
+
+app.put('/api/career', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const career = careerStore.write(body.career);
+    res.set('Cache-Control', 'no-store');
+    res.json({ career });
+  } catch (error) {
+    res.set('Cache-Control', 'no-store');
+    res.status(error?.statusCode || 500).json({ error: error?.message || 'Could not save the career file.' });
+  }
+});
+
+app.delete('/api/career', (_req, res) => {
+  try {
+    careerStore.clear();
+    res.set('Cache-Control', 'no-store');
+    res.json({ career: null });
+  } catch (error) {
+    res.set('Cache-Control', 'no-store');
+    res.status(error?.statusCode || 500).json({ error: error?.message || 'Could not remove the career file.' });
+  }
 });
 
 app.use('/api', (_req, res) => {

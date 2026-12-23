@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
-import { FlightTracker, haversineNm, matchRunway, offsetFromThreshold } from '../server/flight-tracker.mjs';
+import { FILING_TOKEN_TTL_MS, FlightTracker, haversineNm, matchRunway, offsetFromThreshold } from '../server/flight-tracker.mjs';
 import { TelemetryManager } from '../server/telemetry.mjs';
+import { ReceiptAuthority } from '../server/receipts.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const data = JSON.parse(fs.readFileSync(path.join(root, 'server', 'telemetry-data.json'), 'utf8'));
@@ -502,11 +503,13 @@ console.log('Telemetry manager');
   };
   const fake = buildFlight();
   let fakeNow = fake.samples[0].t;
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-telemetry-test-key' });
   const manager = new TelemetryManager({
     supported: true,
     airports,
     now: () => fakeNow,
     retryMs: 60000,
+    receipts,
     openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Test' }, handle: fakeHandle }),
   });
   manager.start();
@@ -554,6 +557,18 @@ console.log('Telemetry manager');
   near(after.session.metrics.fpm, 135, 1, 'mock session touchdown rate matches packets');
   near(after.session.metrics.centerlineFt, 8, 2, 'mock session centerline matches packets');
   ok(after.live && after.live.gsKt === 24, 'live telemetry reflects the last packet');
+  ok(typeof after.session.filingToken === 'string' && after.session.filingToken.length >= 32, 'completed session exposes a one-time filing token');
+  const claimed = manager.claim({
+    sessionId: after.session.id,
+    token: after.session.filingToken,
+    flightId: 'flt_mock',
+    origin: 'LHR',
+    destination: 'CDG',
+    metrics: after.session.metrics,
+  });
+  ok(claimed.verification.verified && claimed.verification.logId === claimed.logId, 'claim returns a verified record with the issued log ID');
+  ok(receipts.verify(claimed.verification), 'claimed verification carries a valid server receipt');
+  eq(manager.getStatus().session.filingToken, null, 'claim uses up the filing token');
   const ackResult = manager.ack(after.session.id);
   ok(ackResult.acked && ackResult.status.session === null, 'ack clears the completed session');
   fakeHandle.emit('quit');
@@ -564,6 +579,135 @@ console.log('Telemetry manager');
   assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'ZZZ' }), /Unknown arrival airport/);
   checks += 1;
   console.log('  ok  unknown arrival airport is rejected');
+}
+
+// ── 10. One-time filing tokens and signed receipts ─────────────────────────
+console.log('One-time filing tokens and receipts');
+function completedManager({ receipts, offsetMs = 0 }) {
+  const flight = runFlight();
+  const issuedAtMs = Date.parse(flight.session.tokenIssuedAt);
+  const manager = new TelemetryManager({
+    supported: false,
+    airports,
+    now: () => issuedAtMs + offsetMs,
+    receipts,
+  });
+  manager.tracker.session = structuredClone(flight.tracker.session);
+  return { manager, flight };
+}
+function claimRequest(session, overrides = {}) {
+  return {
+    sessionId: session.id,
+    token: session.filingToken,
+    flightId: session.flightId,
+    origin: session.origin,
+    destination: session.destination,
+    metrics: JSON.parse(JSON.stringify(session.metrics)),
+    ...overrides,
+  };
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts });
+  const session = manager.getStatus().session;
+  ok(typeof session.filingToken === 'string' && session.filingToken.length >= 32, 'finished tracked flight gets a random one-time token');
+  ok(session.tokenIssuedAt, 'token issue time is reported');
+  eq(session.state, 'complete', 'session waits for the token exchange');
+
+  const request = claimRequest(session);
+  const claimed = manager.claim(request);
+  ok(claimed.verification.verified === true && claimed.verification.source === 'simconnect', 'valid token returns a verified SimConnect record');
+  eq(claimed.verification.logId, claimed.logId, 'claim issues a log ID tied to the receipt');
+  eq(claimed.verification.flightId, 'flt_test', 'receipt covers the tracked flight ID');
+  eq(claimed.verification.sessionId, session.id, 'receipt covers the tracked session ID');
+  eq(claimed.verification.metrics.fpm, session.metrics.fpm, 'receipt covers the tracked landing metrics');
+  ok(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(claimed.verification.receipt), 'claim returns a server-signed receipt');
+  ok(receipts.verify(claimed.verification), 'server receipt verifies against the signing key');
+  const editedMetrics = { ...claimed.verification, metrics: { ...claimed.verification.metrics, fpm: claimed.verification.metrics.fpm + 1 } };
+  ok(!receipts.verify(editedMetrics), 'edited metrics in a stored PIREP break the receipt');
+  eq(claimed.status.session.filingToken, null, 'filing token is cleared after the claim');
+  eq(claimed.status.session.verification, null, 'unsigned verification is cleared after the claim');
+  eq(claimed.status.session.state, 'complete', 'claimed session remains complete until acknowledged');
+
+  assert.throws(() => manager.claim(request), /already used or expired/);
+  checks += 1;
+  console.log('  ok  reusing a claimed token is rejected');
+  eq(manager.getStatus().session.state, 'failed', 'reused token ends the session');
+  eq(manager.getStatus().session.verification, null, 'failed session has no verification');
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts });
+  const session = manager.getStatus().session;
+  assert.throws(() => manager.claim(claimRequest(session, { token: 'not-the-token' })), /not valid for this flight/);
+  checks += 1;
+  console.log('  ok  wrong one-time token is rejected');
+  eq(manager.getStatus().session.state, 'failed', 'wrong token ends the session');
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts });
+  const session = manager.getStatus().session;
+  assert.throws(() => manager.claim(claimRequest(session, { token: '' })), /not valid for this flight/);
+  checks += 1;
+  console.log('  ok  missing one-time token is rejected');
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts, offsetMs: FILING_TOKEN_TTL_MS + 1 });
+  const session = manager.getStatus().session;
+  const before = session.filingToken;
+  assert.throws(() => manager.claim(claimRequest(session)), /token expired/);
+  checks += 1;
+  console.log('  ok  expired one-time token is rejected');
+  eq(manager.getStatus().session.state, 'failed', 'expired token ends the session');
+  eq(manager.getStatus().session.filingToken, null, 'expired token is removed');
+  ok(before !== null, 'token existed before expiry');
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts, offsetMs: FILING_TOKEN_TTL_MS });
+  const claimed = manager.claim(claimRequest(manager.getStatus().session));
+  ok(claimed.verification.verified, 'token still works at the end of its lifetime');
+}
+for (const testCase of [
+  { name: 'flight ID mismatch', override: { flightId: 'flt_other' }, pattern: /match the tracked flight/ },
+  { name: 'origin mismatch', override: { origin: 'JFK' }, pattern: /match the tracked route/ },
+  { name: 'destination mismatch', override: { destination: 'JFK' }, pattern: /match the tracked route/ },
+  { name: 'edited landing metric', override: { metrics: null }, pattern: /landing metrics do not match/ },
+]) {
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts });
+  const session = manager.getStatus().session;
+  const override = { ...testCase.override };
+  if (override.metrics === null) override.metrics = { ...session.metrics, fpm: session.metrics.fpm + 1 };
+  assert.throws(() => manager.claim(claimRequest(session, override)), testCase.pattern);
+  checks += 1;
+  console.log(`  ok  ${testCase.name} is rejected`);
+  eq(manager.getStatus().session.state, 'failed', `${testCase.name} ends the session`);
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const { manager } = completedManager({ receipts });
+  const session = manager.getStatus().session;
+  assert.throws(() => manager.claim(claimRequest(session, { sessionId: 'other-session' })), /No completed flight/);
+  checks += 1;
+  console.log('  ok  claim for another session ID is rejected');
+  eq(manager.getStatus().session.state, 'complete', 'unknown session ID does not end the real session');
+  ok(manager.claim(claimRequest(manager.getStatus().session)).verification.verified, 'real token still works after a wrong session ID');
+}
+{
+  const { manager } = completedManager({ receipts: null });
+  assert.throws(() => manager.claim(claimRequest(manager.getStatus().session)), /not configured/);
+  checks += 1;
+  console.log('  ok  claim without receipt signing is rejected');
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const manager = new TelemetryManager({ supported: false, airports, receipts });
+  assert.throws(() => manager.claim({ sessionId: 'missing' }), /No completed flight/);
+  checks += 1;
+  console.log('  ok  claim without a completed tracked flight is rejected');
 }
 
 console.log(`\nTelemetry checks passed (${checks} assertions).`);

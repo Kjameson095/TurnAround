@@ -403,6 +403,26 @@ export interface CompleteFlightResult {
   promotions: Rank[];
 }
 
+/** Downgrade legacy telemetry saves that have no server receipt before they are written to the career file. */
+export function prepareCareerForStorage(state: CareerState): CareerState {
+  const next = structuredClone(state);
+  next.log = next.log.map((log) => {
+    if (!log.telemetry) return log;
+    const usable =
+      log.unverified !== true &&
+      log.telemetry.verified === true &&
+      log.telemetry.source === 'simconnect' &&
+      typeof log.telemetry.logId === 'string' &&
+      log.telemetry.logId.trim().length > 0 &&
+      typeof log.telemetry.receipt === 'string' &&
+      log.telemetry.receipt.trim().length > 0 &&
+      Boolean(log.telemetry.metrics && typeof log.telemetry.metrics === 'object');
+    if (usable) return log;
+    return { ...log, telemetry: null, unverified: true };
+  });
+  return next;
+}
+
 export function completeFlight(
   state: CareerState,
   metrics: LandingMetrics,
@@ -418,6 +438,14 @@ export function completeFlight(
   if (telemetry) {
     if (telemetry.verified !== true || telemetry.source !== 'simconnect') {
       throw new Error('Only verified MSFS telemetry can be attached to a PIREP.');
+    }
+    if (
+      typeof telemetry.logId !== 'string' ||
+      !telemetry.logId.trim() ||
+      typeof telemetry.receipt !== 'string' ||
+      !telemetry.receipt.trim()
+    ) {
+      throw new Error('A verified PIREP needs a receipt issued by the local TurnAround server. Restart tracking and land again.');
     }
     if (telemetry.origin !== active.origin || telemetry.destination !== active.destination) {
       throw new Error('Telemetry does not match the active sector route.');
@@ -435,6 +463,13 @@ export function completeFlight(
   };
   const validationError = validateLandingMetrics(cleanMetrics);
   if (validationError) throw new Error(validationError);
+  if (telemetry) {
+    const signed = telemetry.metrics;
+    const metricKeys = ['fpm', 'speed', 'centerlineFt', 'rollFt', 'touchdownZoneFt', 'bounces'] as const;
+    if (!signed || metricKeys.some((key) => !Number.isFinite(signed[key]) || signed[key] !== cleanMetrics[key])) {
+      throw new Error('Telemetry landing metrics do not match the filed PIREP.');
+    }
+  }
 
   const verified = telemetry !== null;
   const next = structuredClone(state);
@@ -464,7 +499,7 @@ export function completeFlight(
   next.pilot.xp += xpEarned;
 
   const log: FlightLog = {
-    id: uid('log'),
+    id: telemetry ? telemetry.logId : uid('log'),
     routeId: route.id,
     flightNo: active.flightNo,
     callsign: active.callsign,

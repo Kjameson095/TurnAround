@@ -1,7 +1,10 @@
 import type {
+  CareerState,
   IntegrationSettings,
   SimBriefPlan,
   SimBriefResponse,
+  TelemetryClaimResult,
+  TelemetryMetrics,
   TelemetryStatus,
   WeatherResponse,
   WeatherSourceId,
@@ -63,7 +66,7 @@ export async function requestSimBrief(userId: string): Promise<SimBriefPlan> {
   return data.plan;
 }
 
-async function requestTelemetry(path: string, body?: unknown): Promise<TelemetryStatus> {
+async function requestTelemetry<T = TelemetryStatus>(path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -77,7 +80,7 @@ async function requestTelemetry(path: string, body?: unknown): Promise<Telemetry
     throw new Error('TurnAround could not reach its local server. Is the app still running?');
   }
   if (!response.ok) throw new Error(await readError(response, 'Telemetry request failed.'));
-  return (await response.json()) as TelemetryStatus;
+  return (await response.json()) as T;
 }
 
 export function requestTelemetryStatus(): Promise<TelemetryStatus> {
@@ -100,4 +103,48 @@ export function cancelTelemetry(): Promise<TelemetryStatus> {
 
 export function ackTelemetry(sessionId: string): Promise<TelemetryStatus> {
   return requestTelemetry('/api/telemetry/ack', { sessionId });
+}
+
+export function claimTelemetry(input: {
+  sessionId: string;
+  token: string;
+  flightId: string;
+  origin: string;
+  destination: string;
+  metrics: TelemetryMetrics;
+}): Promise<TelemetryClaimResult> {
+  return requestTelemetry<TelemetryClaimResult>('/api/telemetry/claim', input);
+}
+
+async function requestCareer(path: string, init?: RequestInit, fallback = 'Career file request failed.'): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, { cache: 'no-store', ...init });
+  } catch {
+    throw new Error('TurnAround could not reach its local server. Is the app still running?');
+  }
+  if (!response.ok) throw new Error(await readError(response, fallback));
+  return response;
+}
+
+export async function fetchCareerFile(): Promise<CareerState | null> {
+  const response = await requestCareer('/api/career', undefined, 'Could not load your career file.');
+  const data = (await response.json()) as { career?: CareerState | null };
+  return data?.career ?? null;
+}
+
+export async function storeCareerFile(career: CareerState): Promise<void> {
+  await requestCareer(
+    '/api/career',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ career }),
+    },
+    'Could not save your career file.',
+  );
+}
+
+export async function deleteCareerFile(): Promise<void> {
+  await requestCareer('/api/career', { method: 'DELETE' }, 'Could not remove your career file.');
 }

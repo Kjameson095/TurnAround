@@ -48,6 +48,9 @@ jobs:
       - name: Check telemetry tracking
         run: npm run check:telemetry
 
+      - name: Check career file storage and receipts
+        run: npm run check:career-store
+
       - name: Package the app payload
         run: node scripts/package-payload.mjs
 

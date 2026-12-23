@@ -746,12 +746,12 @@ export function IntegrationsView({
           <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Data &amp; privacy</div>
           <h2 className="section-title" style={{ marginTop: 8 }}>Your career stays on this PC</h2>
           <p className="section-sub">
-            TurnAround has no account system and no cloud database. Your career, logbook and ledger live in this browser’s local
-            storage. Integration keys are kept in this browser and used only by the local server for your own weather requests.
-            Backups never include API keys.
+            TurnAround has no account system and no cloud database. Your career, logbook and ledger are saved in a local file on
+            this PC, with a browser copy kept as a cache. Integration keys are kept in this browser and used only by the local
+            server for your own weather requests. Backups never include API keys.
           </p>
           <ul className="int-data__list">
-            <li><ShieldCheck size={15} /> Career, logbook, ledger and active sector: saved in this browser</li>
+            <li><ShieldCheck size={15} /> Career, logbook, ledger and active sector: saved in a local file on this PC</li>
             <li><ShieldCheck size={15} /> SimBrief, weather and network data: fetched live by the local server</li>
             <li><ShieldCheck size={15} /> Resetting your career keeps Integrations and API keys</li>
           </ul>
@@ -794,7 +794,7 @@ export function IntegrationsView({
         <p className="muted">
           This permanently deletes your pilot profile, {career.pilot.flights} career sectors, {career.log.length} PIREP
           {career.log.length === 1 ? '' : 's'}, ledger and {career.activeFlight ? 'active sector' : 'saved progress'} from this
-          browser. You will return to the setup screen.
+          PC, including the local career file. You will return to the setup screen.
         </p>
         <div className="callout callout--info" style={{ marginTop: 14 }}>
           <Info size={15} />

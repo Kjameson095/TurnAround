@@ -39,6 +39,7 @@ import {
   createCareer,
   createDemoCareer,
   getRank,
+  prepareCareerForStorage,
   roleTitleFor,
   type CompleteFlightResult,
   type OnboardingInput,
@@ -54,8 +55,12 @@ import {
   ackTelemetry,
   armTelemetry,
   cancelTelemetry,
+  claimTelemetry,
+  deleteCareerFile,
+  fetchCareerFile,
   requestSimBrief,
   requestTelemetryStatus,
+  storeCareerFile,
 } from './lib/api';
 import { AirlineMark, BrandMark } from './components/ui';
 import { Onboarding } from './views/Onboarding';
@@ -96,6 +101,7 @@ const VIEW_TITLES: Record<ViewId, string> = {
 export default function App() {
   const [boot] = useState(() => ({ career: loadCareer(), settings: loadSettings() }));
   const [career, setCareer] = useState<CareerState | null>(boot.career);
+  const [careerReady, setCareerReady] = useState(false);
   const [settings, setSettings] = useState<IntegrationSettings>(boot.settings);
   const [view, setView] = useState<ViewId>(boot.career?.activeFlight ? 'active' : 'overview');
   const [result, setResult] = useState<CompleteFlightResult | null>(null);
@@ -111,7 +117,12 @@ export default function App() {
   const activeFlightRef = useRef<ActiveFlight | null>(null);
   const armPendingRef = useRef<string | null>(null);
   const autoFiledRef = useRef<string | null>(null);
+  const careerRef = useRef<CareerState | null>(career);
+  const lastSyncedRef = useRef<string | null>(null);
+  const pendingSaveRef = useRef<{ state: CareerState | null; serialized: string } | null>(null);
+  const savingRef = useRef(false);
   activeFlightRef.current = career?.activeFlight ?? null;
+  careerRef.current = career;
 
   const toast = useCallback((message: string, tone: ToastTone = 'info') => {
     const id = Date.now() + Math.random();
@@ -128,6 +139,91 @@ export default function App() {
   useEffect(() => {
     saveCareer(career);
   }, [career]);
+
+  // The local career file is the source of truth. Keep the browser copy as a cache and
+  // upload an existing browser-only career once when the file is empty.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      let fileCareer: CareerState | null = null;
+      let readError: unknown = null;
+      try {
+        fileCareer = await fetchCareerFile();
+      } catch (error) {
+        readError = error;
+      }
+      if (cancelled) return;
+      if (fileCareer) {
+        lastSyncedRef.current = JSON.stringify(fileCareer);
+        saveCareer(fileCareer);
+        setCareer(fileCareer);
+        setView(fileCareer.activeFlight ? 'active' : 'overview');
+      } else if (boot.career) {
+        const prepared = prepareCareerForStorage(boot.career);
+        const serialized = JSON.stringify(prepared);
+        saveCareer(prepared);
+        setCareer(prepared);
+        if (!readError) {
+          try {
+            await storeCareerFile(prepared);
+          } catch (error) {
+            if (!cancelled) {
+              const message = error instanceof Error ? error.message : 'Unknown error.';
+              toast(`Could not save your career to the local file: ${message} Your browser copy is kept.`, 'error');
+            }
+          }
+        }
+        if (!cancelled) lastSyncedRef.current = serialized;
+      }
+      if (!cancelled) {
+        if (readError) {
+          const message = readError instanceof Error ? readError.message : 'Unknown error.';
+          toast(`${message} Your browser copy is kept.`, 'error');
+        }
+        setCareerReady(true);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount. The browser cache is only a fallback until the local file is checked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const flushCareerSave = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      while (pendingSaveRef.current) {
+        const job = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        try {
+          if (job.state === null) await deleteCareerFile();
+          else await storeCareerFile(job.state);
+          lastSyncedRef.current = job.serialized;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Unknown error.';
+          toast(`Could not save your career file: ${message}`, 'error');
+        }
+      }
+    } finally {
+      savingRef.current = false;
+    }
+  }, [toast]);
+
+  // Save career changes to the local file after a short pause. Saves run one at a time.
+  useEffect(() => {
+    if (!careerReady) return;
+    const serialized = career === null ? 'null' : JSON.stringify(career);
+    if (serialized === lastSyncedRef.current) return;
+    const state = career;
+    const timer = window.setTimeout(() => {
+      pendingSaveRef.current = { state, serialized };
+      void flushCareerSave();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [career, careerReady, flushCareerSave]);
 
   useEffect(() => {
     saveSettings(settings);
@@ -186,7 +282,7 @@ export default function App() {
   // on the server so the PIREP can be imported automatically after landing.
   const hasCareer = career !== null;
   useEffect(() => {
-    if (!hasCareer) {
+    if (!hasCareer || !careerReady) {
       setTelemetry(null);
       return;
     }
@@ -228,46 +324,64 @@ export default function App() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [hasCareer]);
+  }, [hasCareer, careerReady]);
 
-  // When the server reports a complete and verified tracked sector, file the PIREP
-  // with the measured landing metrics. Each session is filed once.
+  // When the server reports a complete and verified tracked sector, exchange its
+  // one-time token for a signed verification, then file the PIREP once.
   useEffect(() => {
-    if (!career?.activeFlight || !telemetry?.session) return;
+    if (!careerReady || !career?.activeFlight || !telemetry?.session) return;
     const active = career.activeFlight;
     const session = telemetry.session;
     if (session.flightId !== active.id || session.state !== 'complete') return;
-    if (!session.metrics || !session.verification) return;
+    if (!session.metrics || !session.verification || !session.filingToken) return;
     if (autoFiledRef.current === session.id) return;
     autoFiledRef.current = session.id;
-    try {
-      const aircraft = AIRCRAFT[active.aircraftCode];
-      const metrics: LandingMetrics = { ...session.metrics, vref: aircraft.vref };
-      const completed = completeFlight(career, metrics, '', session.verification);
+    const sessionId = session.id;
+    const filingToken = session.filingToken;
+    const trackedMetrics = session.metrics;
+    void (async () => {
       try {
-        window.sessionStorage.removeItem(`turnaround.pirepDraft.${active.startedAt}`);
-      } catch {
-        // Ignore storage errors.
+        const claimed = await claimTelemetry({
+          sessionId,
+          token: filingToken,
+          flightId: active.id,
+          origin: active.origin,
+          destination: active.destination,
+          metrics: trackedMetrics,
+        });
+        const current = careerRef.current;
+        if (!current || current.activeFlight?.id !== active.id) return;
+        const aircraft = AIRCRAFT[current.activeFlight.aircraftCode];
+        const metrics: LandingMetrics = { ...trackedMetrics, vref: aircraft.vref };
+        const completed = completeFlight(current, metrics, '', claimed.verification);
+        try {
+          window.sessionStorage.removeItem(`turnaround.pirepDraft.${active.startedAt}`);
+        } catch {
+          // Ignore storage errors.
+        }
+        setCareer(completed.state);
+        setResult(completed);
+        setTelemetry(claimed.status);
+        setView('active');
+        setMobileOpen(false);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        toast(
+          `PIREP filed automatically: ${active.flightNo} ${active.origin} → ${active.destination}, landing grade ${completed.landing.grade}.`,
+          'success',
+        );
+        void ackTelemetry(sessionId)
+          .then((status) => setTelemetry(status))
+          .catch(() => {
+            // The session expires with the server process; no retry needed.
+          });
+      } catch (error) {
+        toast(`Automatic PIREP import failed: ${error instanceof Error ? error.message : 'Unknown error.'}`, 'error');
+        window.setTimeout(() => {
+          if (autoFiledRef.current === sessionId) autoFiledRef.current = null;
+        }, 5000);
       }
-      setCareer(completed.state);
-      setResult(completed);
-      setView('active');
-      setMobileOpen(false);
-      window.scrollTo({ top: 0, behavior: 'auto' });
-      toast(
-        `PIREP filed automatically: ${active.flightNo} ${active.origin} → ${active.destination}, landing grade ${completed.landing.grade}.`,
-        'success',
-      );
-      void ackTelemetry(session.id).catch(() => {
-        // The session expires with the server process; no retry needed.
-      });
-    } catch (error) {
-      toast(`Automatic PIREP import failed: ${error instanceof Error ? error.message : 'Unknown error.'}`, 'error');
-      window.setTimeout(() => {
-        if (autoFiledRef.current === session.id) autoFiledRef.current = null;
-      }, 5000);
-    }
-  }, [career, telemetry, toast]);
+    })();
+  }, [career, careerReady, telemetry, toast]);
 
   const fetchSimBriefFor = useCallback(async (id: string): Promise<{ ok: boolean; error?: string }> => {
     const ticket = ++simbriefTicket.current;
@@ -468,18 +582,32 @@ export default function App() {
     setMobileOpen(false);
     simbriefTicket.current += 1;
     autoFiledRef.current = null;
+    pendingSaveRef.current = { state: null, serialized: 'null' };
+    void flushCareerSave();
     void cancelTelemetry()
       .then((status) => setTelemetry(status))
       .catch(() => undefined);
     setSimbrief((previous) => ({ plan: previous.plan, loading: false, error: null }));
     toast('Career reset. Your integrations and API keys stay saved.', 'info');
-  }, [toast]);
+  }, [flushCareerSave, toast]);
 
   const effectiveView: ViewId = useMemo(() => {
     if (!career) return 'overview';
     if (view === 'active' && !career.activeFlight && !result) return 'overview';
     return view;
   }, [career, view, result]);
+
+  if (!careerReady) {
+    return (
+      <div className="boot-gate" role="status" aria-live="polite">
+        <div className="boot-gate__card">
+          <BrandMark />
+          <p>Loading your career file…</p>
+        </div>
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </div>
+    );
+  }
 
   if (!career) {
     return (
@@ -599,8 +727,8 @@ export default function App() {
             </div>
             <span className="side-pilot__balance">{formatMoney(pilot.balance)}</span>
           </div>
-          <div className="sidebar__local" title="Career, logbook and ledger are saved in this browser on this PC.">
-            <Wifi size={11} /> Local mode{serverVersion ? ` · ${serverVersion}` : ''}
+          <div className="sidebar__local" title="Career, logbook and ledger are saved in a local file on this PC.">
+            <Wifi size={11} /> Local file{serverVersion ? ` · ${serverVersion}` : ''}
           </div>
         </div>
       </aside>
