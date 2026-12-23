@@ -1,0 +1,22 @@
+import { createRoot } from 'react-dom/client';
+import '@fontsource/manrope/400.css';
+import '@fontsource/manrope/500.css';
+import '@fontsource/manrope/600.css';
+import '@fontsource/manrope/700.css';
+import '@fontsource/manrope/800.css';
+import '@fontsource/barlow-condensed/500.css';
+import '@fontsource/barlow-condensed/600.css';
+import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '@fontsource/ibm-plex-mono/600.css';
+import './styles/base.css';
+import './styles/shell.css';
+import './styles/ops.css';
+import './styles/active.css';
+import './styles/modules.css';
+import App from './App';
+
+const container = document.getElementById('root');
+if (!container) throw new Error('TurnAround root element was not found.');
+createRoot(container).render(<App />);

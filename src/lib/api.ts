@@ -1,0 +1,63 @@
+import type {
+  IntegrationSettings,
+  SimBriefPlan,
+  SimBriefResponse,
+  WeatherResponse,
+  WeatherSourceId,
+} from '../types';
+
+async function readError(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = await response.json();
+    if (data && typeof data.error === 'string' && data.error.trim()) return data.error;
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return fallback;
+}
+
+export async function requestWeather(
+  icaos: string[],
+  source: WeatherSourceId,
+  settings: IntegrationSettings,
+): Promise<WeatherResponse> {
+  let response: Response;
+  try {
+    response = await fetch('/api/weather', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        icaos,
+        source,
+        credentials: {
+          sayIntentionsApiKey: settings.sayIntentionsApiKey,
+          sayIntentionsDevKey: settings.sayIntentionsDevKey,
+          ivaoApiKey: settings.ivaoApiKey,
+        },
+      }),
+    });
+  } catch {
+    throw new Error('TurnAround could not reach its local server. Is the app still running?');
+  }
+  if (!response.ok) throw new Error(await readError(response, 'Weather request failed.'));
+  return (await response.json()) as WeatherResponse;
+}
+
+export async function requestSimBrief(userId: string): Promise<SimBriefPlan> {
+  const id = userId.trim();
+  if (!/^\d{1,7}$/.test(id)) {
+    throw new Error('A SimBrief Pilot ID is a number with 1 to 7 digits.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`/api/simbrief?userid=${encodeURIComponent(id)}`);
+  } catch {
+    throw new Error('TurnAround could not reach its local server. Is the app still running?');
+  }
+  if (!response.ok) throw new Error(await readError(response, 'Could not load your SimBrief OFP.'));
+  const data = (await response.json()) as SimBriefResponse;
+  if (!data?.plan || !data.plan.origin || !data.plan.destination) {
+    throw new Error('SimBrief returned an empty flight plan. Generate an OFP in SimBrief first.');
+  }
+  return data.plan;
+}

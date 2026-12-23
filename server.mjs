@@ -1,0 +1,114 @@
+import express from 'express';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveWeather } from './server/weather.mjs';
+import { fetchSimBriefPlan } from './server/simbrief.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const isProd = process.argv.includes('--prod') || process.env.NODE_ENV === 'production';
+const port = Number(process.env.PORT || 3000);
+const host = process.env.HOST || '0.0.0.0';
+
+function readPackageVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+// The launcher passes the release tag, for example v1.0.42, so open browser tabs can
+// detect a restarted server after an update. Direct dev and npm starts use package.json.
+const appVersion = (process.env.TURNAROUND_VERSION || `v${readPackageVersion()}`).trim();
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '128kb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'TurnAround',
+    time: new Date().toISOString(),
+    mode: isProd ? 'production' : 'development',
+    version: appVersion,
+    instanceId: process.env.TURNAROUND_INSTANCE_ID || null,
+  });
+});
+
+app.post('/api/weather', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await resolveWeather({
+      icaos: body.icaos,
+      source: body.source,
+      credentials: body.credentials,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error?.message || 'Weather request failed.' });
+  }
+});
+
+app.get('/api/simbrief', async (req, res) => {
+  try {
+    const plan = await fetchSimBriefPlan({
+      userId: req.query.userid,
+      username: req.query.username,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json({ plan });
+  } catch (error) {
+    const message = error?.message || 'SimBrief request failed.';
+    const isInputError = /Enter|valid|did not find|unknown user|Pilot ID|username/i.test(message);
+    res.status(isInputError ? 400 : 502).json({ error: message });
+  }
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
+app.use((err, req, res, next) => {
+  if (req.path.startsWith('/api')) {
+    res.status(err?.status || 400).json({ error: err?.type === 'entity.parse.failed' ? 'Invalid JSON body.' : err?.message || 'Bad request.' });
+    return;
+  }
+  next(err);
+});
+
+if (isProd) {
+  const dist = path.join(__dirname, 'dist');
+  const indexFile = path.join(dist, 'index.html');
+  if (!fs.existsSync(indexFile)) {
+    app.use((_req, res) => {
+      res.status(503).send('TurnAround is not built yet. Run "npm install" and "npm run build", then start again with "npm start".');
+    });
+  } else {
+    app.use(express.static(dist, { index: false, maxAge: '1h' }));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(indexFile);
+    });
+  }
+  const server = http.createServer(app);
+  server.listen(port, host, () => {
+    console.log(`TurnAround is running at http://localhost:${port}`);
+  });
+} else {
+  const httpServer = http.createServer(app);
+  const { createServer: createViteServer } = await import('vite');
+  const vite = await createViteServer({
+    server: { middlewareMode: true, hmr: { server: httpServer } },
+    appType: 'spa',
+  });
+  app.use(vite.middlewares);
+  httpServer.listen(port, host, () => {
+    console.log(`TurnAround dev server is running at http://localhost:${port}`);
+  });
+}

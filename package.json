@@ -1,0 +1,39 @@
+{
+  "name": "turnaround",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TurnAround — a local-first airline career companion for MSFS 2024",
+  "scripts": {
+    "dev": "node server.mjs",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server.mjs --prod",
+    "preview": "node server.mjs --prod",
+    "typecheck": "tsc --noEmit",
+    "build:payload": "node scripts/package-payload.mjs",
+    "build:launcher": "node scripts/build-launcher.mjs",
+    "check:launcher": "node scripts/check-launcher.mjs"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/manrope": "^5.3.2",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "adm-zip": "^0.6.1",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.95.0",
+    "postject": "^1.0.0-alpha.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

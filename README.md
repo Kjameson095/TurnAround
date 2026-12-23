@@ -1,2 +1,181 @@
 # TurnAround
-MSFS Companion App
+
+TurnAround is a local-first airline career companion for Microsoft Flight Simulator 2024. It gives a single pilot the full airline experience on one PC: a career from Cadet to widebody Captain, real airlines and route networks, type ratings, landing grades, an economy with pay and bonuses, live weather and ATC briefings, and SimBrief flight plans.
+
+## Download for Windows
+
+**[Download TurnAround.exe](https://github.com/Kjameson095/TurnAround/releases/latest/download/TurnAround.exe)** · [All releases](https://github.com/Kjameson095/TurnAround/releases)
+
+1. Download `TurnAround.exe` from the latest release and run it. You do not need Node.js or a separate installer.
+2. On first start, the launcher downloads the latest app files from GitHub to `%LOCALAPPDATA%\TurnAround`, starts the local server and opens TurnAround in your browser.
+3. Keep the launcher window open while you fly. Closing it stops TurnAround.
+
+The download links need a public GitHub repository. If the repository is private, set `TURNAROUND_GITHUB_TOKEN` to a token that can read releases, or make the repository public before you share the executable.
+
+### Automatic updates
+
+- The launcher checks GitHub Releases when it starts and every 10 minutes while it is open.
+- When a newer release is published, the launcher downloads the app files in the background, verifies their SHA-256 checksum, stops the old local server briefly, starts the new version on the same address and keeps your browser save.
+- Open TurnAround tabs watch the local server version and reload by themselves when the new version is ready. A half-filled PIREP form is kept and restored after the reload.
+- When the release lists a newer launcher in `launcher.json`, the launcher also downloads the new `TurnAround.exe`, verifies its checksum, checks that it runs, and replaces itself in place. The next launch uses the new launcher. If the file cannot be replaced (for example, in a read-only folder), the app still updates and the window shows a note.
+- If a download fails, has a bad checksum, or the new version cannot start, TurnAround stays on (or rolls back to) the previous version. The failed update is skipped until the next launch. A downloaded launcher replaces the old one only after its checksum and `--version` check pass.
+- A second double-click on `TurnAround.exe` opens the copy that is already running.
+- After a crash, the next start cleans up a leftover TurnAround server only when the recorded process still answers as the same TurnAround instance.
+- Release assets: `TurnAround.exe` (launcher), `TurnAround-win-x64.zip` (app files installed by the launcher), `launcher.json` (launcher version and asset names) and `SHA256SUMS.txt`.
+
+`TurnAround.exe` is not code-signed yet. Windows SmartScreen can show a warning on first run. Select **More info**, then **Run anyway**.
+
+## What you can do
+
+- **Start from zero or fast-track.** Begin as a Cadet with a $42,000 training fund, or join a regional airline with your first type rating already issued.
+- **Choose a track.** Fly passengers or fly cargo. Cargo has its own regional and major carriers, freighter ratings and sector pay.
+- **Earn type ratings.** 12 ratings cover 22 aircraft variants, from the ATR 72 and 737 to the 777F, 747-8F and A380. Entry ratings are open to Cadets; heavier types need rank and experience.
+- **Work for real airlines.** 42 airlines (9 regional, 8 low-cost, 25 major; 30 passenger and 12 cargo) with 2,281 real routes across 172 airports. Each airline has its own hubs, fleet, pay factor and real-world schedule.
+- **Climb the ranks.** 8 ranks from Cadet to Senior Captain, each with flight-hour, sector, landing-average and rating requirements, plus a pay multiplier.
+- **File a PIREP and grade the landing.** Enter touchdown rate, landing speed, centerline offset, landing roll distance, touchdown zone and bounces. TurnAround calculates a weighted score and grade (A+ to F), then shows the full breakdown.
+- **Earn and spend.** Sector pay depends on distance, aircraft, airline, rank and cargo bonus. Landing bonuses, signing bonuses, promotion bonuses, training costs and review fees are tracked in a ledger with running balance.
+- **Brief with live weather.** Live METAR, decoded conditions, TAF, ATIS and online ATC at your departure, arrival and alternate airports, using BeyondATC, SayIntentions, VATSIM, IVAO or an automatic fallback.
+- **Link SimBrief.** Save your SimBrief Pilot ID to pull your latest OFP. It is attached to a sector automatically when the origin and destination match.
+
+## Run from source
+
+Requires Node.js 20.19+ or 22.12+ (tested on Node 24).
+
+```bash
+npm install
+npm run dev
+```
+
+Open <http://localhost:3000>. The dev server uses Vite middleware with hot reload and serves the API on the same port.
+
+For the production build:
+
+```bash
+npm run build
+npm start
+```
+
+`npm start` serves the built `dist/` folder and the API at <http://localhost:3000>.
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Start the local Express + Vite server on port 3000 |
+| `npm run build` | Type-check and build the app into `dist/` |
+| `npm start` | Serve the production build and API (`node server.mjs --prod`) |
+| `npm run typecheck` | Run the TypeScript compiler without emitting files |
+| `npm run build:payload` | Package the built app and its production dependencies into `build/TurnAround-<platform>-<arch>.zip` |
+| `npm run build:launcher` | Build the single-file launcher executable for the current platform (`build/TurnAround.exe` on Windows) |
+| `node scripts/write-launcher-manifest.mjs` | Write `build/launcher.json`, which tells existing launchers whether a new executable is available |
+| `npm run check:launcher` | Run install, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
+| `npx tsx scripts/validate-data.ts` | Check airports, airlines, fleets, routes and ratings for data issues |
+| `npx tsx scripts/check-engine.ts` | Exercise the career engine: offers, signing, flights, pay, grading and ledger |
+
+Set `PORT` or `HOST` to change the server bind address. The default is `0.0.0.0:3000`. The launcher binds its local server to `127.0.0.1` and uses port 3000 by default.
+
+## Releases and auto-updates
+
+Pushing or merging to `main` starts [`.github/workflows/release.yml`](.github/workflows/release.yml). The workflow runs on Windows and:
+
+1. Installs dependencies, builds the app with the release tag and runs the data and career engine checks.
+2. Packages the app payload and builds `TurnAround.exe`.
+3. Writes `launcher.json` with the launcher version.
+4. Tests the real built executable against a fake GitHub release server, including install, update, bad checksum, rollback, second launch and launcher self-update.
+5. Writes `SHA256SUMS.txt` for all three files.
+6. Creates a draft release tagged `v1.0.<workflow run number>`, uploads `TurnAround.exe`, `TurnAround-win-x64.zip`, `launcher.json` and `SHA256SUMS.txt`, then publishes it as the latest release.
+
+A release only becomes latest after all assets are uploaded, so the launcher never sees a half-finished release. Manual runs from other branches are skipped, so only `main` can publish. No manual version bump is needed for each push; the release tag and the version shown in the app come from the workflow run number. If the workflow fails, the previous release stays latest.
+
+The launcher updates the app files automatically for every release. The launcher executable updates itself only when `launcher/version.mjs` changes to a higher version; bump that value when you change `launcher/main.mjs` or the way the executable is built. To ship a normal fix or feature, just push to `main`.
+
+Launcher options for advanced use:
+
+| Environment variable | Purpose |
+| --- | --- |
+| `TURNAROUND_REPO` | GitHub repository in `owner/name` form (default `Kjameson095/TurnAround`) |
+| `TURNAROUND_HOME` | Install folder (default `%LOCALAPPDATA%\TurnAround` on Windows) |
+| `TURNAROUND_PORT` | Local port (default `3000`) |
+| `TURNAROUND_GITHUB_TOKEN` | Token for checking and downloading releases from a private repository |
+| `TURNAROUND_UPDATE_INTERVAL_MS` | Time between update checks (default `600000`, 10 minutes) |
+| `TURNAROUND_NO_BROWSER=1` | Start the server without opening the browser |
+| `TURNAROUND_API_URL` | Custom release endpoint for a mirror or test server |
+
+Run `TurnAround.exe --help` to see these options.
+
+## Integrations
+
+Open **Integrations** in the app to choose the default weather source, link SimBrief and test each connection. Keys are stored in this browser and sent only to your local TurnAround server. They are never written to the career file, backup or repository.
+
+### Weather sources
+
+| Source | What it provides | Setup |
+| --- | --- | --- |
+| Auto | Tries BeyondATC, then SayIntentions, VATSIM, IVAO and finally the Aviation Weather Center | Default |
+| BeyondATC | Local ACARS METAR and ATIS | Run BeyondATC on this PC with CPDLC/ACARS enabled. Default local endpoint: `127.0.0.1:57698` |
+| SayIntentions | SAPI weather, ATIS and active runway | Add your SayIntentions pilot API key and SAPI developer key in Integrations. If the SayIntentions client is running locally on `127.0.0.1:43117`, the server can also read its key from the local flight feed |
+| VATSIM | Public METAR feed, online ATIS and controller positions | No key needed |
+| IVAO | Public network feed and online ATIS, plus direct METAR/TAF with a key | No key needed for the network feed. Add a free IVAO API key in Integrations for direct airport METAR and TAF |
+| Aviation Weather Center | Public METAR/TAF fallback used by Auto | No key needed |
+
+Each sector briefing lets you switch source tabs. The briefing chooses the arrival weather snapshot and conditions from the selected source and stores them on the PIREP.
+
+### SimBrief
+
+1. Find your Pilot ID in your SimBrief account settings.
+2. Open **Integrations → SimBrief**, enter the numeric Pilot ID and select **Save & test**.
+3. TurnAround fetches your latest OFP through the public SimBrief API with the client name `TurnAround`.
+4. When a route on the Flight board matches the OFP origin and destination, the briefing marks the OFP as matched and saves it with the sector.
+
+## Data and privacy
+
+- TurnAround has no accounts, telemetry or cloud database.
+- Your career, logbook, ledger and active sector are saved in the browser's `localStorage` under `turnaround.career.v1`. Settings and keys use `turnaround.settings.v1`.
+- The local server is stateless. It only proxies weather, network and SimBrief requests and never stores career data or keys on disk.
+- The Windows launcher stores app files, a small `state.json` and `launcher.log` in `%LOCALAPPDATA%\TurnAround`. It contacts GitHub to check for and download releases. It does not collect or send career data.
+- A PIREP form that is not filed yet is kept in browser `sessionStorage` under `turnaround.pirepDraft.<sector start time>`. It survives an automatic reload after an update and is removed when the PIREP is filed or the sector is aborted.
+- **Download career backup** in Integrations exports a JSON copy of your career, logbook, ledger and settings, excluding API keys.
+- **Reset career** removes the career, logbook and ledger but keeps your integrations and API keys.
+
+## Project layout
+
+```
+.github/workflows/
+  release.yml           Build, test and publish GitHub Releases on push to main
+launcher/
+  main.mjs              Launcher, installer, auto-updater and server host (bundled into TurnAround.exe)
+  version.mjs           Launcher version; bump it when the launcher executable changes
+server.mjs              Express server, API routes and static/Vite serving
+server/
+  weather.mjs           Weather source adapters, Auto order and network data
+  metar.mjs             METAR/TAF parsing helpers
+  networks.mjs          VATSIM and IVAO network feeds
+  simbrief.mjs          SimBrief OFP fetch and normalisation
+src/
+  App.tsx               App shell, routing, persistence, SimBrief and update reload state
+  views/                Onboarding, Overview, FlightBoard, ActiveFlightView,
+                        CareerView, TrainingView, LogbookView, FinancesView,
+                        IntegrationsView
+  components/           Shared UI and WeatherPanel
+  lib/                  Career engine, aviation maths, storage, API client, weather helpers
+  data/                 Fleet, ranks, airports, airlines and route networks
+  styles/               Base, shell, operations, active flight and module styles
+scripts/
+  build-launcher.mjs    Bundle the launcher and embed it into the single executable
+  package-payload.mjs   Package the server, web build and production dependencies
+  check-launcher.mjs    End-to-end installer, update, checksum, rollback and self-update checks
+  write-checksums.mjs   Write SHA256SUMS.txt for release assets
+  write-launcher-manifest.mjs  Write launcher.json for launcher self-updates
+  validate-data.ts      Data checks
+  check-engine.ts       Career engine checks
+```
+
+## Notes and limits
+
+- TurnAround is a career simulation, not a navigation or dispatch tool. Airline, airport and route data is based on real-world operations but is simplified for gameplay.
+- PIREP landing metrics are entered manually after the flight in MSFS 2024. There is no simulator telemetry connection.
+- BeyondATC, SayIntentions and the direct IVAO METAR/TAF API need their local apps or keys to return live data. Without them, the briefing shows a clear message and Auto falls back to the next available source.
+- Demo career data is generated in the browser and uses the same engine as a normal career.
+- Careers are saved for the browser address you use. The default is `http://localhost:3000`. If port 3000 is busy, the launcher uses the next free port and shows a note, but the earlier career stays on its original address.
+- The Windows executable is unsigned, so SmartScreen can warn on first run. Automatic updates only install releases published by the Release workflow.
+- App updates and launcher self-updates preserve your career. If you move `TurnAround.exe` to a folder you cannot write to, the app still updates but the launcher file cannot replace itself there.

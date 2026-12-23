@@ -1,0 +1,387 @@
+export type CareerFocus = 'passenger' | 'cargo';
+export type CareerPath = 'cadet' | 'regional';
+export type AirlineTier = 'regional' | 'lcc' | 'major';
+export type WeatherSourceId = 'auto' | 'sayintentions' | 'beyondatc' | 'vatsim' | 'ivao';
+export type ViewId =
+  | 'overview'
+  | 'flights'
+  | 'career'
+  | 'training'
+  | 'logbook'
+  | 'finances'
+  | 'integrations'
+  | 'active';
+
+export interface TypeRating {
+  id: string;
+  name: string;
+  short: string;
+  cost: number;
+  minRank: number;
+  uses: CareerFocus[];
+  covers: string[];
+  description: string;
+  durationWeeks: number;
+  aircraftNote: string;
+}
+
+export interface Aircraft {
+  code: string;
+  name: string;
+  manufacturer: string;
+  ratingId: string;
+  cargo: boolean;
+  seats: number;
+  payloadT: number;
+  rangeNm: number;
+  cruiseKt: number;
+  vref: number;
+  landingRollRef: number;
+  payFactor: number;
+  description: string;
+}
+
+export interface Airline {
+  id: string;
+  name: string;
+  iata: string;
+  icao: string;
+  cargo: boolean;
+  tier: AirlineTier;
+  region: string;
+  country: string;
+  hubs: string[];
+  fleet: string[];
+  starterAircraft?: string;
+  brand: string;
+  accent: string;
+  brandInk: string;
+  tagline: string;
+  description: string;
+  payMultiplier: number;
+}
+
+export interface RouteDef {
+  id: string;
+  airlineId: string;
+  origin: string;
+  destination: string;
+  aircraftCode: string;
+  flightNo: string;
+  callsign: string;
+  cargo: boolean;
+  distanceNm: number;
+  blockMinutes: number;
+  cruiseAltFt: number;
+  xpBase: number;
+}
+
+export interface Rank {
+  id: string;
+  name: string;
+  short: string;
+  minHours: number;
+  minFlights: number;
+  minLanding: number;
+  minRatings: number;
+  payMultiplier: number;
+  promotionBonus: number;
+  description: string;
+}
+
+export interface Pilot {
+  name: string;
+  focus: CareerFocus;
+  path: CareerPath;
+  employerId: string | null;
+  baseIata: string;
+  rankIndex: number;
+  hours: number;
+  flights: number;
+  priorHours: number;
+  priorFlights: number;
+  balance: number;
+  xp: number;
+  ratingIds: string[];
+  landingSum: number;
+  landingCount: number;
+  createdAt: string;
+  hiredAt: string | null;
+}
+
+export type LedgerType =
+  | 'opening'
+  | 'flight'
+  | 'training'
+  | 'signing'
+  | 'promotion'
+  | 'fee'
+  | 'other';
+
+export interface LedgerEntry {
+  id: string;
+  timestamp: string;
+  type: LedgerType;
+  description: string;
+  amount: number;
+}
+
+export interface LandingMetrics {
+  fpm: number;
+  speed: number;
+  vref: number;
+  centerlineFt: number;
+  rollFt: number;
+  touchdownZoneFt: number;
+  bounces: number;
+}
+
+export interface LandingSubscore {
+  key: 'fpm' | 'speed' | 'centerline' | 'roll' | 'touchdownZone';
+  label: string;
+  inputLabel: string;
+  score: number;
+  weight: number;
+  note: string;
+}
+
+export interface LandingResult {
+  overall: number;
+  grade: string;
+  label: string;
+  subscores: LandingSubscore[];
+  bouncePenalty: number;
+  summary: string;
+}
+
+export interface PayBreakdown {
+  basePay: number;
+  landingBonusRate: number;
+  landingBonus: number;
+  reviewFee: number;
+  total: number;
+}
+
+export interface FlightLog {
+  id: string;
+  routeId: string;
+  flightNo: string;
+  callsign: string;
+  airlineId: string;
+  origin: string;
+  destination: string;
+  alternateIata: string | null;
+  aircraftCode: string;
+  cargo: boolean;
+  distanceNm: number;
+  blockMinutes: number;
+  cruiseAltFt: number;
+  date: string;
+  metrics: LandingMetrics;
+  landing: LandingResult;
+  pay: PayBreakdown;
+  xpEarned: number;
+  remarks: string;
+  weatherSource: string | null;
+  conditions: string | null;
+  simbriefUsed: boolean;
+  simbriefPlan?: SimBriefPlan | null;
+}
+
+export interface ActiveFlight {
+  id: string;
+  routeId: string;
+  flightNo: string;
+  callsign: string;
+  airlineId: string;
+  origin: string;
+  destination: string;
+  alternateIata: string;
+  aircraftCode: string;
+  cargo: boolean;
+  distanceNm: number;
+  blockMinutes: number;
+  cruiseAltFt: number;
+  startedAt: string;
+  weatherSource: string | null;
+  conditions: string | null;
+  simbriefUsed: boolean;
+  simbriefPlan?: SimBriefPlan | null;
+}
+
+export interface CareerState {
+  version: number;
+  pilot: Pilot;
+  log: FlightLog[];
+  ledger: LedgerEntry[];
+  activeFlight: ActiveFlight | null;
+}
+
+export interface IntegrationSettings {
+  simbriefUserId: string;
+  defaultWeatherSource: WeatherSourceId;
+  sayIntentionsApiKey: string;
+  sayIntentionsDevKey: string;
+  ivaoApiKey: string;
+}
+
+export interface DecodedMetar {
+  observedAt: string | null;
+  reportTime: string | null;
+  station: string | null;
+  windDir: number | null;
+  windSpeed: number | null; // knots
+  windGust: number | null; // knots
+  variableFrom: number | null;
+  variableTo: number | null;
+  visibilitySm: number | null;
+  visibilityM: number | null;
+  clouds: { cover: string; baseFt: number | null; convective?: string | null }[];
+  temperatureC: number | null;
+  dewpointC: number | null;
+  altimeterInHg: number | null;
+  altimeterHpa: number | null;
+  weather: string[];
+  flightCategory: 'VFR' | 'MVFR' | 'IFR' | 'LIFR' | 'UNKNOWN';
+  cavok: boolean;
+}
+
+export interface NetworkController {
+  callsign: string;
+  position: string;
+  frequency: string | null;
+  facility: number | null;
+}
+
+export interface NetworkAtis {
+  callsign: string;
+  code: string | null;
+  text: string;
+  frequency: string | null;
+}
+
+export interface NetworkAirportStatus {
+  controllers: NetworkController[];
+  atis: NetworkAtis | null;
+  atisCode: string | null;
+  inbound: number;
+  outbound: number;
+}
+
+export interface NetworkSummary {
+  connected: boolean;
+  updatedAt: string | null;
+  pilotsOnline: number;
+  totalControllers: number;
+  airports: Record<string, NetworkAirportStatus>;
+  error?: string;
+}
+
+export interface WeatherAirport {
+  icao: string;
+  available: boolean;
+  sourceId: string;
+  source: string;
+  metar: string | null;
+  taf: string | null;
+  atis: string | null;
+  atisCode: string | null;
+  decoded: DecodedMetar | null;
+  fetchedAt: string;
+  note: string | null;
+}
+
+export interface WeatherResponse {
+  requestedSource: WeatherSourceId;
+  generatedAt: string;
+  airports: WeatherAirport[];
+  network: {
+    vatsim: NetworkSummary | null;
+    ivao: NetworkSummary | null;
+  };
+  notices: string[];
+}
+
+export interface SimBriefFix {
+  ident: string;
+  type: string;
+  stage: string;
+  airway: string;
+  altitudeFt: number | null;
+  lat: number | null;
+  lon: number | null;
+}
+
+export interface SimBriefPlan {
+  userId: string;
+  fetchedAt: string;
+  generatedAt: string | null;
+  airlineIcao: string;
+  flightNumber: string;
+  callsign: string;
+  origin: {
+    icao: string;
+    iata: string;
+    name: string;
+    runway: string;
+    lat: number | null;
+    lon: number | null;
+    metar: string | null;
+    taf: string | null;
+  };
+  destination: {
+    icao: string;
+    iata: string;
+    name: string;
+    runway: string;
+    lat: number | null;
+    lon: number | null;
+    metar: string | null;
+    taf: string | null;
+  };
+  alternate: {
+    icao: string;
+    iata: string;
+    name: string;
+    metar: string | null;
+    taf: string | null;
+  } | null;
+  aircraft: {
+    icao: string;
+    name: string;
+    registration: string;
+  };
+  route: string;
+  sid: string;
+  star: string;
+  cruiseAltitudeFt: number | null;
+  costIndex: string;
+  distanceNm: number | null;
+  blockMinutes: number | null;
+  enrouteMinutes: number | null;
+  passengers: number | null;
+  cargoKg: number | null;
+  payloadKg: number | null;
+  fuelKg: number | null;
+  units: string;
+  navlog: SimBriefFix[];
+  pdfUrl: string | null;
+  airac: string | null;
+}
+
+export interface SimBriefResponse {
+  plan: SimBriefPlan;
+}
+
+export interface Offer {
+  airlineId: string;
+  role: string;
+  aircraftCode: string;
+  baseIata: string;
+  signingBonus: number;
+  payMultiplier: number;
+  tier: AirlineTier;
+  eligible: boolean;
+  blockers: string[];
+  requirements: { label: string; met: boolean; detail: string }[];
+}

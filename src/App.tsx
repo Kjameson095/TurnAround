@@ -1,0 +1,593 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Briefcase,
+  CheckCircle,
+  GraduationCap,
+  Info,
+  LayoutDashboard,
+  Menu,
+  Navigation,
+  PlaneTakeoff,
+  Plug,
+  Wallet,
+  Wifi,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import type {
+  CareerState,
+  IntegrationSettings,
+  LandingMetrics,
+  SimBriefPlan,
+  ViewId,
+} from './types';
+import { getAirline } from './data/airlines';
+import {
+  formatMoney,
+  formatUtcClock,
+  formatUtcDate,
+} from './lib/aviation';
+import {
+  abortFlight,
+  completeFlight,
+  createCareer,
+  createDemoCareer,
+  getRank,
+  roleTitleFor,
+  type CompleteFlightResult,
+  type OnboardingInput,
+} from './lib/career';
+import {
+  clearCareerStorage,
+  loadCareer,
+  loadSettings,
+  saveCareer,
+  saveSettings,
+} from './lib/storage';
+import { requestSimBrief } from './lib/api';
+import { AirlineMark, BrandMark } from './components/ui';
+import { Onboarding } from './views/Onboarding';
+import { Overview } from './views/Overview';
+import { FlightBoard } from './views/FlightBoard';
+import { ActiveFlightView } from './views/ActiveFlightView';
+import { CareerView } from './views/CareerView';
+import { TrainingView } from './views/TrainingView';
+import { LogbookView } from './views/LogbookView';
+import { FinancesView } from './views/FinancesView';
+import { IntegrationsView } from './views/IntegrationsView';
+
+type ToastTone = 'success' | 'error' | 'info';
+
+interface ToastItem {
+  id: number;
+  message: string;
+  tone: ToastTone;
+}
+
+interface SimBriefUiState {
+  plan: SimBriefPlan | null;
+  loading: boolean;
+  error: string | null;
+}
+
+const VIEW_TITLES: Record<ViewId, string> = {
+  overview: 'Overview',
+  flights: 'Flight board',
+  active: 'Active sector',
+  career: 'Airline office',
+  training: 'Academy',
+  logbook: 'Logbook',
+  finances: 'Finances',
+  integrations: 'Integrations',
+};
+
+export default function App() {
+  const [boot] = useState(() => ({ career: loadCareer(), settings: loadSettings() }));
+  const [career, setCareer] = useState<CareerState | null>(boot.career);
+  const [settings, setSettings] = useState<IntegrationSettings>(boot.settings);
+  const [view, setView] = useState<ViewId>(boot.career?.activeFlight ? 'active' : 'overview');
+  const [result, setResult] = useState<CompleteFlightResult | null>(null);
+  const [pendingRouteId, setPendingRouteId] = useState<string | null>(null);
+  const [careerTab, setCareerTab] = useState<'offers' | 'ranks'>('offers');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [simbrief, setSimbrief] = useState<SimBriefUiState>({ plan: null, loading: false, error: null });
+  const [now, setNow] = useState(() => new Date());
+  const [serverVersion, setServerVersion] = useState('');
+  const simbriefTicket = useRef(0);
+
+  const toast = useCallback((message: string, tone: ToastTone = 'info') => {
+    const id = Date.now() + Math.random();
+    setToasts((previous) => [...previous.slice(-2), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((previous) => previous.filter((item) => item.id !== id));
+    }, 4600);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((previous) => previous.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    saveCareer(career);
+  }, [career]);
+
+  useEffect(() => {
+    saveSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
+
+  // The launcher restarts the local server with a new version tag after an update.
+  // Compare the server version with the version this page was built as, so an open tab
+  // reloads by itself when the new server is ready. This also works when the first health
+  // check happens after the restart.
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    const check = async () => {
+      if (cancelled) return;
+      try {
+        const response = await fetch('/api/health', { cache: 'no-store' });
+        if (response.ok) {
+          const data = (await response.json()) as { ok?: boolean; service?: string; version?: string };
+          const version = typeof data?.version === 'string' ? data.version.trim() : '';
+          if (!cancelled && data?.ok === true && data?.service === 'TurnAround' && version) {
+            setServerVersion((previous) => (previous === version ? previous : version));
+            if (version !== __APP_VERSION__) {
+              cancelled = true;
+              window.location.reload();
+              return;
+            }
+          }
+        }
+      } catch {
+        // The local server can be restarting for an update; try again shortly.
+      }
+      if (!cancelled) timer = window.setTimeout(check, 10000);
+    };
+    void check();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, []);
+
+  const fetchSimBriefFor = useCallback(async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    const ticket = ++simbriefTicket.current;
+    setSimbrief((previous) => ({
+      plan: previous.plan && previous.plan.userId === id ? previous.plan : null,
+      loading: true,
+      error: null,
+    }));
+    try {
+      const plan = await requestSimBrief(id);
+      if (ticket === simbriefTicket.current) {
+        setSimbrief({ plan, loading: false, error: null });
+      }
+      return { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load your SimBrief flight plan.';
+      if (ticket === simbriefTicket.current) {
+        setSimbrief({ plan: null, loading: false, error: message });
+      }
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  useEffect(() => {
+    const savedId = boot.settings.simbriefUserId.trim();
+    if (/^\d{1,7}$/.test(savedId)) {
+      void fetchSimBriefFor(savedId);
+    }
+    // Run once on mount for the saved SimBrief Pilot ID.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const saveSimbrief = useCallback(
+    async (rawUserId: string): Promise<{ ok: boolean; error?: string }> => {
+      const id = rawUserId.trim();
+      if (id !== '' && !/^\d{1,7}$/.test(id)) {
+        return { ok: false, error: 'A SimBrief Pilot ID is a number with 1 to 7 digits.' };
+      }
+      if (id === '') {
+        simbriefTicket.current += 1;
+        setSettings((previous) => (previous.simbriefUserId === '' ? previous : { ...previous, simbriefUserId: '' }));
+        setSimbrief({ plan: null, loading: false, error: null });
+        return { ok: true };
+      }
+      // Save the Pilot ID only after SimBrief confirms it, so a mistyped ID is not retried on reload.
+      const result = await fetchSimBriefFor(id);
+      if (result.ok) {
+        setSettings((previous) => (previous.simbriefUserId === id ? previous : { ...previous, simbriefUserId: id }));
+      }
+      return result;
+    },
+    [fetchSimBriefFor],
+  );
+
+  const refreshSimbrief = useCallback(() => {
+    const id = settings.simbriefUserId.trim();
+    if (/^\d{1,7}$/.test(id)) {
+      void fetchSimBriefFor(id);
+    }
+  }, [settings.simbriefUserId, fetchSimBriefFor]);
+
+  const navigate = useCallback((next: ViewId) => {
+    if (next !== 'active') setResult(null);
+    setView(next);
+    setMobileOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const openCareerTab = useCallback(
+    (tab: 'offers' | 'ranks') => {
+      setCareerTab(tab);
+      navigate('career');
+    },
+    [navigate],
+  );
+
+  const briefRoute = useCallback((routeId: string) => {
+    setPendingRouteId(routeId);
+    setResult(null);
+    setView('flights');
+    setMobileOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const consumeInitialRoute = useCallback(() => {
+    setPendingRouteId(null);
+  }, []);
+
+  const handleCreateCareer = useCallback(
+    (input: OnboardingInput) => {
+      const state = createCareer(input);
+      setCareer(state);
+      setView('overview');
+      setResult(null);
+      setPendingRouteId(null);
+      setCareerTab('offers');
+      const employer = getAirline(state.pilot.employerId);
+      toast(
+        employer
+          ? `Welcome aboard, ${state.pilot.name}. You start as a First Officer at ${employer.name}.`
+          : `Career started. Welcome, ${state.pilot.name}. Earn your first type rating in the Academy.`,
+        'success',
+      );
+    },
+    [toast],
+  );
+
+  const handleDemoCareer = useCallback(() => {
+    const state = createDemoCareer();
+    setCareer(state);
+    setView('overview');
+    setResult(null);
+    setPendingRouteId(null);
+    setCareerTab('offers');
+    toast('Demo career loaded: Captain Jordan Reyes at JetBlue, with 242.8 hours and 9 PIREPs.', 'success');
+  }, [toast]);
+
+  const handleStartFlight = useCallback(
+    (nextState: CareerState) => {
+      setResult(null);
+      setCareer(nextState);
+      setView('active');
+      setMobileOpen(false);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      const active = nextState.activeFlight;
+      if (active) {
+        toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}. File your PIREP after landing.`, 'success');
+      }
+    },
+    [toast],
+  );
+
+  const handleCompleteFlight = useCallback(
+    (metrics: LandingMetrics, remarks: string): CompleteFlightResult => {
+      if (!career) throw new Error('There is no career loaded.');
+      const completed = completeFlight(career, metrics, remarks);
+      setCareer(completed.state);
+      setResult(completed);
+      return completed;
+    },
+    [career],
+  );
+
+  const handleAbortFlight = useCallback(() => {
+    if (!career) return;
+    setCareer(abortFlight(career));
+    setResult(null);
+    setView('flights');
+    setMobileOpen(false);
+    toast('Sector aborted. No pay, hours or logbook entry were recorded.', 'info');
+  }, [career, toast]);
+
+  const handleFinishDebrief = useCallback(
+    (nextView: 'overview' | 'logbook' | 'flights') => {
+      setResult(null);
+      setPendingRouteId(null);
+      setView(nextView);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [],
+  );
+
+  const handleResetCareer = useCallback(() => {
+    clearCareerStorage();
+    setCareer(null);
+    setResult(null);
+    setView('overview');
+    setPendingRouteId(null);
+    setCareerTab('offers');
+    setMobileOpen(false);
+    simbriefTicket.current += 1;
+    setSimbrief((previous) => ({ plan: previous.plan, loading: false, error: null }));
+    toast('Career reset. Your integrations and API keys stay saved.', 'info');
+  }, [toast]);
+
+  const effectiveView: ViewId = useMemo(() => {
+    if (!career) return 'overview';
+    if (view === 'active' && !career.activeFlight && !result) return 'overview';
+    return view;
+  }, [career, view, result]);
+
+  if (!career) {
+    return (
+      <>
+        <Onboarding onStart={handleCreateCareer} onDemo={handleDemoCareer} />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  const pilot = career.pilot;
+  const rank = getRank(pilot.rankIndex);
+  const airline = getAirline(pilot.employerId);
+  const activeFlight = career.activeFlight;
+
+  const flightOps: { id: ViewId; label: string; icon: LucideIcon; live?: boolean }[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'flights', label: 'Flight board', icon: PlaneTakeoff },
+  ];
+  if (activeFlight) {
+    flightOps.push({ id: 'active', label: 'Active sector', icon: Navigation, live: true });
+  }
+  flightOps.push({ id: 'logbook', label: 'Logbook', icon: BookOpen });
+
+  const careerOps: { id: ViewId; label: string; icon: LucideIcon }[] = [
+    { id: 'career', label: 'Airline office', icon: Briefcase },
+    { id: 'training', label: 'Academy', icon: GraduationCap },
+    { id: 'finances', label: 'Finances', icon: Wallet },
+    { id: 'integrations', label: 'Integrations', icon: Plug },
+  ];
+
+  const initials = pilot.name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || 'CP';
+
+  const pageTitle =
+    effectiveView === 'active' && !activeFlight && result ? 'Debrief' : VIEW_TITLES[effectiveView];
+
+  const simbriefChip = simbrief.loading
+    ? { dot: 'wait', label: 'SimBrief syncing' }
+    : simbrief.plan
+      ? { dot: 'on', label: 'SimBrief linked' }
+      : simbrief.error
+        ? { dot: 'err', label: 'SimBrief issue' }
+        : { dot: '', label: 'Connect SimBrief' };
+
+  return (
+    <div className="app-shell">
+      {mobileOpen && <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />}
+      <aside className={`sidebar ${mobileOpen ? 'sidebar--open' : ''}`} aria-label="Sidebar">
+        <div className="sidebar__brand">
+          <BrandMark />
+          <button type="button" className="icon-btn icon-btn--dark sidebar__close" onClick={() => setMobileOpen(false)} aria-label="Close navigation">
+            <X size={18} />
+          </button>
+        </div>
+
+        <button type="button" className="sidebar__employer" onClick={() => navigate('career')} title="Open Airline office">
+          {airline ? (
+            <AirlineMark airline={airline} size="sm" />
+          ) : (
+            <span className="sidebar__free" aria-hidden="true"><GraduationCap size={16} /></span>
+          )}
+          <span className="sidebar__employer-copy">
+            <span className="sidebar__employer-label">{airline ? 'Employed by' : 'Status'}</span>
+            <span className="sidebar__employer-name">{airline ? airline.name : 'Free agent'}</span>
+            <span className="sidebar__employer-role">
+              {airline ? `${roleTitleFor(pilot)} · Base ${pilot.baseIata || '—'}` : `${rank.name} · ${pilot.focus === 'cargo' ? 'Cargo' : 'Passenger'} track`}
+            </span>
+          </span>
+        </button>
+
+        <nav className="sidebar__nav" aria-label="Main navigation">
+          <div className="side-group"><span>Flight operations</span></div>
+          {flightOps.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`side-link ${effectiveView === item.id ? 'side-link--active' : ''}`}
+              aria-current={effectiveView === item.id ? 'page' : undefined}
+              onClick={() => navigate(item.id)}
+            >
+              <item.icon size={17} />
+              <span>{item.label}</span>
+              {item.live && (
+                <span className="side-link__live">
+                  <span className="pulse-dot" /> LIVE
+                </span>
+              )}
+            </button>
+          ))}
+
+          <div className="side-group"><span>Pilot career</span></div>
+          {careerOps.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`side-link ${effectiveView === item.id ? 'side-link--active' : ''}`}
+              aria-current={effectiveView === item.id ? 'page' : undefined}
+              onClick={() => navigate(item.id)}
+            >
+              <item.icon size={17} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar__bottom">
+          <div className="side-pilot">
+            <span className="side-pilot__avatar" aria-hidden="true">{initials}</span>
+            <div className="side-pilot__copy">
+              <div className="side-pilot__name">{pilot.name}</div>
+              <div className="side-pilot__rank">{rank.name}</div>
+            </div>
+            <span className="side-pilot__balance">{formatMoney(pilot.balance)}</span>
+          </div>
+          <div className="sidebar__local" title="Career, logbook and ledger are saved in this browser on this PC.">
+            <Wifi size={11} /> Local mode{serverVersion ? ` · ${serverVersion}` : ''}
+          </div>
+        </div>
+      </aside>
+
+      <div className="app-body">
+        <header className="topbar">
+          <button type="button" className="icon-btn topbar__menu" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+            <Menu size={20} />
+          </button>
+          <div className="topbar__title">
+            <span className="topbar__crumb">{airline ? `${airline.name} · ${pilot.baseIata || '—'}` : 'Free agent · TurnAround'}</span>
+            <span className="topbar__page">{pageTitle}</span>
+          </div>
+          <div className="topbar__spacer" />
+          <span className="topbar__clock" aria-label="Current time in UTC">
+            <span className="pulse-dot" aria-hidden="true" />
+            <strong>{formatUtcClock(now)}z</strong>
+            <span>{formatUtcDate(now)}</span>
+          </span>
+          {activeFlight && effectiveView !== 'active' && (
+            <button type="button" className="topbar__chip topbar__chip--flight" onClick={() => navigate('active')} title="Return to your active sector">
+              <span className="topbar__chip-dot" />
+              <span className="topbar__chip-label">Active: {activeFlight.origin} → {activeFlight.destination}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="topbar__chip"
+            onClick={() => navigate('integrations')}
+            title={simbrief.plan ? `SimBrief linked · latest OFP ${simbrief.plan.origin.iata} → ${simbrief.plan.destination.iata}` : 'Open Integrations'}
+          >
+            <span className={`topbar__chip-dot ${simbriefChip.dot ? `topbar__chip-dot--${simbriefChip.dot}` : ''}`} />
+            <span className="topbar__chip-label">{simbriefChip.label}</span>
+          </button>
+        </header>
+
+        <main className="app-content" id="main-content">
+          {effectiveView === 'overview' && (
+            <Overview
+              career={career}
+              simbrief={simbrief}
+              onNavigate={navigate}
+              onBriefRoute={briefRoute}
+              onOpenCareerTab={openCareerTab}
+            />
+          )}
+          {effectiveView === 'flights' && (
+            <FlightBoard
+              career={career}
+              settings={settings}
+              simbrief={simbrief}
+              initialRouteId={pendingRouteId}
+              onConsumeInitialRoute={consumeInitialRoute}
+              onStartFlight={handleStartFlight}
+              onNavigate={navigate}
+              onRefreshSimbrief={refreshSimbrief}
+            />
+          )}
+          {effectiveView === 'active' && (career.activeFlight || result) && (
+            <ActiveFlightView
+              career={career}
+              simbrief={simbrief}
+              result={result}
+              onCompleteFlight={handleCompleteFlight}
+              onAbortFlight={handleAbortFlight}
+              onFinishDebrief={handleFinishDebrief}
+            />
+          )}
+          {effectiveView === 'career' && (
+            <CareerView
+              career={career}
+              onCareerChange={setCareer}
+              tab={careerTab}
+              onTabChange={setCareerTab}
+              onNavigate={navigate}
+              toast={toast}
+            />
+          )}
+          {effectiveView === 'training' && (
+            <TrainingView
+              career={career}
+              onCareerChange={setCareer}
+              toast={toast}
+              onOpenCareerRanks={() => openCareerTab('ranks')}
+              onNavigate={navigate}
+            />
+          )}
+          {effectiveView === 'logbook' && <LogbookView career={career} onNavigate={navigate} />}
+          {effectiveView === 'finances' && <FinancesView career={career} />}
+          {effectiveView === 'integrations' && (
+            <IntegrationsView
+              career={career}
+              settings={settings}
+              onSettingsChange={setSettings}
+              simbrief={simbrief}
+              onSaveSimbrief={saveSimbrief}
+              onRefreshSimbrief={refreshSimbrief}
+              onResetCareer={handleResetCareer}
+              toast={toast}
+            />
+          )}
+        </main>
+      </div>
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}
+
+function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: number) => void }) {
+  return (
+    <div className="toast-stack" aria-live="polite" aria-atomic="false">
+      {toasts.map((item) => (
+        <div className={`toast toast--${item.tone}`} key={item.id} role="status">
+          {item.tone === 'success' ? <CheckCircle size={17} /> : item.tone === 'error' ? <AlertTriangle size={17} /> : <Info size={17} />}
+          <span>{item.message}</span>
+          <button type="button" className="toast__close" onClick={() => onDismiss(item.id)} aria-label="Dismiss notification">
+            <X size={14} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

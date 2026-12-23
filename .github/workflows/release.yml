@@ -1,0 +1,89 @@
+name: Build and release TurnAround
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: turnaround-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: v1.0.${{ github.run_number }}
+
+jobs:
+  release:
+    # A manual run from another branch must not publish that branch as the latest release.
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the app
+        env:
+          TURNAROUND_VERSION: ${{ env.RELEASE_TAG }}
+        run: npm run build
+
+      - name: Check data files
+        run: npx tsx scripts/validate-data.ts
+
+      - name: Check the career engine
+        run: npx tsx scripts/check-engine.ts
+
+      - name: Package the app payload
+        run: node scripts/package-payload.mjs
+
+      - name: Build TurnAround.exe
+        run: node scripts/build-launcher.mjs
+
+      - name: Write the launcher manifest
+        run: node scripts/write-launcher-manifest.mjs
+
+      - name: Test the launcher and auto-update
+        shell: bash
+        run: node scripts/check-launcher.mjs --binary --payload build/TurnAround-win-x64.zip
+
+      - name: Write checksums
+        run: node scripts/write-checksums.mjs build/TurnAround.exe build/TurnAround-win-x64.zip build/launcher.json
+
+      - name: Publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$RELEASE_TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = "true" ]; then
+              gh release delete "$TAG" --yes
+            else
+              echo "Release $TAG is already published; nothing to do."
+              exit 0
+            fi
+          fi
+          NOTES=$(printf '%s\n' \
+            "TurnAround $TAG" \
+            "" \
+            "Download TurnAround.exe and run it. On first start it installs the latest app files and opens TurnAround in your browser. Later releases install automatically while it is open." \
+            "" \
+            "Requires Windows 10 or 11 (64-bit). This build is unsigned, so Windows SmartScreen can show a warning: select More info, then Run anyway." \
+            "" \
+            "Built from $GITHUB_SHA.")
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "TurnAround $TAG" --notes "$NOTES"
+          gh release upload "$TAG" build/TurnAround.exe build/TurnAround-win-x64.zip build/launcher.json build/SHA256SUMS.txt
+          gh release edit "$TAG" --draft=false --latest
