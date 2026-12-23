@@ -32,6 +32,8 @@
     "postject": "^1.0.0-alpha.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "resedit": "^3.1.1",
+    "resedit-cli": "^3.1.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"

@@ -8,13 +8,7 @@ export function BrandMark({ compact = false, light = false }: { compact?: boolea
   return (
     <span className={`brand ${light ? 'brand--light' : ''}`}>
       <span className="brand__mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" focusable="false">
-          <path
-            d="M4.5 19.5c5.2-.8 8.6-3.7 12-9.8l2.4-4.2 1.2 5.2 7 3-7 2.5-1.6 4.8c-1 2.8-3.8 4.4-8 5l1.7-3.9-7.7-2.6z"
-            fill="currentColor"
-          />
-          <path d="M4 6h11.5l-2.2 3.2H7.4L4 6z" fill="currentColor" opacity=".6" />
-        </svg>
+        <img src="/logo.svg" alt="" draggable={false} />
       </span>
       <span className="brand__text">
         <span className="brand__name">TurnAround</span>

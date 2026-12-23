@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="turnaround-logo-title turnaround-logo-desc">
+  <title id="turnaround-logo-title">TurnAround logo</title>
+  <desc id="turnaround-logo-desc">A gold and cream TA monogram inside a navy hexagon badge, circled by an orbit arrow, with the word TURNAROUND on a gold-trimmed banner.</desc>
+  <defs>
+    <linearGradient id="ta-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ddb255"/>
+      <stop offset="0.5" stop-color="#c99a3d"/>
+      <stop offset="1" stop-color="#b0812a"/>
+    </linearGradient>
+    <linearGradient id="ta-gold-soft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2ba60"/>
+      <stop offset="1" stop-color="#bd8e34"/>
+    </linearGradient>
+    <linearGradient id="ta-navy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#112135"/>
+      <stop offset="1" stop-color="#0a1625"/>
+    </linearGradient>
+    <linearGradient id="ta-cream" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbf8f0"/>
+      <stop offset="1" stop-color="#e9e1d0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Hexagon badge -->
+  <polygon points="256,54 430,152 430,356 256,458 82,356 82,152" fill="url(#ta-navy)" stroke="url(#ta-gold)" stroke-width="7" stroke-linejoin="miter"/>
+  <polygon points="256,78 410,164 410,344 256,435 102,344 102,164" fill="none" stroke="url(#ta-gold)" stroke-width="2.4" stroke-linejoin="miter"/>
+  <polygon points="256,90 401,170 401,338 256,423 111,338 111,170" fill="none" stroke="#c99a3d" stroke-width="1" opacity="0.6"/>
+
+  <!-- Circuit-line accents along the frame -->
+  <g fill="none" stroke="#c99a3d" stroke-width="1.5" opacity="0.9">
+    <path d="M93 207h17v9h-8v10H93"/>
+    <path d="M93 297h17v-9h-8v-10H93"/>
+    <path d="M173 136l17-10v9h12"/>
+    <path d="M173 379l17 10v-9h12"/>
+    <path d="M419 207h-17v9h8v10h9"/>
+    <path d="M419 297h-17v-9h8v-10h9"/>
+    <path d="M339 136l-17-10v9h-12"/>
+    <path d="M339 379l-17 10v-9h-12"/>
+  </g>
+
+  <!-- T banner plate -->
+  <g>
+    <polygon points="156,357 356,357 345,401 167,401" fill="#0b1929" stroke="url(#ta-gold)" stroke-width="3.6" stroke-linejoin="miter"/>
+    <polygon points="163,363 349,363 340,395 172,395" fill="none" stroke="#c99a3d" stroke-width="1" opacity="0.55"/>
+    <text x="256" y="387" text-anchor="middle" font-family="'Arial Black', 'Segoe UI', Arial, Helvetica, sans-serif" font-weight="900" font-size="22.5" letter-spacing="2.6" fill="#f6f2e8" textLength="164" lengthAdjust="spacingAndGlyphs">TURNAROUND</text>
+  </g>
+
+  <!-- T monogram -->
+  <g>
+    <path d="M143 176H281L272 198H152Z" fill="url(#ta-gold)"/>
+    <path d="M152 198H272L267 207H157Z" fill="url(#ta-cream)"/>
+    <path d="M190 198H226V336H190Z" fill="url(#ta-cream)"/>
+    <path d="M217 198H226V336H217Z" fill="url(#ta-gold)"/>
+    <!-- Airliner silhouette cut into the T bar -->
+    <path d="M208 184L211 194L229 200L212 199L211 207L216 211L208 208L200 211L205 207L204 199L187 200L205 194Z" fill="#0b1929"/>
+  </g>
+
+  <!-- A monogram -->
+  <g>
+    <path d="M287 166L376 337H343L327 307H260L245 337H211Z" fill="url(#ta-gold-soft)"/>
+    <path d="M286 224L311 287H266Z" fill="#0b1929"/>
+    <path d="M286 225L266 287H308" fill="none" stroke="url(#ta-cream)" stroke-width="4.2" stroke-linejoin="miter" stroke-linecap="square"/>
+  </g>
+
+  <!-- Orbit and arrow -->
+  <g>
+    <path d="M304 191C337 170 371 179 382 203C366 188 338 184 307 198Z" fill="url(#ta-gold-soft)"/>
+    <path d="M150 266C124 302 148 337 205 343C267 349 327 318 363 268" fill="none" stroke="url(#ta-gold)" stroke-width="14" stroke-linecap="round"/>
+    <path d="M158 278C144 304 166 327 208 331C262 336 314 310 348 266" fill="none" stroke="url(#ta-cream)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M390 214L336 235L353 249L341 276L369 260Z" fill="url(#ta-gold)"/>
+    <path d="M387 210L332 232L349 246L338 272L365 256Z" fill="url(#ta-cream)"/>
+  </g>
+</svg>

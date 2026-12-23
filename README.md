@@ -1,3 +1,5 @@
+<p align="center"><img src="public/logo.svg" alt="TurnAround logo" width="120" /></p>
+
 # TurnAround
 
 TurnAround is a local-first airline career companion for Microsoft Flight Simulator 2024. It gives a single pilot the full airline experience on one PC: a career from Cadet to widebody Captain, real airlines and route networks, type ratings, landing grades, an economy with pay and bonuses, live weather and ATC briefings, and SimBrief flight plans.
@@ -66,7 +68,7 @@ npm start
 | `npm start` | Serve the production build and API (`node server.mjs --prod`) |
 | `npm run typecheck` | Run the TypeScript compiler without emitting files |
 | `npm run build:payload` | Package the built app and its production dependencies into `build/TurnAround-<platform>-<arch>.zip` |
-| `npm run build:launcher` | Build the single-file launcher executable for the current platform (`build/TurnAround.exe` on Windows) |
+| `npm run build:launcher` | Build the single-file launcher executable for the current platform (`build/TurnAround.exe` on Windows, with the TurnAround logo, icon and file details) |
 | `node scripts/write-launcher-manifest.mjs` | Write `build/launcher.json`, which tells existing launchers whether a new executable is available |
 | `npm run check:launcher` | Run install, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
 | `npx tsx scripts/validate-data.ts` | Check airports, airlines, fleets, routes and ratings for data issues |
@@ -87,7 +89,7 @@ Pushing or merging to `main` starts [`.github/workflows/release.yml`](.github/wo
 
 A release only becomes latest after all assets are uploaded, so the launcher never sees a half-finished release. Manual runs from other branches are skipped, so only `main` can publish. No manual version bump is needed for each push; the release tag and the version shown in the app come from the workflow run number. If the workflow fails, the previous release stays latest.
 
-The launcher updates the app files automatically for every release. The launcher executable updates itself only when `launcher/version.mjs` changes to a higher version; bump that value when you change `launcher/main.mjs` or the way the executable is built. To ship a normal fix or feature, just push to `main`.
+The launcher updates the app files automatically for every release. The launcher executable updates itself only when `launcher/version.mjs` changes to a higher version; bump that value when you change `launcher/main.mjs`, the logo icon or the way the executable is built. To ship a normal fix or feature, just push to `main`.
 
 Launcher options for advanced use:
 
@@ -144,7 +146,7 @@ Each sector briefing lets you switch source tabs. The briefing chooses the arriv
   release.yml           Build, test and publish GitHub Releases on push to main
 launcher/
   main.mjs              Launcher, installer, auto-updater and server host (bundled into TurnAround.exe)
-  version.mjs           Launcher version; bump it when the launcher executable changes
+  version.mjs           Launcher version; bump it when the executable, icon or metadata change
 server.mjs              Express server, API routes and static/Vite serving
 server/
   weather.mjs           Weather source adapters, Auto order and network data
@@ -161,14 +163,21 @@ src/
   data/                 Fleet, ranks, airports, airlines and route networks
   styles/               Base, shell, operations, active flight and module styles
 scripts/
-  build-launcher.mjs    Bundle the launcher and embed it into the single executable
+  build-launcher.mjs    Bundle the launcher, add the icon and version details on Windows, and embed it into the single executable
   package-payload.mjs   Package the server, web build and production dependencies
   check-launcher.mjs    End-to-end installer, update, checksum, rollback and self-update checks
   write-checksums.mjs   Write SHA256SUMS.txt for release assets
   write-launcher-manifest.mjs  Write launcher.json for launcher self-updates
   validate-data.ts      Data checks
   check-engine.ts       Career engine checks
+public/
+  logo.svg              TurnAround logo (vector source for the app and icons)
+  favicon.svg           Copy of logo.svg for old direct favicon links
+  turnaround.ico        Launcher and browser icon (16, 24, 32, 48, 64, 128 and 256 px PNG frames)
+  apple-touch-icon.png  180 px home-screen icon on a white background
 ```
+
+To regenerate the raster icons after a logo change, render `public/logo.svg` on a transparent background at 16, 24, 32, 48, 64, 128 and 256 px and pack those PNGs into `public/turnaround.ico`. Render it at 180 px on white for `public/apple-touch-icon.png`.
 
 ## Notes and limits
 
