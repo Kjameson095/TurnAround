@@ -76,6 +76,35 @@ export function validateCareer(career, receipts) {
     if (!Number.isFinite(weekStart) || new Date(weekStart).getUTCDay() !== 1) fail('Roster week must start on a Monday.');
     if (typeof roster.bidAt !== 'string' || !Number.isFinite(Date.parse(roster.bidAt))) fail('Roster bid time is invalid.');
   }
+  if (career.reservation !== null && career.reservation !== undefined) {
+    const reservation = career.reservation;
+    if (!isObject(reservation)) fail('Flight reservation is invalid.');
+    if (typeof reservation.routeId !== 'string' || !reservation.routeId.trim()) fail('Flight reservation is missing its route.');
+    if (typeof reservation.plannedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reservation.plannedDate)) {
+      fail('Flight reservation date is invalid.');
+    }
+    const plannedDate = Date.parse(`${reservation.plannedDate}T00:00:00.000Z`);
+    if (!Number.isFinite(plannedDate) || new Date(plannedDate).toISOString().slice(0, 10) !== reservation.plannedDate) {
+      fail('Flight reservation date is invalid.');
+    }
+    if (typeof reservation.plannedDepartureLocal !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(reservation.plannedDepartureLocal)) {
+      fail('Flight reservation departure time is invalid.');
+    }
+    if (typeof reservation.reservedAt !== 'string' || !Number.isFinite(Date.parse(reservation.reservedAt))) {
+      fail('Flight reservation time is invalid.');
+    }
+  }
+  if (isObject(career.activeFlight)) {
+    const active = career.activeFlight;
+    if (active.plannedDate !== undefined && active.plannedDate !== null) {
+      if (typeof active.plannedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(active.plannedDate)) fail('Active flight planned date is invalid.');
+    }
+    if (active.plannedDepartureLocal !== undefined && active.plannedDepartureLocal !== null) {
+      if (typeof active.plannedDepartureLocal !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(active.plannedDepartureLocal)) {
+        fail('Active flight planned departure time is invalid.');
+      }
+    }
+  }
   if (!receipts || typeof receipts.verify !== 'function') {
     throw new Error('Receipt verification is not configured.');
   }

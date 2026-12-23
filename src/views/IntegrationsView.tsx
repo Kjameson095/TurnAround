@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle,
@@ -14,11 +14,12 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Upload,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { CareerState, IntegrationSettings, TelemetryStatus, WeatherSourceId } from '../types';
-import { downloadCareerBackup } from '../lib/storage';
+import type { CareerBackupFile, CareerState, IntegrationSettings, TelemetryStatus, WeatherSourceId } from '../types';
+import { parseCareerBackup } from '../lib/storage';
 import { requestWeather } from '../lib/api';
 import { WEATHER_SOURCE_OPTIONS } from '../lib/weather';
 import { formatDate, formatDuration, timeAgo } from '../lib/aviation';
@@ -38,6 +39,8 @@ interface IntegrationsViewProps {
   telemetry: TelemetryStatus | null;
   onSaveSimbrief: (userId: string) => Promise<{ ok: boolean; error?: string }>;
   onRefreshSimbrief: () => void;
+  onExportCareer: () => Promise<{ filename: string }>;
+  onImportCareer: (backup: CareerBackupFile) => Promise<{ ok: boolean; error?: string }>;
   onResetCareer: () => void;
   toast: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -130,6 +133,8 @@ export function IntegrationsView({
   telemetry,
   onSaveSimbrief,
   onRefreshSimbrief,
+  onExportCareer,
+  onImportCareer,
   onResetCareer,
   toast,
 }: IntegrationsViewProps) {
@@ -144,6 +149,11 @@ export function IntegrationsView({
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [tests, setTests] = useState<Record<TestKind, TestStatus>>(IDLE_TESTS);
   const [resetOpen, setResetOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{ filename: string; backup: CareerBackupFile } | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setSimbriefDraft(settings.simbriefUserId);
@@ -302,12 +312,57 @@ export function IntegrationsView({
     toast('SayIntentions keys removed.', 'info');
   }
 
-  function handleBackup() {
+  async function handleBackup() {
+    setBackupBusy(true);
     try {
-      const filename = downloadCareerBackup(career, settings);
+      const { filename } = await onExportCareer();
       toast(`Backup downloaded: ${filename}`, 'success');
-    } catch {
-      toast('Could not download the backup in this browser.', 'error');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not export your career.', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  function openImportPicker() {
+    setImportError(null);
+    importInputRef.current?.click();
+  }
+
+  async function handleImportFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setImportError(null);
+    if (file.size > 2 * 1024 * 1024) {
+      const message = 'That file is too large to be a TurnAround backup.';
+      setImportError(message);
+      toast(message, 'error');
+      return;
+    }
+    try {
+      const backup = parseCareerBackup(await file.text());
+      setPendingImport({ filename: file.name, backup });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not read that backup file.';
+      setImportError(message);
+      toast(message, 'error');
+    }
+  }
+
+  async function confirmImport() {
+    if (!pendingImport) return;
+    setImportBusy(true);
+    setImportError(null);
+    const result = await onImportCareer(pendingImport.backup);
+    setImportBusy(false);
+    if (result.ok) {
+      const filename = pendingImport.filename;
+      setPendingImport(null);
+      setImportError(null);
+      toast(`Career restored from ${filename}.`, 'success');
+    } else {
+      setImportError(result.error ?? 'Could not restore the backup.');
     }
   }
 
@@ -747,25 +802,106 @@ export function IntegrationsView({
           <h2 className="section-title" style={{ marginTop: 8 }}>Your career stays on this PC</h2>
           <p className="section-sub">
             TurnAround has no account system and no cloud database. Your career, logbook and ledger are saved in a local file on
-            this PC, with a browser copy kept as a cache. Integration keys are kept in this browser and used only by the local
-            server for your own weather requests. Backups never include API keys.
+            this PC, with a browser copy kept as a cache. To move to a new PC, download a career backup and restore it there. The
+            backup includes your career and the local telemetry signing key, so verified PIREPs still validate after import.
+            Keep the backup private and do not share it. API keys stay in this browser and are never included.
           </p>
           <ul className="int-data__list">
             <li><ShieldCheck size={15} /> Career, logbook, ledger and active sector: saved in a local file on this PC</li>
-            <li><ShieldCheck size={15} /> SimBrief, weather and network data: fetched live by the local server</li>
+            <li><ShieldCheck size={15} /> Career backup: JSON file with your progress and telemetry signing key</li>
+            <li><ShieldCheck size={15} /> SimBrief, weather and network API keys: kept in this browser, never in a backup</li>
             <li><ShieldCheck size={15} /> Resetting your career keeps Integrations and API keys</li>
           </ul>
         </div>
         <div className="int-data__actions">
-          <button type="button" className="btn btn--outline" onClick={handleBackup}>
-            <Download size={15} /> Download career backup
+          <button type="button" className="btn btn--outline" onClick={() => void handleBackup()} disabled={backupBusy}>
+            {backupBusy ? <RefreshCw size={15} className="spin" /> : <Download size={15} />}
+            {backupBusy ? 'Preparing backup…' : 'Download career backup'}
           </button>
+          <button type="button" className="btn btn--outline" onClick={openImportPicker} disabled={importBusy}>
+            <Upload size={15} /> Restore from backup
+          </button>
+          <input
+            ref={importInputRef}
+            className="sr-only"
+            type="file"
+            accept=".json,application/json"
+            onChange={(event) => void handleImportFile(event)}
+            aria-label="Choose a career backup file"
+          />
           <button type="button" className="btn btn--danger" onClick={() => setResetOpen(true)}>
             <RotateCcw size={15} /> Reset career
           </button>
-          <span className="int-data__note">Backup file: JSON · keys excluded</span>
+          <span className="int-data__note">Backup file: JSON · telemetry key included · API keys excluded</span>
+          {importError && !pendingImport && (
+            <div className="callout callout--bad" role="alert" style={{ marginTop: 8 }}>
+              <AlertTriangle size={15} />
+              <span>{importError}</span>
+            </div>
+          )}
         </div>
       </section>
+
+      <Modal
+        open={Boolean(pendingImport)}
+        onClose={() => {
+          if (!importBusy) {
+            setPendingImport(null);
+            setImportError(null);
+          }
+        }}
+        kicker="Restore backup"
+        title="Replace your career with this backup?"
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn--outline"
+              disabled={importBusy}
+              onClick={() => {
+                setPendingImport(null);
+                setImportError(null);
+              }}
+            >
+              Keep current career
+            </button>
+            <button type="button" className="btn btn--primary" onClick={() => void confirmImport()} disabled={importBusy}>
+              {importBusy ? <RefreshCw size={14} className="spin" /> : <Upload size={14} />}
+              {importBusy ? 'Restoring…' : 'Restore career'}
+            </button>
+          </>
+        }
+      >
+        {pendingImport && (
+          <>
+            <p>
+              <strong>{pendingImport.backup.career.pilot.name}</strong> · {pendingImport.backup.career.pilot.hours.toFixed(1)} h ·{' '}
+              {pendingImport.backup.career.pilot.flights} sectors · {pendingImport.backup.career.log.length} PIREP
+              {pendingImport.backup.career.log.length === 1 ? '' : 's'}
+            </p>
+            <p className="muted">
+              Exported {pendingImport.backup.exportedAt ? formatDate(pendingImport.backup.exportedAt, true) : 'date unknown'} ·{' '}
+              {pendingImport.filename}
+            </p>
+            <div className="callout callout--info" style={{ marginTop: 14 }}>
+              <Info size={15} />
+              <span>
+                This replaces your current career on this PC, including the local career file. Your API keys stay saved.{' '}
+                {pendingImport.backup.telemetryKey
+                  ? 'The backup includes its telemetry signing key, so verified PIREPs keep working on this PC.'
+                  : 'This backup has no telemetry signing key. Verified PIREPs in it cannot be checked unless the current PC already has its key.'}
+              </span>
+            </div>
+            {importError && (
+              <div className="callout callout--bad" role="alert" style={{ marginTop: 12 }}>
+                <AlertTriangle size={15} />
+                <span>{importError}</span>
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
 
       <Modal
         open={resetOpen}

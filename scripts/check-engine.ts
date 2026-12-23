@@ -1,10 +1,11 @@
-import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST } from '../src/lib/career';
+import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST } from '../src/lib/career';
 import { ALL_ROUTES, AIRLINE_ROUTES, getRoute } from '../src/data/networks';
 import { AIRLINES, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
 import { RANKS } from '../src/data/ranks';
-import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents } from '../src/lib/aviation';
+import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents, logbookTotals } from '../src/lib/aviation';
 import { buildRoster, rosterWeekStart } from '../src/lib/roster';
+import { buildTimetable, localDateAt, localTimeAt, nextTimetableDeparture, plannedDepartureUtcFor, zonedDateTimeToUtc } from '../src/lib/timetable';
 import { getRank } from '../src/lib/career';
 import * as serverRules from '../server/career-rules.mjs';
 import type { TelemetryVerification } from '../src/types';
@@ -257,6 +258,88 @@ console.log('telemetry verification checks passed');
     throw new Error('Roster bid was not stored on a Monday week.');
   }
   console.log('realism checks passed', { windPenalty: windy.windPenalty, stabilityPenalty: unstable.stabilityPenalty, comfort: rough.score, diversionBase: divRes.pay.basePay, recurrentCost: RECURRENT_COST });
+}
+
+// Timetables, reservations, preferred departure time and logbook day/night totals.
+{
+  const jfkAfternoon = zonedDateTimeToUtc('2026-12-23', '14:00', 'America/New_York');
+  if (jfkAfternoon.toISOString() !== '2026-12-23T19:00:00.000Z') {
+    throw new Error(`New York local 14:00 did not convert to 19:00 UTC (${jfkAfternoon.toISOString()}).`);
+  }
+  const londonAfternoon = zonedDateTimeToUtc('2026-12-23', '14:00', 'Europe/London');
+  if (londonAfternoon.toISOString() !== '2026-12-23T14:00:00.000Z') {
+    throw new Error('London local 14:00 did not convert to 14:00 UTC.');
+  }
+  const tokyoMorning = zonedDateTimeToUtc('2026-12-23', '14:00', 'Asia/Tokyo');
+  if (tokyoMorning.toISOString() !== '2026-12-23T05:00:00.000Z') {
+    throw new Error('Tokyo local 14:00 did not convert to 05:00 UTC.');
+  }
+  if (localDateAt(jfkAfternoon, 'America/New_York') !== '2026-12-23' || localTimeAt(jfkAfternoon, 'America/New_York') !== '14:00') {
+    throw new Error('Local date or time did not round trip in the airport time zone.');
+  }
+  const jfkSummer = plannedDepartureUtcFor('JFK', '2026-07-15', '14:00');
+  if (jfkSummer?.toISOString() !== '2026-07-15T18:00:00.000Z') {
+    throw new Error(`JFK planned departure did not convert to UTC with daylight time (${jfkSummer?.toISOString()}).`);
+  }
+  if (plannedDepartureUtcFor('JFK', '2026-02-30', '14:00') !== null) {
+    throw new Error('Planned departure accepted an invalid local date.');
+  }
+  const timetable = buildTimetable(rr, '2026-12-23');
+  if (timetable.length !== 4) throw new Error('A daily timetable should have four departures.');
+  if (!timetable.some((slot) => slot.label === 'Afternoon' && slot.departureLocal >= '14:00' && slot.departureLocal <= '17:20')) {
+    throw new Error('The daily timetable is missing an afternoon departure.');
+  }
+  for (const slot of timetable) {
+    if (Date.parse(slot.arrivalUtc) - Date.parse(slot.departureUtc) !== rr.blockMinutes * 60000) {
+      throw new Error('Timetable arrival time does not match the sector block time.');
+    }
+    if (!slot.departureUtc || !slot.arrivalLocal) throw new Error('Timetable slot is incomplete.');
+  }
+  const nextDeparture = nextTimetableDeparture(rr, new Date('2026-12-23T12:00:00.000Z'));
+  if (Date.parse(nextDeparture.departureUtc) < Date.parse('2026-12-23T12:00:00.000Z')) {
+    throw new Error('Next timetable departure is in the past.');
+  }
+
+  const planPilot = createCareer({ name: 'Timetable Pilot', focus: 'cargo', path: 'regional', starterAirlineId: 'swiftair' });
+  let planned = reserveFlight(planPilot, rr.id, '2026-12-25', '14:30', '2026-12-23T12:00:00.000Z');
+  if (planned.reservation?.routeId !== rr.id || planned.reservation.plannedDepartureLocal !== '14:30') {
+    throw new Error('Reservation was not stored.');
+  }
+  // The reservation never blocks another date or time.
+  let plannedFlight = startFlight(planned, rr.id, { plannedDate: '2026-12-23', plannedDepartureLocal: '09:15' });
+  if (plannedFlight.activeFlight?.plannedDepartureLocal !== '09:15' || plannedFlight.activeFlight.plannedDate !== '2026-12-23') {
+    throw new Error('Chosen departure date and time were not saved on the active sector.');
+  }
+  if (plannedFlight.reservation !== null) throw new Error('A reservation should clear when its route starts.');
+  const plannedResult = completeFlight(plannedFlight, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Afternoon planned flight');
+  if (plannedResult.log.plannedDepartureLocal !== '09:15' || plannedResult.log.plannedDate !== '2026-12-23') {
+    throw new Error('Chosen departure date and time were not saved on the PIREP.');
+  }
+  serverRules.validateCareerEconomics(plannedResult.state, (message: string) => {
+    throw new Error(`Planned departure PIREP failed server checks: ${message}`);
+  });
+  const cancelled = cancelReservation(planned);
+  if (cancelled.reservation !== null) throw new Error('Reservation was not cancelled.');
+  let invalidReservationThrew = false;
+  try {
+    reserveFlight(planPilot, rr.id, '2026-12-25', '25:00');
+  } catch {
+    invalidReservationThrew = true;
+  }
+  if (!invalidReservationThrew) throw new Error('Reservation accepted an invalid departure time.');
+
+  const dayLog = { ...plannedResult.log, plannedDepartureLocal: '14:00', blockMinutes: 120, date: '2026-12-23T12:00:00.000Z' };
+  const nightLog = { ...plannedResult.log, plannedDepartureLocal: '22:00', blockMinutes: 120, date: '2026-12-23T12:00:00.000Z' };
+  const totals = logbookTotals([dayLog, nightLog]);
+  if (totals.dayHours !== 2 || totals.nightHours !== 2) {
+    throw new Error(`Logbook day/night totals did not follow the planned local departure time (${totals.dayHours}/${totals.nightHours}).`);
+  }
+  console.log('timetable and reservation checks passed', {
+    nextDeparture: `${nextDeparture.departureLocal} local`,
+    afternoon: timetable.find((slot) => slot.label === 'Afternoon')?.departureLocal,
+    dayHours: totals.dayHours,
+    nightHours: totals.nightHours,
+  });
 }
 
 // Server rules must match the app engine and the bundled career data snapshot.

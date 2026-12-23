@@ -816,6 +816,18 @@ export function validateCareerEconomics(career, fail) {
     if (entry.approachType !== undefined && (typeof entry.approachType !== 'string' || !APPROACH_TYPES.has(entry.approachType))) {
       fail(`${label}: approach type is invalid.`);
     }
+    if (entry.plannedDate !== undefined && entry.plannedDate !== null) {
+      if (typeof entry.plannedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.plannedDate)) fail(`${label}: planned date is invalid.`);
+      const parsedDate = Date.parse(`${entry.plannedDate}T00:00:00.000Z`);
+      if (!Number.isFinite(parsedDate) || new Date(parsedDate).toISOString().slice(0, 10) !== entry.plannedDate) {
+        fail(`${label}: planned date is invalid.`);
+      }
+    }
+    if (entry.plannedDepartureLocal !== undefined && entry.plannedDepartureLocal !== null) {
+      if (typeof entry.plannedDepartureLocal !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.plannedDepartureLocal)) {
+        fail(`${label}: planned departure time is invalid.`);
+      }
+    }
     if (entry.flightTimes !== undefined) {
       const raw = entry.flightTimes;
       if (!telemetry) fail(`${label}: flight times need telemetry verification.`);

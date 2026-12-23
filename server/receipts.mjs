@@ -201,18 +201,59 @@ export class ReceiptAuthority {
       }
     }
     if (!create) return null;
+    return this._writeSecretFile(crypto.randomBytes(32));
+  }
+
+  _writeSecretFile(secret) {
     fs.mkdirSync(this.dataDir, { recursive: true });
-    const fresh = crypto.randomBytes(32);
+    const file = this.secretFile;
     const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(temp, `${fresh.toString('hex')}\n`, { mode: 0o600 });
+    fs.writeFileSync(temp, `${secret.toString('hex')}\n`, { mode: 0o600 });
     try {
       fs.chmodSync(temp, 0o600);
     } catch {
       // Windows does not use POSIX file modes; the data folder is per-user.
     }
     fs.renameSync(temp, file);
-    this.secret = fresh;
-    return fresh;
+    this.secret = secret;
+    return secret;
+  }
+
+  /** Current signing key as hex, for a portable career backup. Creates a key when none exists yet. */
+  exportKeyHex() {
+    return this._loadSecret(true).toString('hex');
+  }
+
+  /** Read the key file without creating or changing it. Returns null when no key exists. */
+  snapshotKeyHex() {
+    try {
+      const text = fs.readFileSync(this.secretFile, 'utf8').trim();
+      return /^[0-9a-f]{64}$/i.test(text) ? text.toLowerCase() : null;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  /** Install a signing key from a validated career backup so old verified PIREPs verify on this PC. */
+  installKeyHex(hex) {
+    if (typeof hex !== 'string' || !/^[0-9a-f]{64}$/i.test(hex)) {
+      throw new Error('Telemetry signing key is invalid.');
+    }
+    const secret = Buffer.from(hex.toLowerCase(), 'hex');
+    if (!this.dataDir) return secret;
+    this._writeSecretFile(secret);
+    return secret;
+  }
+
+  /** Put the previous signing key back after a failed import. */
+  restoreKeyHex(hex) {
+    if (hex === null || hex === undefined) {
+      if (this.dataDir) fs.rmSync(this.secretFile, { force: true });
+      this.secret = null;
+      return;
+    }
+    this.installKeyHex(hex);
   }
 
   /** Sign a verification record (without its receipt field). Returns receipt = payload.signature. */

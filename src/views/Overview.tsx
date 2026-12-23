@@ -21,7 +21,7 @@ import type { CareerState, SimBriefPlan, ViewId } from '../types';
 import { getAirport } from '../data/airports';
 import { airlineFleetNames, getAirline } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
-import { getAirlineRoutes } from '../data/networks';
+import { getAirlineRoutes, getRoute } from '../data/networks';
 import { RANKS, TIER_LABEL } from '../data/ranks';
 import {
   computePay,
@@ -36,6 +36,7 @@ import {
   xpProgressInLevel,
 } from '../lib/aviation';
 import { currencyStatus, dutyStatus, getRank, landingAverage, nextRankInfo } from '../lib/career';
+import { localTimeAt, zonedDateTimeToUtc } from '../lib/timetable';
 import { planMatchesRoute } from '../lib/weather';
 import { AirlineMark, EmptyState, GradeBadge, PageHeader, ProgressRing } from '../components/ui';
 
@@ -68,6 +69,21 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCar
   const next = nextRankInfo(pilot);
   const avg = landingAverage(pilot);
   const activeFlight = career.activeFlight;
+  const reservation = career.reservation ?? null;
+  const reservedRouteRaw = reservation ? getRoute(reservation.routeId) : null;
+  const reservedRoute = reservedRouteRaw && reservedRouteRaw.airlineId === pilot.employerId ? reservedRouteRaw : null;
+  const reservedOrigin = reservedRoute ? getAirport(reservedRoute.origin) : null;
+  const reservedDestination = reservedRoute ? getAirport(reservedRoute.destination) : null;
+  const reservedArrivalLocal =
+    reservation && reservedRoute
+      ? localTimeAt(
+          new Date(
+            zonedDateTimeToUtc(reservation.plannedDate, reservation.plannedDepartureLocal, reservedOrigin?.tz || 'UTC').getTime() +
+              reservedRoute.blockMinutes * 60000,
+          ),
+          reservedDestination?.tz || 'UTC',
+        )
+      : null;
   const firstName = pilot.name.trim().split(/\s+/)[0] || 'Captain';
   const xpInfo = xpProgressInLevel(pilot.xp);
   const hasRatings = pilot.ratingIds.length > 0;
@@ -137,6 +153,26 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCar
           </span>
           <span className="resume-banner__cta">
             Resume sector <ArrowRight size={16} />
+          </span>
+        </button>
+      )}
+
+      {!activeFlight && reservation && reservedRoute && (
+        <button type="button" className="resume-banner" onClick={() => onBriefRoute(reservedRoute.id)}>
+          <span className="resume-banner__icon"><Clock size={20} /></span>
+          <span className="resume-banner__copy">
+            <span className="resume-banner__kicker mono">Reserved flight · {reservation.plannedDate}</span>
+            <strong>
+              {reservedRoute.flightNo} · {reservedRoute.origin} → {reservedRoute.destination}
+            </strong>
+            <small>
+              Departs {reservation.plannedDepartureLocal} local ({reservedOrigin?.city ?? reservedRoute.origin})
+              {reservedArrivalLocal ? ` · Arrives ${reservedArrivalLocal} local (${reservedDestination?.city ?? reservedRoute.destination})` : ''}.
+              This is only a plan. You can fly any sector at any time.
+            </small>
+          </span>
+          <span className="resume-banner__cta">
+            Open briefing <ArrowRight size={16} />
           </span>
         </button>
       )}

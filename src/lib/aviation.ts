@@ -665,11 +665,20 @@ export function logbookTotals(logs: FlightLog[]): LogbookTotals {
     const origin = getAirport(log.origin);
     const dest = getAirport(log.destination);
     const lon = ((origin?.lon ?? 0) + (dest?.lon ?? origin?.lon ?? 0)) / 2;
-    const startMs = log.flightTimes?.takeoffAt ? Date.parse(log.flightTimes.takeoffAt) : Date.parse(log.date) - log.blockMinutes * 60000;
-    const midMs = (Number.isFinite(startMs) ? startMs : Date.now()) + (log.blockMinutes * 60000) / 2;
-    const utcHours = (((midMs / 3600000) % 24) + 24) % 24;
-    const localHours = (utcHours + lon / 15 + 24) % 24;
-    const night = localHours < 6 || localHours >= 20;
+    let night: boolean;
+    const planned = log.plannedDepartureLocal;
+    const plannedMinutes = planned ? Number(planned.slice(0, 2)) * 60 + Number(planned.slice(3, 5)) : null;
+    if (plannedMinutes !== null && Number.isFinite(plannedMinutes)) {
+      // Day or night follows the pilot's planned local departure time when one is saved.
+      const midLocalMinutes = (plannedMinutes + log.blockMinutes / 2) % 1440;
+      night = midLocalMinutes < 360 || midLocalMinutes >= 1200;
+    } else {
+      const startMs = log.flightTimes?.takeoffAt ? Date.parse(log.flightTimes.takeoffAt) : Date.parse(log.date) - log.blockMinutes * 60000;
+      const midMs = (Number.isFinite(startMs) ? startMs : Date.now()) + (log.blockMinutes * 60000) / 2;
+      const utcHours = (((midMs / 3600000) % 24) + 24) % 24;
+      const localHours = (utcHours + lon / 15 + 24) % 24;
+      night = localHours < 6 || localHours >= 20;
+    }
     if (night) nightHours += hours;
     else dayHours += hours;
     if ((log.landingContext?.crosswindKt ?? 0) >= 10) crosswindLandings += 1;

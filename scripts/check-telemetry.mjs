@@ -15,6 +15,24 @@ const airports = data.airports;
 const NM_TO_FT = 6076.12;
 const toRad = (deg) => (deg * Math.PI) / 180;
 
+function fakeSimConnectHandle() {
+  const handle = new EventEmitter();
+  handle.definitions = [];
+  handle.requests = [];
+  handle.mappedEvents = [];
+  handle.transmittedEvents = [];
+  handle.closed = false;
+  handle.addToDataDefinition = (...args) => handle.definitions.push(args);
+  handle.requestDataOnSimObject = (...args) => handle.requests.push(args);
+  handle.mapClientEventToSimEvent = (...args) => handle.mappedEvents.push(args);
+  handle.transmitClientEvent = (...args) => handle.transmittedEvents.push(args);
+  handle.close = () => {
+    handle.closed = true;
+    handle.emit('close');
+  };
+  return handle;
+}
+
 let checks = 0;
 function ok(condition, message) {
   assert.ok(condition, message);
@@ -529,16 +547,7 @@ console.log('Telemetry manager');
   offline.stop();
 }
 {
-  const fakeHandle = new EventEmitter();
-  fakeHandle.definitions = [];
-  fakeHandle.requests = [];
-  fakeHandle.closed = false;
-  fakeHandle.addToDataDefinition = (...args) => fakeHandle.definitions.push(args);
-  fakeHandle.requestDataOnSimObject = (...args) => fakeHandle.requests.push(args);
-  fakeHandle.close = () => {
-    fakeHandle.closed = true;
-    fakeHandle.emit('close');
-  };
+  const fakeHandle = fakeSimConnectHandle();
   const fake = buildFlight();
   let fakeNow = fake.samples[0].t;
   const receipts = new ReceiptAuthority({ secret: 'turnaround-telemetry-test-key' });
@@ -557,12 +566,46 @@ console.log('Telemetry manager');
   eq(connected.phase, 'connected', 'phase is connected');
   eq(fakeHandle.definitions.length, 20, '20 SimConnect variables are registered');
   eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
-  const { SimConnectPeriod, SimConnectConstants } = await import('node-simconnect');
+  eq(fakeHandle.mappedEvents.length, 4, 'four SimConnect time events are mapped on connect');
+  eq(
+    fakeHandle.mappedEvents.map((entry) => entry[1]).join(','),
+    'ZULU_YEAR_SET,ZULU_DAY_SET,ZULU_HOURS_SET,ZULU_MINUTES_SET',
+    'mapped events set simulator year, day, hours and minutes',
+  );
+  eq(fakeHandle.transmittedEvents.length, 0, 'no time event is sent before a planned time is armed');
+  const { SimConnectPeriod, SimConnectConstants, EventFlag } = await import('node-simconnect');
   eq(fakeHandle.requests[0][3], SimConnectPeriod.SECOND, 'data is requested once per second');
   eq(fakeHandle.requests[0][2], SimConnectConstants.OBJECT_ID_USER, 'data is requested for the user aircraft');
 
-  const armResult = manager.arm({ flightId: 'flt_mock', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  const armResult = manager.arm({
+    flightId: 'flt_mock',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
+  });
   eq(armResult.status.session.state, 'waiting', 'manager arms a tracking session');
+  ok(armResult.status.timeSync && armResult.status.timeSync.appliedAt, 'armed planned time is sent to MSFS when connected');
+  eq(fakeHandle.transmittedEvents.length, 4, 'simulator time sends year, day, hours and minutes');
+  eq(
+    fakeHandle.transmittedEvents.map((entry) => entry[2]).join(','),
+    '2026,357,14,27',
+    'simulator time uses the UTC year, day of year, hours and minutes',
+  );
+  for (const [index, event] of fakeHandle.transmittedEvents.entries()) {
+    eq(event[0], SimConnectConstants.OBJECT_ID_USER, 'simulator time is sent for the user aircraft');
+    eq(event[1], fakeHandle.mappedEvents[index][0], 'simulator time events use the mapped client event IDs in order');
+    eq(event[3], 1, 'simulator time events use the priority notification group');
+    eq(event[4], EventFlag.EVENT_FLAG_GROUPID_IS_PRIORITY, 'simulator time events use the priority group flag');
+  }
+  manager.arm({
+    flightId: 'flt_mock',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
+  });
+  eq(fakeHandle.transmittedEvents.length, 4, 're-arming the same sector and time does not set simulator time again');
 
   // Simulate SimConnect data packets in the same order as the data definition.
   for (const sample of fake.samples) {
@@ -617,6 +660,7 @@ console.log('Telemetry manager');
   eq(manager.getStatus().session.filingToken, null, 'claim uses up the filing token');
   const ackResult = manager.ack(after.session.id);
   ok(ackResult.acked && ackResult.status.session === null, 'ack clears the completed session');
+  eq(ackResult.status.timeSync, null, 'ack clears the simulator time status');
   fakeHandle.emit('quit');
   const dropped = manager.getStatus();
   ok(!dropped.connected && dropped.phase === 'disconnected', 'sim quit drops the connection');
@@ -625,6 +669,92 @@ console.log('Telemetry manager');
   assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'ZZZ' }), /Unknown arrival airport/);
   checks += 1;
   console.log('  ok  unknown arrival airport is rejected');
+}
+{
+  // A sector can be armed before MSFS connects; the planned time is applied when SimConnect connects.
+  const handles = [];
+  const pendingManager = new TelemetryManager({
+    supported: true,
+    airports,
+    retryMs: 20,
+    openSimConnect: async () => {
+      const handle = fakeSimConnectHandle();
+      handles.push(handle);
+      return { recvOpen: { applicationName: 'MSFS Pending' }, handle };
+    },
+  });
+  const pendingArm = pendingManager.arm({
+    flightId: 'flt_pending',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    simulatorTimeUtc: '2026-12-23T22:45:00.000Z',
+  });
+  ok(pendingArm.status.timeSync && pendingArm.status.timeSync.appliedAt === null, 'planned time waits while MSFS is disconnected');
+  assert.throws(
+    () => pendingManager.arm({ flightId: 'flt_bad_time', origin: 'LHR', destination: 'CDG', simulatorTimeUtc: 'not-a-date' }),
+    /valid simulator time/i,
+  );
+  ok(pendingManager.getStatus().session.flightId === 'flt_pending', 'an invalid planned time does not replace the armed session');
+  pendingManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const firstHandle = handles[0];
+  const pendingStatus = pendingManager.getStatus();
+  ok(pendingStatus.timeSync && pendingStatus.timeSync.appliedAt, 'pending time is applied when MSFS connects');
+  eq(firstHandle.transmittedEvents.length, 4, 'pending time sends four events after connect');
+  ok(
+    firstHandle.transmittedEvents.map((entry) => entry[2]).join(',') === '2026,357,22,45',
+    'pending time sends the planned UTC day, hours and minutes',
+  );
+
+  // A dropped link reconnects without moving the simulator clock back to the planned time.
+  firstHandle.emit('close');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  ok(handles.length === 2 && pendingManager.getStatus().connected, 'manager reconnects after SimConnect closes');
+  const secondHandle = handles[1];
+  eq(secondHandle.mappedEvents.length, 4, 'time events are mapped again on reconnect');
+  eq(secondHandle.transmittedEvents.length, 0, 'an applied time is not set again after a SimConnect reconnect');
+  ok(pendingManager.getStatus().timeSync?.appliedAt, 'applied time stays marked after reconnect');
+
+  pendingManager.arm({
+    flightId: 'flt_pending',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    simulatorTimeUtc: '2028-03-01T05:06:00.000Z',
+    restart: true,
+  });
+  ok(
+    secondHandle.transmittedEvents.map((entry) => entry[2]).join(',') === '2028,61,5,6',
+    'restarting tracking applies the planned time again, including leap-year day of year',
+  );
+  pendingManager.stop();
+  ok(handles.every((handle) => handle.closed), 'pending manager stop closes its SimConnect handles');
+}
+{
+  // A SimConnect transmit error is reported in the telemetry status.
+  const errorHandle = fakeSimConnectHandle();
+  errorHandle.transmitClientEvent = () => {
+    throw new Error('SimConnect rejected time event');
+  };
+  const errorManager = new TelemetryManager({
+    supported: true,
+    airports,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Error' }, handle: errorHandle }),
+  });
+  errorManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const errorArm = errorManager.arm({
+    flightId: 'flt_time_error',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
+  });
+  eq(errorArm.status.timeSync?.appliedAt, null, 'failed time event leaves the applied time empty');
+  ok(/rejected time event/.test(errorArm.status.timeSync?.error || ''), 'failed time event is reported in status');
+  errorManager.stop();
 }
 
 // ── 10. One-time filing tokens and signed receipts ─────────────────────────

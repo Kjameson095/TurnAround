@@ -50,6 +50,33 @@ import { getRank, type CompleteFlightResult } from '../lib/career';
 import { formatSimBriefWeight, planMatchesRoute } from '../lib/weather';
 import { AirlineMark, GradeBadge, Modal, PageHeader, ProgressRing } from '../components/ui';
 
+function simulatorTimeCallout(
+  active: NonNullable<CareerState['activeFlight']>,
+  telemetry: TelemetryStatus | null,
+  originCity: string,
+): { text: string; warn: boolean } | null {
+  const localTime = active.plannedDepartureLocal;
+  if (!localTime || !active.plannedDate) return null;
+  const sync = telemetry?.timeSync;
+  if (sync?.error) {
+    const reason = sync.error.replace(/[.!?]\s*$/, '');
+    return { text: `Could not set MSFS time to ${localTime} local. ${reason}. Set it manually in MSFS.`, warn: true };
+  }
+  if (sync?.appliedAt) {
+    return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}).`, warn: false };
+  }
+  if (telemetry && !telemetry.supported) {
+    return { text: `Automatic MSFS time setting is not available on this PC. Set MSFS to ${localTime} local manually.`, warn: true };
+  }
+  if (!telemetry) {
+    return { text: `The local server is unreachable, so MSFS time was not set. Set MSFS to ${localTime} local manually.`, warn: true };
+  }
+  if (telemetry.connected) {
+    return { text: `Setting MSFS local time to ${localTime} at ${originCity}…`, warn: false };
+  }
+  return { text: `MSFS local time will be set to ${localTime} at ${originCity} when MSFS connects. You can also set it manually.`, warn: false };
+}
+
 interface SimBriefState {
   plan: SimBriefPlan | null;
   loading: boolean;
@@ -260,6 +287,7 @@ export function ActiveFlightView({
   const rank = getRank(career.pilot.rankIndex);
   const origin = getAirport(active.origin);
   const destination = getAirport(active.destination);
+  const timeCallout = simulatorTimeCallout(active, telemetry, origin?.city ?? active.origin);
   const alternate = getAirport(active.alternateIata);
   const basePay = computePay(route, airline, aircraft, rank, 0).basePay;
   // Prefer the OFP snapshot saved when the sector started. Older saves fall back to the live plan.
@@ -416,6 +444,9 @@ export function ActiveFlightView({
               <div><span>Distance</span><strong>{active.distanceNm.toLocaleString('en-US')} nm</strong></div>
               <div><span>Cruise</span><strong>{formatAltitude(active.cruiseAltFt)}</strong></div>
               <div><span>Alternate</span><strong>{active.alternateIata}</strong></div>
+              {active.plannedDepartureLocal && (
+                <div><span>Planned departure</span><strong>{active.plannedDepartureLocal} local</strong></div>
+              )}
               <div><span>Started</span><strong>{hmmZ(active.startedAt)}</strong></div>
             </div>
           </section>
@@ -438,6 +469,19 @@ export function ActiveFlightView({
                   <dt>Alternate</dt>
                   <dd>{active.alternateIata}{alternate ? ` · ${alternate.name}` : ''}</dd>
                 </div>
+                {active.plannedDepartureLocal && (
+                  <div>
+                    <dt>Planned departure</dt>
+                    <dd>
+                      <strong className="mono">{active.plannedDepartureLocal}</strong> local at {active.origin}
+                      {active.plannedDate ? ` · ${active.plannedDate}` : ''}.{' '}
+                      {active.plannedDate
+                        ? 'TurnAround sets MSFS local time to this departure when the sector starts.'
+                        : 'Set MSFS time to match if you want that daylight.'}{' '}
+                      The timetable is only a guide.
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>Base sector pay</dt>
                   <dd><strong>{formatMoney(basePay)}</strong> at {rank.name} rank, before landing bonus</dd>
@@ -466,6 +510,12 @@ export function ActiveFlightView({
                   telemetry is not connected, manual entry stays available and is marked unverified.
                 </span>
               </div>
+              {timeCallout && (
+                <div className={`callout ${timeCallout.warn ? 'callout--warn' : 'callout--info'} active-note`}>
+                  <Info size={15} />
+                  <span>{timeCallout.text}</span>
+                </div>
+              )}
             </section>
 
             <section className="card card--pad active-card">

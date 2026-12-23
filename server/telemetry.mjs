@@ -23,6 +23,17 @@ const APP_NAME = 'TurnAround';
 const DATA_DEFINITION_ID = 1;
 const DATA_REQUEST_ID = 2;
 const DEFAULT_RETRY_MS = 5000;
+const EVENT_NOTIFICATION_GROUP = 1;
+
+// SimConnect client events used to set simulator UTC time. MSFS derives local
+// time from UTC at the aircraft position, so the client converts the planned
+// local departure at the origin airport to UTC before arming telemetry.
+const TIME_EVENT_IDS = {
+  ZULU_YEAR_SET: 1,
+  ZULU_DAY_SET: 2,
+  ZULU_HOURS_SET: 3,
+  ZULU_MINUTES_SET: 4,
+};
 
 const SIM_VARIABLES = [
   ['PLANE LATITUDE', 'degrees', 'FLOAT64'],
@@ -88,6 +99,8 @@ export class TelemetryManager {
     this.stopped = false;
     this.timer = null;
     this.generation = 0;
+    this.timeSync = null;
+    this._simconnect = null;
   }
 
   start() {
@@ -114,20 +127,39 @@ export class TelemetryManager {
     this.connected = false;
     this.sim = null;
     this.phase = this.supported ? 'disconnected' : 'unsupported';
+    this._simconnect = null;
   }
 
-  arm({ flightId, origin, destination, startedAt, restart = false } = {}) {
+  arm({ flightId, origin, destination, startedAt, restart = false, simulatorTimeUtc = null } = {}) {
+    let requestedTime = null;
+    if (simulatorTimeUtc !== null && simulatorTimeUtc !== undefined && simulatorTimeUtc !== '') {
+      const parsed = typeof simulatorTimeUtc === 'string' ? Date.parse(simulatorTimeUtc) : NaN;
+      if (!Number.isFinite(parsed)) throw new Error('A valid simulator time is required.');
+      requestedTime = new Date(parsed).toISOString();
+    }
     const session = this.tracker.arm({ flightId, origin, destination, startedAt, restart });
+    if (requestedTime) {
+      const existing = this.timeSync;
+      const sameRequest = existing && existing.flightId === session.flightId && existing.simulatorTimeUtc === requestedTime;
+      if (!sameRequest || restart) {
+        this.timeSync = { flightId: session.flightId, simulatorTimeUtc: requestedTime, appliedAt: null, error: null };
+      }
+      if (this.connected) this._applyScheduledTime();
+    } else if (this.timeSync && this.timeSync.flightId !== session.flightId) {
+      this.timeSync = null;
+    }
     return { session, status: this.getStatus() };
   }
 
   cancel() {
     this.tracker.cancel();
+    this.timeSync = null;
     return this.getStatus();
   }
 
   ack(sessionId) {
     const acked = this.tracker.ack(typeof sessionId === 'string' ? sessionId : '');
+    if (acked) this.timeSync = null;
     return { acked, status: this.getStatus() };
   }
 
@@ -220,7 +252,42 @@ export class TelemetryManager {
       lastSampleAt: this.tracker.lastSampleAt ? new Date(this.tracker.lastSampleAt).toISOString() : null,
       live: this.tracker.getLive(),
       session: this.tracker.getSession(),
+      timeSync: this.timeSync ? { ...this.timeSync } : null,
     };
+  }
+
+  _applyScheduledTime() {
+    const pending = this.timeSync;
+    if (!pending || pending.appliedAt || !this.connected || !this.handle) return;
+    const session = this.tracker.getSession();
+    if (!session || session.flightId !== pending.flightId || session.state === 'failed' || session.state === 'complete') return;
+    try {
+      const { SimConnectConstants, EventFlag } = this._simconnect || {};
+      if (!SimConnectConstants || !EventFlag || typeof this.handle.transmitClientEvent !== 'function') {
+        throw new Error('SimConnect time control is not available.');
+      }
+      const instant = new Date(pending.simulatorTimeUtc);
+      const year = instant.getUTCFullYear();
+      const dayOfYear = Math.floor((Date.UTC(year, instant.getUTCMonth(), instant.getUTCDate()) - Date.UTC(year, 0, 1)) / 86400000) + 1;
+      const events = [
+        [TIME_EVENT_IDS.ZULU_YEAR_SET, year],
+        [TIME_EVENT_IDS.ZULU_DAY_SET, dayOfYear],
+        [TIME_EVENT_IDS.ZULU_HOURS_SET, instant.getUTCHours()],
+        [TIME_EVENT_IDS.ZULU_MINUTES_SET, instant.getUTCMinutes()],
+      ];
+      for (const [eventId, value] of events) {
+        this.handle.transmitClientEvent(
+          SimConnectConstants.OBJECT_ID_USER,
+          eventId,
+          value,
+          EVENT_NOTIFICATION_GROUP,
+          EventFlag.EVENT_FLAG_GROUPID_IS_PRIORITY,
+        );
+      }
+      this.timeSync = { ...pending, appliedAt: new Date(this.now()).toISOString(), error: null };
+    } catch (error) {
+      this.timeSync = { ...pending, error: errorMessage(error) };
+    }
   }
 
   _scheduleRetry() {
@@ -264,9 +331,12 @@ export class TelemetryManager {
     }
 
     try {
-      const { SimConnectDataType, SimConnectPeriod, SimConnectConstants } = mod;
+      const { SimConnectDataType, SimConnectPeriod, SimConnectConstants, EventFlag } = mod;
       for (const [name, unit, type] of SIM_VARIABLES) {
         handle.addToDataDefinition(DATA_DEFINITION_ID, name, unit, SimConnectDataType[type]);
+      }
+      for (const [eventName, eventId] of Object.entries(TIME_EVENT_IDS)) {
+        handle.mapClientEventToSimEvent(eventId, eventName);
       }
       handle.requestDataOnSimObject(
         DATA_REQUEST_ID,
@@ -284,7 +354,7 @@ export class TelemetryManager {
       this.phase = 'disconnected';
       this.connected = false;
       this.sim = null;
-      this.error = `SimConnect data request failed: ${errorMessage(error)}`;
+      this.error = `SimConnect setup failed: ${errorMessage(error)}`;
       this._scheduleRetry();
       return;
     }
@@ -295,7 +365,9 @@ export class TelemetryManager {
     this.sim = session.recvOpen?.applicationName || 'Microsoft Flight Simulator';
     this.error = null;
     this.lastConnectedAt = new Date(this.now()).toISOString();
+    this._simconnect = { SimConnectConstants: mod.SimConnectConstants, EventFlag: mod.EventFlag };
     console.log(`TurnAround telemetry connected to ${this.sim}.`);
+    this._applyScheduledTime();
 
     const drop = (message) => {
       if (generation !== this.generation || this.handle !== handle) return;
@@ -304,6 +376,7 @@ export class TelemetryManager {
       this.sim = null;
       this.phase = 'disconnected';
       this.error = message;
+      this._simconnect = null;
       this.tracker.noteLinkLost();
       try {
         handle.close?.();

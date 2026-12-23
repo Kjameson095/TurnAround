@@ -557,6 +557,13 @@ function LandingDetail({ log }: { log: FlightLog }) {
         <div><span>Aircraft</span><strong>{aircraft?.name ?? log.aircraftCode}</strong><small className="mono">{log.aircraftCode} · Vref {log.metrics.vref} kt</small></div>
         <div><span>Route</span><strong>{log.origin} → {log.destination}</strong><small>{formatDuration(log.blockMinutes)} · {log.distanceNm.toLocaleString('en-US')} nm</small></div>
         <div><span>Date</span><strong>{formatDate(log.date)}</strong><small className="mono">{new Date(log.date).toISOString().slice(11, 16)}z</small></div>
+        {log.plannedDepartureLocal && (
+          <div>
+            <span>Planned departure</span>
+            <strong className="mono">{log.plannedDepartureLocal} local</strong>
+            <small>{log.plannedDate ?? ''}</small>
+          </div>
+        )}
         {log.tailNumber && <div><span>Tail number</span><strong className="mono">{log.tailNumber}</strong><small>{airline?.name ?? ''}</small></div>}
         {log.landingContext?.runwayIdent && <div><span>Landing runway</span><strong className="mono">{log.landingContext.runwayIdent}</strong><small>{log.landingContext.flightCategory ?? '—'}</small></div>}
         {log.landingContext?.wind && log.landingContext.wind.speedKt !== null && (

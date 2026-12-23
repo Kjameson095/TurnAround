@@ -363,6 +363,15 @@ try {
   ok(!authority.verify({ ...windRecord, wind: { ...windRecord.wind, speedKt: 3 } }), 'edited wind breaks the receipt');
   ok(!authority.verify({ ...windRecord, wind: undefined }), 'deleted wind breaks the receipt');
 
+  const exportedKey = authority.exportKeyHex();
+  ok(/^[0-9a-f]{64}$/.test(exportedKey), 'career export provides the telemetry signing key as 64 hex characters');
+  const newPcDir = path.join(root, 'new-pc-keys');
+  const newPcAuthority = new ReceiptAuthority({ dataDir: newPcDir });
+  ok(!newPcAuthority.verify(telemetry), 'a new PC does not accept old verified receipts before the key is installed');
+  newPcAuthority.installKeyHex(exportedKey);
+  ok(newPcAuthority.verify(telemetry), 'installing the exported telemetry key lets old verified receipts verify on a new PC');
+  ok(newPcAuthority.snapshotKeyHex() === exportedKey, 'the installed telemetry key is saved in the new data folder');
+
   const emptyDir = path.join(root, 'empty');
   const emptyAuthority = new ReceiptAuthority({ dataDir: emptyDir });
   ok(!emptyAuthority.verify(telemetry), 'a different data folder does not accept another server receipt');
@@ -384,6 +393,15 @@ try {
   assert.deepEqual(store.read(), career1);
   checks += 1;
   console.log('  ok  valid career with a signed PIREP and an unverified manual PIREP reads back');
+
+  const movedPcDir = path.join(root, 'moved-pc');
+  const movedReceipts = new ReceiptAuthority({ dataDir: movedPcDir });
+  movedReceipts.installKeyHex(receipts.exportKeyHex());
+  const movedStore = new CareerStore({ dataDir: movedPcDir, receipts: movedReceipts });
+  movedStore.write(career1);
+  assert.deepEqual(movedStore.read(), career1);
+  checks += 1;
+  console.log('  ok  career with verified PIREPs moves to a new data folder with the exported signing key');
 
   const legacyLog = manualLog('legacy_1');
   delete legacyLog.unverified;
@@ -705,6 +723,8 @@ try {
   richLog.payloadBonus = payloadBonusFor(richLog.pay.basePay, richLog.payloadFactor);
   richLog.comfort = computeComfort(richLog.metrics, AIRCRAFT, null);
   richLog.approachType = 'Visual';
+  richLog.plannedDate = '2026-12-23';
+  richLog.plannedDepartureLocal = '14:30';
   richLog.tailNumber = AIRLINE.country === 'US' ? 'N1234' : AIRLINE.country === 'GB' ? 'G-ABCD' : 'G-ABCD';
   const richCareer = makeCareer([verified, richLog]);
   {
@@ -778,6 +798,20 @@ try {
       pattern: /flight times need telemetry verification/,
       mutate(career) {
         career.log[1].flightTimes = { startedAt: NOW, takeoffAt: NOW, touchdownAt: NOW, rolloutAt: NOW, airborneMinutes: 10, blockMinutes: 10 };
+      },
+    },
+    {
+      name: 'manual PIREP with an invalid planned departure time',
+      pattern: /planned departure time is invalid/,
+      mutate(career) {
+        career.log[1].plannedDepartureLocal = '25:00';
+      },
+    },
+    {
+      name: 'manual PIREP with an invalid planned date',
+      pattern: /planned date is invalid/,
+      mutate(career) {
+        career.log[1].plannedDate = '2026-02-30';
       },
     },
   ]) {
@@ -888,6 +922,27 @@ try {
     const broken = clone(rosterCareer);
     broken.roster.weekStart = '2026-12-22';
     forgedCases.push({ name: 'roster week that does not start on Monday', career: broken, pattern: /Roster week must start on a Monday/ });
+  }
+
+  const reservedCareer = makeCareer([verified]);
+  reservedCareer.reservation = { routeId: ROUTE.id, plannedDate: '2026-12-24', plannedDepartureLocal: '14:30', reservedAt: NOW };
+  validateCareer(reservedCareer, receipts);
+  checks += 1;
+  console.log('  ok  valid flight reservation is accepted');
+  {
+    const broken = clone(reservedCareer);
+    broken.reservation.plannedDepartureLocal = '25:00';
+    forgedCases.push({ name: 'reservation with an invalid departure time', career: broken, pattern: /Flight reservation departure time is invalid/ });
+  }
+  {
+    const broken = clone(reservedCareer);
+    broken.reservation.plannedDate = '2026-02-30';
+    forgedCases.push({ name: 'reservation with an invalid date', career: broken, pattern: /Flight reservation date is invalid/ });
+  }
+  {
+    const broken = clone(reservedCareer);
+    broken.reservation.routeId = '';
+    forgedCases.push({ name: 'reservation without a route', career: broken, pattern: /Flight reservation is missing its route/ });
   }
 
   // Signed arrival wind on verified PIREPs.

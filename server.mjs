@@ -7,7 +7,7 @@ import { resolveWeather } from './server/weather.mjs';
 import { fetchSimBriefPlan } from './server/simbrief.mjs';
 import { TelemetryManager } from './server/telemetry.mjs';
 import { ReceiptAuthority } from './server/receipts.mjs';
-import { CareerStore, resolveDataDir } from './server/career-store.mjs';
+import { CareerStore, resolveDataDir, validateCareer } from './server/career-store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.argv.includes('--prod') || process.env.NODE_ENV === 'production';
@@ -93,6 +93,7 @@ app.post('/api/telemetry/arm', (req, res) => {
       destination: body.destination,
       startedAt: body.startedAt,
       restart: body.restart === true,
+      simulatorTimeUtc: body.simulatorTimeUtc ?? null,
     });
     res.set('Cache-Control', 'no-store');
     res.json(result.status);
@@ -150,6 +151,86 @@ app.put('/api/career', (req, res) => {
   } catch (error) {
     res.set('Cache-Control', 'no-store');
     res.status(error?.statusCode || 500).json({ error: error?.message || 'Could not save the career file.' });
+  }
+});
+
+app.post('/api/career/export', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const career = body.career;
+    if (!career) {
+      const error = new Error('There is no career to export.');
+      error.statusCode = 400;
+      throw error;
+    }
+    validateCareer(career, receipts);
+    const backup = {
+      app: 'TurnAround',
+      kind: 'career-backup',
+      version: career.version,
+      exportedAt: new Date().toISOString(),
+      telemetryKey: receipts.exportKeyHex(),
+      career,
+    };
+    res.set('Cache-Control', 'no-store');
+    res.json({ backup });
+  } catch (error) {
+    res.set('Cache-Control', 'no-store');
+    res.status(error?.statusCode || 400).json({ error: error?.message || 'Could not export the career.' });
+  }
+});
+
+app.post('/api/career/import', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const backup = body.backup && typeof body.backup === 'object' ? body.backup : body;
+    if (!backup || backup.app !== 'TurnAround' || backup.kind !== 'career-backup') {
+      const error = new Error('This file is not a TurnAround career backup.');
+      error.statusCode = 400;
+      throw error;
+    }
+    if (backup.version !== 1) {
+      const error = new Error('This career backup version is not supported.');
+      error.statusCode = 400;
+      throw error;
+    }
+    const career = backup.career;
+    const telemetryKey = backup.telemetryKey;
+    if (telemetryKey !== undefined && telemetryKey !== null) {
+      if (typeof telemetryKey !== 'string' || !/^[0-9a-f]{64}$/i.test(telemetryKey)) {
+        const error = new Error('The backup telemetry signing key is invalid.');
+        error.statusCode = 400;
+        throw error;
+      }
+      const backupReceipts = new ReceiptAuthority({ secret: Buffer.from(telemetryKey.toLowerCase(), 'hex') });
+      validateCareer(career, backupReceipts);
+      const previousKey = receipts.snapshotKeyHex();
+      receipts.installKeyHex(telemetryKey.toLowerCase());
+      try {
+        const saved = careerStore.write(career);
+        res.set('Cache-Control', 'no-store');
+        res.json({ career: saved });
+      } catch (error) {
+        receipts.restoreKeyHex(previousKey);
+        throw error;
+      }
+      return;
+    }
+    try {
+      const saved = careerStore.write(career);
+      res.set('Cache-Control', 'no-store');
+      res.json({ career: saved });
+    } catch (error) {
+      if (Array.isArray(career?.log) && career.log.some((log) => log && log.telemetry)) {
+        const wrapped = new Error('This backup has verified PIREPs but no telemetry signing key. Export a new backup from the original PC, then import that file.');
+        wrapped.statusCode = error?.statusCode || 400;
+        throw wrapped;
+      }
+      throw error;
+    }
+  } catch (error) {
+    res.set('Cache-Control', 'no-store');
+    res.status(error?.statusCode || 400).json({ error: error?.message || 'Could not import the career backup.' });
   }
 });
 

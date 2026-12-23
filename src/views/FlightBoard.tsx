@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   Check,
   Clock,
   ExternalLink,
@@ -34,8 +35,19 @@ import {
   computeXp,
   getAlternateIata,
 } from '../lib/aviation';
-import { bidRoster, getRank, startFlight } from '../lib/career';
+import { bidRoster, cancelReservation, getRank, reserveFlight, startFlight } from '../lib/career';
 import { buildRoster, rosterWeekDates, rosterWeekStart } from '../lib/roster';
+import {
+  buildTimetable,
+  daylightLabel,
+  isDaylightAt,
+  isValidHhmm,
+  isValidLocalDate,
+  localDateAt,
+  localTimeAt,
+  nextTimetableDeparture,
+  zonedDateTimeToUtc,
+} from '../lib/timetable';
 import { formatSimBriefWeight, planMatchesRoute, weatherConditions } from '../lib/weather';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
 import { WeatherPanel, type WeatherSnapshot } from '../components/WeatherPanel';
@@ -54,6 +66,7 @@ interface FlightBoardProps {
   onConsumeInitialRoute: () => void;
   onStartFlight: (state: CareerState) => void;
   onCareerChange: (state: CareerState) => void;
+  onSettingsChange: (settings: IntegrationSettings) => void;
   onNavigate: (view: ViewId) => void;
   onRefreshSimbrief: () => void;
 }
@@ -84,6 +97,7 @@ export function FlightBoard({
   onConsumeInitialRoute,
   onStartFlight,
   onCareerChange,
+  onSettingsChange,
   onNavigate,
   onRefreshSimbrief,
 }: FlightBoardProps) {
@@ -137,8 +151,20 @@ export function FlightBoard({
   const [visibleCount, setVisibleCount] = useState(20);
   const [weatherSnap, setWeatherSnap] = useState<WeatherSnapshot | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
+  const [plannedTime, setPlannedTime] = useState(() =>
+    isValidHhmm(settings.preferredDepartureTime) ? settings.preferredDepartureTime : '14:00',
+  );
+  const [plannedDateOverride, setPlannedDateOverride] = useState<string | null>(null);
   const briefingRef = useRef<HTMLDivElement | null>(null);
   const consumedRef = useRef(false);
+
+  useEffect(() => {
+    if (isValidHhmm(settings.preferredDepartureTime)) setPlannedTime(settings.preferredDepartureTime);
+  }, [settings.preferredDepartureTime]);
+
+  useEffect(() => {
+    setPlannedDateOverride(null);
+  }, [selectedId]);
 
   useEffect(() => {
     if (initialRouteId && !consumedRef.current) {
@@ -268,6 +294,55 @@ export function FlightBoard({
 
   const alternateIata = selectedRoute ? getAlternateIata(selectedRoute.destination) : null;
   const simMatch = selectedRoute ? planMatchesRoute(simbrief.plan, selectedRoute) : false;
+  const reservation = career.reservation ?? null;
+  const reservedRoute = reservation ? routes.find((route) => route.id === reservation.routeId) ?? null : null;
+  const reservedOrigin = reservedRoute ? getAirport(reservedRoute.origin) : null;
+  const reservedDestination = reservedRoute ? getAirport(reservedRoute.destination) : null;
+  const reservedDepartureUtc =
+    reservation && reservedRoute
+      ? zonedDateTimeToUtc(reservation.plannedDate, reservation.plannedDepartureLocal, reservedOrigin?.tz || 'UTC')
+      : null;
+  const reservedArrivalLocal =
+    reservedDepartureUtc && reservedRoute
+      ? localTimeAt(
+          new Date(reservedDepartureUtc.getTime() + reservedRoute.blockMinutes * 60000),
+          reservedDestination?.tz || 'UTC',
+        )
+      : null;
+  const plannedOrigin = selectedRoute ? getAirport(selectedRoute.origin) : null;
+  const plannedDestination = selectedRoute ? getAirport(selectedRoute.destination) : null;
+  const plannedOriginZone = plannedOrigin?.tz || 'UTC';
+  const plannedDestinationZone = plannedDestination?.tz || 'UTC';
+  const todayLocal = localDateAt(new Date(), plannedOriginZone);
+  const plannedDate = plannedDateOverride && isValidLocalDate(plannedDateOverride) ? plannedDateOverride : todayLocal;
+  const timetableSlots = selectedRoute ? buildTimetable(selectedRoute, plannedDate) : [];
+  const plannedDepartureUtc =
+    selectedRoute && isValidHhmm(plannedTime) ? zonedDateTimeToUtc(plannedDate, plannedTime, plannedOriginZone) : null;
+  const plannedArrivalUtc =
+    selectedRoute && plannedDepartureUtc
+      ? new Date(plannedDepartureUtc.getTime() + selectedRoute.blockMinutes * 60000)
+      : null;
+  const plannedArrivalLocal = plannedArrivalUtc ? localTimeAt(plannedArrivalUtc, plannedDestinationZone) : null;
+  const plannedArrivalDateLocal = plannedArrivalUtc ? localDateAt(plannedArrivalUtc, plannedDestinationZone) : null;
+  const plannedDepartureDaylight =
+    plannedDepartureUtc && plannedOrigin ? isDaylightAt(plannedDepartureUtc, plannedOrigin) : null;
+  const plannedArrivalDaylight =
+    plannedArrivalUtc && plannedDestination ? isDaylightAt(plannedArrivalUtc, plannedDestination) : null;
+  const plannedDaylightText =
+    plannedDepartureDaylight === null || plannedArrivalDaylight === null
+      ? null
+      : plannedDepartureDaylight && plannedArrivalDaylight
+        ? 'Daylight'
+        : !plannedDepartureDaylight && !plannedArrivalDaylight
+          ? 'Night'
+          : 'Day / night';
+  const isReservedHere = Boolean(
+    reservation &&
+      selectedRoute &&
+      reservation.routeId === selectedRoute.id &&
+      reservation.plannedDate === plannedDate &&
+      reservation.plannedDepartureLocal === plannedTime,
+  );
   const weatherRouteKey = selectedRoute
     ? [
         getAirport(selectedRoute.origin)?.icao ?? '',
@@ -276,6 +351,27 @@ export function FlightBoard({
       ].join(',')
     : '';
   const weatherReady = Boolean(weatherSnap && weatherSnap.routeKey === weatherRouteKey && !weatherSnap.loading);
+
+  function handlePlannedTime(next: string) {
+    if (!isValidHhmm(next)) return;
+    setPlannedTime(next);
+    onSettingsChange({ ...settings, preferredDepartureTime: next });
+    setStartError(null);
+  }
+
+  function handleReserve() {
+    if (!selectedRoute) return;
+    try {
+      setStartError(null);
+      onCareerChange(reserveFlight(career, selectedRoute.id, plannedDate, plannedTime));
+    } catch (error) {
+      setStartError(error instanceof Error ? error.message : 'Could not reserve this flight.');
+    }
+  }
+
+  function handleCancelReservation() {
+    onCareerChange(cancelReservation(career));
+  }
 
   function handleStart() {
     if (!selectedRoute || !weatherReady) return;
@@ -296,6 +392,8 @@ export function FlightBoard({
           ? { direction: decoded.windDir, speedKt: decoded.windSpeed, gustKt: decoded.windGust }
           : null,
         flightCategory: decoded?.flightCategory ?? null,
+        plannedDate,
+        plannedDepartureLocal: plannedTime,
       });
       onStartFlight(next);
     } catch (error) {
@@ -327,6 +425,43 @@ export function FlightBoard({
           </div>
         }
       />
+
+      {reservation && (
+        <section className="card card--pad" style={{ marginBottom: 16 }}>
+          <div className="section-head">
+            <div>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Reserved flight</div>
+              {reservedRoute ? (
+                <>
+                  <h2 className="section-title" style={{ marginTop: 8 }}>
+                    {reservedRoute.flightNo} · {reservedRoute.origin} → {reservedRoute.destination}
+                  </h2>
+                  <p className="section-head__sub">
+                    {reservation.plannedDate} · Departs {reservation.plannedDepartureLocal} local (
+                    {reservedOrigin?.city ?? reservedRoute.origin})
+                    {reservedArrivalLocal ? ` · Arrives ${reservedArrivalLocal} local (${reservedDestination?.city ?? reservedRoute.destination})` : ''}.
+                    This is only a plan. You can fly any sector at any time.
+                  </p>
+                </>
+              ) : (
+                <p className="section-head__sub" style={{ marginTop: 8 }}>
+                  Your reservation is not in your current airline schedule. You can cancel it anytime.
+                </p>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {reservedRoute && (
+                <button type="button" className="btn btn--sm btn--primary" onClick={() => handleSelect(reservedRoute.id)}>
+                  Open briefing <ArrowRight size={14} />
+                </button>
+              )}
+              <button type="button" className="btn btn--sm btn--outline" onClick={handleCancelReservation}>
+                Cancel reservation
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="board-layout">
         <div className="board-main">
@@ -484,6 +619,7 @@ export function FlightBoard({
                 const origin = getAirport(route.origin);
                 const destination = getAirport(route.destination);
                 const aircraft = AIRCRAFT[route.aircraftCode];
+                const nextDeparture = nextTimetableDeparture(route);
                 const selected = route.id === selectedId;
                 return (
                   <button
@@ -537,6 +673,9 @@ export function FlightBoard({
 
                     <span className="route-card__meta">
                       <span><Clock size={12} /> {formatDuration(route.blockMinutes)}</span>
+                      <span title={`Next timetable departure at ${origin?.city ?? route.origin} local time`}>
+                        <Calendar size={12} /> Next {nextDeparture.departureLocal} local
+                      </span>
                       <span>{route.distanceNm.toLocaleString('en-US')} nm</span>
                       <span>{formatAltitude(route.cruiseAltFt)}</span>
                       <span>{route.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>
@@ -670,6 +809,114 @@ export function FlightBoard({
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div className="card card--pad" style={{ marginTop: 16 }}>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Timetable &amp; departure time</div>
+                <h4 style={{ margin: '8px 0 4px' }}>Fly at the time you want</h4>
+                <p className="section-sub" style={{ marginTop: 0 }}>
+                  Daily timetable in local time at {plannedOrigin?.city ?? selectedRoute.origin}. It is a guide and never blocks a flight.
+                </p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(132px, 1fr))', gap: 8, marginTop: 10 }}>
+                  {timetableSlots.map((slot) => {
+                    const active = plannedTime === slot.departureLocal;
+                    const offset = slot.arrivalDayOffset > 0 ? ` +${slot.arrivalDayOffset}` : slot.arrivalDayOffset < 0 ? ` ${slot.arrivalDayOffset}` : '';
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        className="card"
+                        aria-pressed={active}
+                        onClick={() => handlePlannedTime(slot.departureLocal)}
+                        style={{
+                          padding: 10,
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          borderColor: active ? 'var(--brand)' : undefined,
+                        }}
+                      >
+                        <span className="eyebrow eyebrow--plain">{slot.label}</span>
+                        <strong className="mono" style={{ display: 'block', marginTop: 4 }}>
+                          {slot.departureLocal} → {slot.arrivalLocal}{offset}
+                        </strong>
+                        <small style={{ opacity: 0.75 }}>{daylightLabel(slot.daylight)}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    <span className="field__label">Local date at {selectedRoute.origin}</span>
+                    <input
+                      className="input"
+                      type="date"
+                      value={plannedDate}
+                      min={todayLocal}
+                      onChange={(event) => {
+                        if (isValidLocalDate(event.target.value)) {
+                          setPlannedDateOverride(event.target.value);
+                          setStartError(null);
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="field" style={{ margin: 0 }}>
+                    <span className="field__label">Departure time local</span>
+                    <input
+                      className="input input--mono"
+                      type="time"
+                      value={plannedTime}
+                      step={300}
+                      onChange={(event) => handlePlannedTime(event.target.value)}
+                    />
+                  </label>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                  {[
+                    ['Morning', '08:00'],
+                    ['Afternoon', '14:00'],
+                    ['Evening', '18:30'],
+                    ['Night', '21:30'],
+                  ].map(([label, time]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={`seg__btn ${plannedTime === time ? 'seg__btn--active' : ''}`}
+                      aria-pressed={plannedTime === time}
+                      onClick={() => handlePlannedTime(time)}
+                    >
+                      {label} · {time}
+                    </button>
+                  ))}
+                </div>
+                <p style={{ margin: '10px 0 0', fontSize: 13 }}>
+                  Departs <strong className="mono">{plannedTime}</strong> local ({selectedRoute.origin}) · Arrives{' '}
+                  <strong className="mono">{plannedArrivalLocal ?? '—'}</strong> local ({selectedRoute.destination}
+                  {plannedArrivalDateLocal && plannedArrivalDateLocal !== plannedDate ? ` · ${plannedArrivalDateLocal}` : ''})
+                  {plannedDaylightText ? ` · ${plannedDaylightText}` : ''}.
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className={`btn btn--sm ${isReservedHere ? 'btn--outline' : 'btn--primary'}`}
+                    onClick={handleReserve}
+                    disabled={isReservedHere}
+                  >
+                    {isReservedHere ? (
+                      <><Check size={14} /> Flight reserved</>
+                    ) : (
+                      <><Calendar size={14} /> Reserve this flight</>
+                    )}
+                  </button>
+                  {reservation && !isReservedHere && (
+                    <button type="button" className="btn btn--sm btn--ghost" onClick={handleCancelReservation}>
+                      Cancel current reservation
+                    </button>
+                  )}
+                </div>
+                <p className="small-muted" style={{ marginTop: 8 }}>
+                  Your departure time is saved as a plan. When MSFS telemetry is connected, starting the sector sets MSFS local time to {plannedTime} at {selectedRoute.origin} automatically. You can still fly whenever you like.
+                </p>
               </div>
 
               <div className="card briefing-simbrief">
@@ -830,8 +1077,8 @@ export function FlightBoard({
                       : !weatherReady
                         ? 'Loading the live weather briefing for this sector…'
                         : simMatch
-                          ? 'The matched SimBrief OFP and current arrival weather will be saved to this sector.'
-                          : 'Current arrival weather will be saved to this sector. Fly it in MSFS 2024, then file your PIREP.'}
+                          ? `The matched SimBrief OFP, planned ${plannedTime} local departure and current arrival weather will be saved to this sector.`
+                          : `Current arrival weather and planned ${plannedTime} local departure will be saved to this sector. Fly it in MSFS 2024, then file your PIREP.`}
                 </p>
               </div>
             </div>

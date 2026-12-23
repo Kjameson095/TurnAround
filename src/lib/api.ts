@@ -1,4 +1,5 @@
 import type {
+  CareerBackupFile,
   CareerState,
   IntegrationSettings,
   SimBriefPlan,
@@ -93,6 +94,7 @@ export function armTelemetry(input: {
   destination: string;
   startedAt: string;
   restart?: boolean;
+  simulatorTimeUtc?: string | null;
 }): Promise<TelemetryStatus> {
   return requestTelemetry('/api/telemetry/arm', input);
 }
@@ -147,4 +149,34 @@ export async function storeCareerFile(career: CareerState): Promise<void> {
 
 export async function deleteCareerFile(): Promise<void> {
   await requestCareer('/api/career', { method: 'DELETE' }, 'Could not remove your career file.');
+}
+
+export async function exportCareerFile(career: CareerState): Promise<CareerBackupFile> {
+  const response = await requestCareer(
+    '/api/career/export',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ career }),
+    },
+    'Could not export your career.',
+  );
+  const data = (await response.json()) as { backup?: CareerBackupFile };
+  if (!data?.backup) throw new Error('The server did not return a career backup.');
+  return data.backup;
+}
+
+export async function importCareerFile(backup: CareerBackupFile): Promise<CareerState> {
+  const response = await requestCareer(
+    '/api/career/import',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ backup }),
+    },
+    'Could not import the career backup.',
+  );
+  const data = (await response.json()) as { career?: CareerState };
+  if (!data?.career) throw new Error('The server did not return a restored career.');
+  return data.career;
 }

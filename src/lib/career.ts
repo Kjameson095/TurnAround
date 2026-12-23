@@ -39,6 +39,7 @@ import {
 } from './aviation';
 import type { LandingContext, LandingWind } from '../types';
 import { rosterWeekStart } from './roster';
+import { isValidHhmm, isValidLocalDate } from './timetable';
 
 export const STATE_VERSION = 1;
 export const DUTY_LIMIT_MINUTES = 12 * 60;
@@ -364,6 +365,8 @@ export interface FlightIntel {
   simbriefPlan?: SimBriefPlan | null;
   arrivalWind?: LandingWind | null;
   flightCategory?: string | null;
+  plannedDate?: string | null;
+  plannedDepartureLocal?: string | null;
 }
 
 export interface DutyStatus {
@@ -546,8 +549,11 @@ export function startFlight(state: CareerState, routeId: string, intel: FlightIn
     delayMinutes: delay.minutes,
     delayReason: delay.reason,
     diversion: null,
+    plannedDate: isValidLocalDate(intel.plannedDate) ? intel.plannedDate : null,
+    plannedDepartureLocal: isValidHhmm(intel.plannedDepartureLocal) ? intel.plannedDepartureLocal : null,
   };
   next.activeFlight = active;
+  if (next.reservation?.routeId === route.id) next.reservation = null;
   return next;
 }
 
@@ -566,8 +572,32 @@ export function divertFlight(state: CareerState): CareerState {
 }
 
 export function bidRoster(state: CareerState, lineId: 'A' | 'B' | 'C', nowIso = new Date().toISOString()): CareerState {
+  if (!['A', 'B', 'C'].includes(lineId)) throw new Error('Choose a valid roster line.');
   const next = structuredClone(state);
   next.roster = { weekStart: rosterWeekStart(nowIso), lineId, bidAt: nowIso };
+  return next;
+}
+
+/** Save a flight plan for later. A reservation is a reminder only and never blocks any flight. */
+export function reserveFlight(
+  state: CareerState,
+  routeId: string,
+  plannedDate: string,
+  plannedDepartureLocal: string,
+  nowIso = new Date().toISOString(),
+): CareerState {
+  const route = getRoute(routeId);
+  if (!route) throw new Error('That route is no longer in the schedule.');
+  if (!isValidLocalDate(plannedDate)) throw new Error('Choose a valid local date for the reservation.');
+  if (!isValidHhmm(plannedDepartureLocal)) throw new Error('Choose a valid local departure time for the reservation.');
+  const next = structuredClone(state);
+  next.reservation = { routeId, plannedDate, plannedDepartureLocal, reservedAt: nowIso };
+  return next;
+}
+
+export function cancelReservation(state: CareerState): CareerState {
+  const next = structuredClone(state);
+  next.reservation = null;
   return next;
 }
 
@@ -774,6 +804,8 @@ export function completeFlight(
     ...(flightTimes ? { flightTimes } : {}),
     approachType,
     ...(diversion ? { diversion } : {}),
+    ...(active.plannedDate ? { plannedDate: active.plannedDate } : {}),
+    ...(active.plannedDepartureLocal ? { plannedDepartureLocal: active.plannedDepartureLocal } : {}),
   };
 
   next.log.unshift(log);

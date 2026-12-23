@@ -1,4 +1,4 @@
-import type { CareerState, IntegrationSettings, WeatherSourceId } from '../types';
+import type { CareerBackupFile, CareerState, IntegrationSettings, WeatherSourceId } from '../types';
 
 const CAREER_KEY = 'turnaround.career.v1';
 const SETTINGS_KEY = 'turnaround.settings.v1';
@@ -6,12 +6,14 @@ const SETTINGS_KEY = 'turnaround.settings.v1';
 export const DEFAULT_SETTINGS: IntegrationSettings = {
   simbriefUserId: '',
   defaultWeatherSource: 'auto',
+  preferredDepartureTime: '14:00',
   sayIntentionsApiKey: '',
   sayIntentionsDevKey: '',
   ivaoApiKey: '',
 };
 
 const WEATHER_SOURCES: WeatherSourceId[] = ['auto', 'sayintentions', 'beyondatc', 'vatsim', 'ivao'];
+const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function storageAvailable(): boolean {
   try {
@@ -24,23 +26,26 @@ function storageAvailable(): boolean {
   }
 }
 
+function isCareerShape(value: unknown): value is CareerState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const parsed = value as Partial<CareerState>;
+  return (
+    parsed.version === 1 &&
+    Boolean(parsed.pilot) &&
+    typeof parsed.pilot?.name === 'string' &&
+    Array.isArray(parsed.pilot?.ratingIds) &&
+    Array.isArray(parsed.log) &&
+    Array.isArray(parsed.ledger)
+  );
+}
+
 export function loadCareer(): CareerState | null {
   if (!storageAvailable()) return null;
   try {
     const raw = window.localStorage.getItem(CAREER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CareerState;
-    if (
-      !parsed ||
-      parsed.version !== 1 ||
-      !parsed.pilot ||
-      typeof parsed.pilot.name !== 'string' ||
-      !Array.isArray(parsed.pilot.ratingIds) ||
-      !Array.isArray(parsed.log) ||
-      !Array.isArray(parsed.ledger)
-    ) {
-      return null;
-    }
+    if (!isCareerShape(parsed)) return null;
     if (parsed.activeFlight === undefined) parsed.activeFlight = null;
     return parsed;
   } catch {
@@ -76,6 +81,10 @@ export function loadSettings(): IntegrationSettings {
       defaultWeatherSource: WEATHER_SOURCES.includes(parsed.defaultWeatherSource as WeatherSourceId)
         ? (parsed.defaultWeatherSource as WeatherSourceId)
         : 'auto',
+      preferredDepartureTime:
+        typeof parsed.preferredDepartureTime === 'string' && LOCAL_TIME_PATTERN.test(parsed.preferredDepartureTime)
+          ? parsed.preferredDepartureTime
+          : DEFAULT_SETTINGS.preferredDepartureTime,
       sayIntentionsApiKey: typeof parsed.sayIntentionsApiKey === 'string' ? parsed.sayIntentionsApiKey : '',
       sayIntentionsDevKey: typeof parsed.sayIntentionsDevKey === 'string' ? parsed.sayIntentionsDevKey : '',
       ivaoApiKey: typeof parsed.ivaoApiKey === 'string' ? parsed.ivaoApiKey : '',
@@ -93,18 +102,75 @@ export function saveSettings(settings: IntegrationSettings): void {
   }
 }
 
-/** Download a backup of the career. API keys are deliberately left out of exports. */
-export function downloadCareerBackup(state: CareerState, settings: IntegrationSettings): string {
-  const payload = {
+/** Parse and check a career backup file before it is sent to the local server. */
+export function parseCareerBackup(text: string): CareerBackupFile {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('That file is not valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('That file is not a TurnAround career backup.');
+  }
+  const raw = parsed as Record<string, unknown>;
+  if (raw.app !== 'TurnAround' || raw.kind !== 'career-backup') {
+    throw new Error('That file is not a TurnAround career backup.');
+  }
+  if (raw.version !== 1) {
+    throw new Error('This career backup version is not supported.');
+  }
+  if (!isCareerShape(raw.career)) {
+    throw new Error('The backup does not contain a complete career.');
+  }
+  if (
+    raw.telemetryKey !== undefined &&
+    (typeof raw.telemetryKey !== 'string' || !/^[0-9a-f]{64}$/i.test(raw.telemetryKey))
+  ) {
+    throw new Error('The backup has a damaged telemetry signing key.');
+  }
+  if (raw.settings !== undefined && (typeof raw.settings !== 'object' || raw.settings === null || Array.isArray(raw.settings))) {
+    throw new Error('The backup settings are invalid.');
+  }
+  const settings = raw.settings as CareerBackupFile['settings'];
+  return {
     app: 'TurnAround',
     kind: 'career-backup',
-    version: state.version,
-    exportedAt: new Date().toISOString(),
-    career: state,
+    version: 1,
+    exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : '',
+    ...(typeof raw.telemetryKey === 'string' ? { telemetryKey: raw.telemetryKey.toLowerCase() } : {}),
+    career: raw.career,
+    ...(settings
+      ? {
+          settings: {
+            ...(typeof settings.simbriefUserId === 'string' ? { simbriefUserId: settings.simbriefUserId } : {}),
+            ...(WEATHER_SOURCES.includes(settings.defaultWeatherSource as WeatherSourceId)
+              ? { defaultWeatherSource: settings.defaultWeatherSource }
+              : {}),
+            ...(typeof settings.preferredDepartureTime === 'string' && LOCAL_TIME_PATTERN.test(settings.preferredDepartureTime)
+              ? { preferredDepartureTime: settings.preferredDepartureTime }
+              : {}),
+            ...(typeof settings.note === 'string' ? { note: settings.note } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Download a portable backup of the career. API keys are left out; the telemetry signing key is included. */
+export function downloadCareerBackup(backup: CareerBackupFile, settings: IntegrationSettings): string {
+  const payload: CareerBackupFile = {
+    app: 'TurnAround',
+    kind: 'career-backup',
+    version: backup.version,
+    exportedAt: backup.exportedAt || new Date().toISOString(),
+    ...(backup.telemetryKey ? { telemetryKey: backup.telemetryKey } : {}),
+    career: backup.career,
     settings: {
       simbriefUserId: settings.simbriefUserId,
       defaultWeatherSource: settings.defaultWeatherSource,
-      note: 'API keys are not included in backups.',
+      preferredDepartureTime: settings.preferredDepartureTime,
+      note: 'API keys are not included in backups. The telemetry signing key is included so verified PIREPs validate on a new PC; keep this file private.',
     },
   };
   const stamp = new Date().toISOString().slice(0, 10);

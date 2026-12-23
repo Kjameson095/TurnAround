@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   ActiveFlight,
+  CareerBackupFile,
   CareerState,
   IntegrationSettings,
   LandingMetrics,
@@ -47,18 +48,22 @@ import {
 } from './lib/career';
 import {
   clearCareerStorage,
+  downloadCareerBackup,
   loadCareer,
   loadSettings,
   saveCareer,
   saveSettings,
 } from './lib/storage';
+import { plannedDepartureUtcFor } from './lib/timetable';
 import {
   ackTelemetry,
   armTelemetry,
   cancelTelemetry,
   claimTelemetry,
   deleteCareerFile,
+  exportCareerFile,
   fetchCareerFile,
+  importCareerFile,
   requestSimBrief,
   requestTelemetryStatus,
   storeCareerFile,
@@ -73,6 +78,11 @@ import { TrainingView } from './views/TrainingView';
 import { LogbookView } from './views/LogbookView';
 import { FinancesView } from './views/FinancesView';
 import { IntegrationsView } from './views/IntegrationsView';
+
+function simulatorTimeForActive(active: ActiveFlight): string | null {
+  if (!active.plannedDate || !active.plannedDepartureLocal) return null;
+  return plannedDepartureUtcFor(active.origin, active.plannedDate, active.plannedDepartureLocal)?.toISOString() ?? null;
+}
 
 type ToastTone = 'success' | 'error' | 'info';
 
@@ -307,6 +317,7 @@ export default function App() {
               origin: active.origin,
               destination: active.destination,
               startedAt: active.startedAt,
+              simulatorTimeUtc: simulatorTimeForActive(active),
             });
           } catch {
             // Keep polling; arming is retried on the next tick.
@@ -444,6 +455,61 @@ export default function App() {
     }
   }, [settings.simbriefUserId, fetchSimBriefFor]);
 
+  const handleExportCareer = useCallback(async (): Promise<{ filename: string }> => {
+    if (!career) throw new Error('There is no career to export.');
+    const backup = await exportCareerFile(career);
+    return { filename: downloadCareerBackup(backup, settings) };
+  }, [career, settings]);
+
+  const handleImportCareer = useCallback(
+    async (backup: CareerBackupFile): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const saved = await importCareerFile(backup);
+        const serialized = JSON.stringify(saved);
+        pendingSaveRef.current = null;
+        lastSyncedRef.current = serialized;
+        saveCareer(saved);
+        setCareer(saved);
+        setResult(null);
+        setView(saved.activeFlight ? 'active' : 'overview');
+        setPendingRouteId(null);
+        setCareerTab('offers');
+        setMobileOpen(false);
+        autoFiledRef.current = null;
+        const imported = backup.settings;
+        const nextSettings = { ...settings };
+        if (imported && typeof imported.simbriefUserId === 'string' && /^\d{1,7}$/.test(imported.simbriefUserId.trim())) {
+          nextSettings.simbriefUserId = imported.simbriefUserId.trim();
+        }
+        if (
+          imported?.defaultWeatherSource &&
+          ['auto', 'sayintentions', 'beyondatc', 'vatsim', 'ivao'].includes(imported.defaultWeatherSource)
+        ) {
+          nextSettings.defaultWeatherSource = imported.defaultWeatherSource;
+        }
+        if (
+          imported &&
+          typeof imported.preferredDepartureTime === 'string' &&
+          /^([01]\d|2[0-3]):[0-5]\d$/.test(imported.preferredDepartureTime)
+        ) {
+          nextSettings.preferredDepartureTime = imported.preferredDepartureTime;
+        }
+        setSettings(nextSettings);
+        if (nextSettings.simbriefUserId && nextSettings.simbriefUserId !== settings.simbriefUserId) {
+          void fetchSimBriefFor(nextSettings.simbriefUserId);
+        }
+        void cancelTelemetry()
+          .then((status) => setTelemetry(status))
+          .catch(() => undefined);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : 'Could not import the career backup.' };
+      }
+    },
+    [fetchSimBriefFor, settings],
+  );
+
   const navigate = useCallback((next: ViewId) => {
     if (next !== 'active') setResult(null);
     setView(next);
@@ -558,6 +624,7 @@ export default function App() {
         destination: active.destination,
         startedAt: active.startedAt,
         restart: true,
+        simulatorTimeUtc: simulatorTimeForActive(active),
       });
       autoFiledRef.current = null;
       setTelemetry(status);
@@ -801,6 +868,7 @@ export default function App() {
               onConsumeInitialRoute={consumeInitialRoute}
               onStartFlight={handleStartFlight}
               onCareerChange={setCareer}
+              onSettingsChange={setSettings}
               onNavigate={navigate}
               onRefreshSimbrief={refreshSimbrief}
             />
@@ -848,6 +916,8 @@ export default function App() {
               telemetry={telemetry}
               onSaveSimbrief={saveSimbrief}
               onRefreshSimbrief={refreshSimbrief}
+              onExportCareer={handleExportCareer}
+              onImportCareer={handleImportCareer}
               onResetCareer={handleResetCareer}
               toast={toast}
             />

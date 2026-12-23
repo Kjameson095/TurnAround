@@ -238,6 +238,13 @@ export interface RosterBid {
   bidAt: string;
 }
 
+export interface FlightReservation {
+  routeId: string;
+  plannedDate: string;
+  plannedDepartureLocal: string;
+  reservedAt: string;
+}
+
 export interface PayBreakdown {
   basePay: number;
   landingBonusRate: number;
@@ -281,6 +288,8 @@ export interface FlightLog {
   payloadFactor?: number;
   approachType?: string;
   diversion?: Diversion;
+  plannedDate?: string | null;
+  plannedDepartureLocal?: string | null;
 }
 
 export interface ActiveFlight {
@@ -309,6 +318,8 @@ export interface ActiveFlight {
   delayMinutes?: number;
   delayReason?: string | null;
   diversion?: Diversion | null;
+  plannedDate?: string | null;
+  plannedDepartureLocal?: string | null;
 }
 
 export interface CareerState {
@@ -318,14 +329,31 @@ export interface CareerState {
   ledger: LedgerEntry[];
   activeFlight: ActiveFlight | null;
   roster?: RosterBid | null;
+  reservation?: FlightReservation | null;
 }
 
 export interface IntegrationSettings {
   simbriefUserId: string;
   defaultWeatherSource: WeatherSourceId;
+  preferredDepartureTime: string;
   sayIntentionsApiKey: string;
   sayIntentionsDevKey: string;
   ivaoApiKey: string;
+}
+
+export interface CareerBackupFile {
+  app: 'TurnAround';
+  kind: 'career-backup';
+  version: number;
+  exportedAt: string;
+  telemetryKey?: string;
+  career: CareerState;
+  settings?: {
+    simbriefUserId?: string;
+    defaultWeatherSource?: WeatherSourceId;
+    preferredDepartureTime?: string;
+    note?: string;
+  };
 }
 
 export interface DecodedMetar {
@@ -577,6 +605,13 @@ export interface TelemetrySession {
   failure: { message: string; at: string } | null;
 }
 
+export interface TelemetryTimeSync {
+  flightId: string;
+  simulatorTimeUtc: string;
+  appliedAt: string | null;
+  error: string | null;
+}
+
 export interface TelemetryStatus {
   supported: boolean;
   platform: string;
@@ -587,6 +622,7 @@ export interface TelemetryStatus {
   lastSampleAt: string | null;
   live: TelemetryLive | null;
   session: TelemetrySession | null;
+  timeSync?: TelemetryTimeSync | null;
 }
 
 export interface TelemetryClaimResult {
