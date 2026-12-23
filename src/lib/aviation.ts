@@ -264,18 +264,18 @@ export function gradeLanding(metrics: LandingMetrics, aircraft: Aircraft): Landi
     {
       key: 'roll',
       label: 'Landing roll',
-      inputLabel: `${Math.round(metrics.rollFt).toLocaleString()} ft`,
+      inputLabel: `${Math.round(metrics.rollFt).toLocaleString('en-US')} ft`,
       score: Math.round(rollScore),
       weight: 18,
       note:
         rollRatio <= 1.0
-          ? `At or below the ${aircraft.code} baseline of ${aircraft.landingRollRef.toLocaleString()} ft.`
+          ? `At or below the ${aircraft.code} baseline of ${aircraft.landingRollRef.toLocaleString('en-US')} ft.`
           : `${Math.round((rollRatio - 1) * 100)}% longer than the ${aircraft.code} baseline.`,
     },
     {
       key: 'touchdownZone',
       label: 'Touchdown zone',
-      inputLabel: `${Math.round(tdz).toLocaleString()} ft from threshold`,
+      inputLabel: `${Math.round(tdz).toLocaleString('en-US')} ft from threshold`,
       score: Math.round(tdzScore),
       weight: 10,
       note:

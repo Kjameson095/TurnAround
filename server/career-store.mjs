@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { METRIC_KEYS } from './receipts.mjs';
+import { validateCareerEconomics } from './career-rules.mjs';
 
 const CAREER_FILE = 'career.json';
 const BACKUP_FILE = 'career.backup.json';
@@ -120,6 +121,7 @@ export function validateCareer(career, receipts) {
     verifiedLogIds.add(log.id);
   });
 
+  validateCareerEconomics(career, fail);
   return career;
 }
 

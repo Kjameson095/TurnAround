@@ -1,8 +1,11 @@
 import { createCareer, createDemoCareer, createRegionalTest, completeTypeRating, getOffers, acceptOffer, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility } from '../src/lib/career';
-import { AIRLINE_ROUTES, getRoute } from '../src/data/networks';
-import { AIRCRAFT } from '../src/data/fleet';
-import { gradeLanding, sampleLandingMetrics, computePay } from '../src/lib/aviation';
+import { ALL_ROUTES, AIRLINE_ROUTES, getRoute } from '../src/data/networks';
+import { AIRLINES, getAirline } from '../src/data/airlines';
+import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
+import { RANKS } from '../src/data/ranks';
+import { gradeLanding, sampleLandingMetrics, computePay, computeXp } from '../src/lib/aviation';
 import { getRank } from '../src/lib/career';
+import * as serverRules from '../server/career-rules.mjs';
 import type { TelemetryVerification } from '../src/types';
 
 const demo = createDemoCareer();
@@ -132,3 +135,76 @@ try {
 }
 if (!metricMismatchThrew) throw new Error('Telemetry with edited landing metrics was not rejected.');
 console.log('telemetry verification checks passed');
+
+// Server rules must match the app engine and the bundled career data snapshot.
+const serverData = serverRules.CAREER_DATA;
+if (Object.keys(serverData.routes).length !== ALL_ROUTES.length) {
+  throw new Error('server/career-data.json is stale. Run npm run build:career-data.');
+}
+for (const rank of RANKS) {
+  const mirror = serverData.ranks.find((item: { id: string }) => item.id === rank.id);
+  if (!mirror || mirror.name !== rank.name || mirror.payMultiplier !== rank.payMultiplier || mirror.promotionBonus !== rank.promotionBonus) {
+    throw new Error(`Server rank data does not match ${rank.name}. Run npm run build:career-data.`);
+  }
+}
+for (const rating of TYPE_RATINGS) {
+  const mirror = serverData.ratings.find((item: { id: string }) => item.id === rating.id);
+  if (!mirror || mirror.name !== rating.name || mirror.cost !== rating.cost) {
+    throw new Error(`Server rating data does not match ${rating.name}. Run npm run build:career-data.`);
+  }
+}
+for (const airline of AIRLINES) {
+  const mirror = serverData.airlines[airline.id];
+  if (!mirror || mirror.name !== airline.name || mirror.tier !== airline.tier || mirror.cargo !== airline.cargo || mirror.payMultiplier !== airline.payMultiplier) {
+    throw new Error(`Server airline data does not match ${airline.id}. Run npm run build:career-data.`);
+  }
+}
+let comparedRules = 0;
+for (const route of ALL_ROUTES) {
+  const mirrorRoute = serverData.routes[route.id];
+  if (!mirrorRoute) throw new Error(`Server route data is missing ${route.id}. Run npm run build:career-data.`);
+  if (
+    mirrorRoute.xpBase !== route.xpBase ||
+    mirrorRoute.distanceNm !== route.distanceNm ||
+    mirrorRoute.blockMinutes !== route.blockMinutes ||
+    mirrorRoute.aircraftCode !== route.aircraftCode ||
+    mirrorRoute.payFactor !== undefined
+  ) {
+    throw new Error(`Server route data does not match ${route.id}. Run npm run build:career-data.`);
+  }
+  const airline = getAirline(route.airlineId)!;
+  const aircraft = AIRCRAFT[route.aircraftCode];
+  const mirrorAirline = serverData.airlines[route.airlineId];
+  const mirrorAircraft = serverData.aircraft[route.aircraftCode];
+  for (const rank of RANKS) {
+    const mirrorRank = serverData.ranks.find((item: { id: string }) => item.id === rank.id);
+    for (const overall of [55, 80, 92, 96]) {
+      const clientPay = computePay(route, airline, aircraft, rank, overall);
+      const serverPay = serverRules.computePay(mirrorRoute, mirrorAirline, mirrorAircraft, mirrorRank, overall);
+      if (JSON.stringify(clientPay) !== JSON.stringify(serverPay)) {
+        throw new Error(`Server pay rules differ for ${route.id} at ${rank.name} (${overall}).`);
+      }
+      const clientXp = computeXp(route, overall);
+      const serverXp = serverRules.computeXp(mirrorRoute, overall);
+      if (clientXp !== serverXp) throw new Error(`Server XP rules differ for ${route.id}.`);
+      comparedRules += 1;
+    }
+  }
+}
+let comparedLandings = 0;
+for (const aircraft of Object.values(AIRCRAFT)) {
+  const base = sampleLandingMetrics(aircraft);
+  for (const metrics of [
+    base,
+    { ...base, fpm: 450, speed: aircraft.vref + 12, centerlineFt: 30, rollFt: Math.round(aircraft.landingRollRef * 1.3), touchdownZoneFt: 3300, bounces: 2 },
+    { ...base, fpm: 2200, speed: 220, centerlineFt: 150, rollFt: 11000, touchdownZoneFt: 6000, bounces: 1 },
+  ]) {
+    const clientLanding = gradeLanding(metrics, aircraft);
+    const serverLanding = serverRules.gradeLanding(metrics, serverData.aircraft[aircraft.code]);
+    if (JSON.stringify(clientLanding) !== JSON.stringify(serverLanding)) {
+      throw new Error(`Server landing rules differ for ${aircraft.code}.`);
+    }
+    comparedLandings += 1;
+  }
+}
+console.log(`server career rules match the app engine (${comparedRules} pay/XP and ${comparedLandings} landing comparisons)`);

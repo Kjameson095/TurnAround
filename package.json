@@ -10,6 +10,7 @@
     "start": "node server.mjs --prod",
     "preview": "node server.mjs --prod",
     "typecheck": "tsc --noEmit",
+    "build:career-data": "npx tsx scripts/build-career-data.ts",
     "build:payload": "node scripts/package-payload.mjs",
     "build:launcher": "node scripts/build-launcher.mjs",
     "check:launcher": "node scripts/check-launcher.mjs",

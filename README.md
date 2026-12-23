@@ -73,7 +73,8 @@ npm start
 | `node scripts/write-launcher-manifest.mjs` | Write `build/launcher.json`, which tells existing launchers whether a new executable is available |
 | `npm run check:launcher` | Run install, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
 | `npm run check:telemetry` | Check the runway data, flight tracker, anti-cheat rejections, one-time tokens and SimConnect manager (with simulated samples) |
-| `npm run check:career-store` | Check the local career file, backups, data folder resolution and rejection of forged verified PIREPs |
+| `npm run check:career-store` | Check the local career file, backups, data folder resolution and rejection of forged or edited PIREPs, totals and ledger entries |
+| `npm run build:career-data` | Rebuild `server/career-data.json`, the route, fleet, airline and rank snapshot used by server career checks |
 | `node scripts/build-telemetry-data.mjs [runways.csv]` | Rebuild `server/telemetry-data.json` from `src/data/airports.ts` and the OurAirports runways CSV |
 | `npx tsx scripts/validate-data.ts` | Check airports, airlines, fleets, routes, ratings and telemetry runway coverage |
 | `npx tsx scripts/check-engine.ts` | Exercise the career engine: offers, signing, flights, pay, grading, ledger and telemetry-verified PIREPs |
@@ -130,7 +131,7 @@ Measured metrics come from the simulator: touchdown rate from `PLANE TOUCHDOWN N
 
 Manual entry is a fallback only while telemetry is not connected (for example when MSFS is closed, or on Linux and macOS). Manual PIREPs are marked **unverified** in the form, Debrief and Logbook. An unverified PIREP pays base sector pay only (no landing bonus), awards capped XP, and does not count toward your landing average or rank landing requirement. Manual inputs are locked while MSFS telemetry is connected. A failed verification shows the reason and a **Restart tracking** button instead of the manual form.
 
-Telemetry verification is enforced by the local TurnAround server on your PC. When a tracked flight finishes, the server issues a one-time filing token that expires after 30 minutes. The browser exchanges that token, the tracked flight ID, route and measured landing metrics for a signed verification receipt. The server rejects any verified PIREP without a valid receipt, and any verified PIREP with edited metrics, route or log ID, or with a reused receipt. Unverified manual flights do not earn landing bonuses or count toward landing average and rank landing requirements. This makes verified PIREPs tamper-resistant against editing browser saves; it is not a cloud anti-cheat for a determined user who controls the PC and its signing key.
+Telemetry verification is enforced by the local TurnAround server on your PC. When a tracked flight finishes, the server issues a one-time filing token that expires after 30 minutes. The browser exchanges that token, the tracked flight ID, route and measured landing metrics for a signed verification receipt. The server rejects any verified PIREP without a valid receipt, and any verified PIREP with edited metrics, route or log ID, or with a reused receipt. It also recomputes landing grade, pay, XP, pilot totals and ledger entries from the signed landing metrics, route data, rank history and ledger, and rejects edits to those fields even when several linked values are changed together. Unverified manual flights do not earn landing bonuses or count toward landing average and rank landing requirements. This makes verified PIREPs tamper-resistant against editing browser saves; it is not a cloud anti-cheat for a determined user who controls the PC and its signing key.
 
 Runway threshold geometry in `server/telemetry-data.json` comes from OurAirports runway data (public domain) matched to TurnAround airports. Five airports with legacy or incomplete OurAirports runway records are handled: SPJC uses SPIM, FLKK uses FLLS, and runways without coordinates at FALE, SBRF and SBSV are placed using the airport reference point, published heading and length.
 
@@ -188,6 +189,8 @@ server/
   flight-tracker.mjs    Flight tracking state machine, runway matching and verification
   receipts.mjs          Server-signed verification receipts and the persisted telemetry signing key
   career-store.mjs      Local career file, backup, validation and data folder resolution
+  career-rules.mjs      Server pay, XP, landing grade, totals and ledger checks
+  career-data.json      Fleet, airline, rank and route snapshot for server career checks (generated)
   telemetry-data.json   Runway threshold geometry for all 172 airports (generated)
 src/
   App.tsx               App shell, routing, local career file sync, SimBrief and update reload state
@@ -203,7 +206,8 @@ scripts/
   package-payload.mjs   Package the server, web build and production dependencies
   check-launcher.mjs    End-to-end installer, update, checksum, rollback and self-update checks
   check-telemetry.mjs   Runway geometry, flight tracker, one-time token, receipt and anti-cheat checks with simulated samples
-  check-career-store.mjs  Career file, backup, data folder and forged verified PIREP checks
+  check-career-store.mjs  Career file, backup, data folder and forged or edited PIREP checks
+  build-career-data.ts   Build server/career-data.json from the app fleet, airline, rank and route data
   build-telemetry-data.mjs  Build server/telemetry-data.json from OurAirports runways
   write-checksums.mjs   Write SHA256SUMS.txt for release assets
   write-launcher-manifest.mjs  Write launcher.json for launcher self-updates
