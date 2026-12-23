@@ -2,6 +2,7 @@ import type {
   IntegrationSettings,
   SimBriefPlan,
   SimBriefResponse,
+  TelemetryStatus,
   WeatherResponse,
   WeatherSourceId,
 } from '../types';
@@ -60,4 +61,43 @@ export async function requestSimBrief(userId: string): Promise<SimBriefPlan> {
     throw new Error('SimBrief returned an empty flight plan. Generate an OFP in SimBrief first.');
   }
   return data.plan;
+}
+
+async function requestTelemetry(path: string, body?: unknown): Promise<TelemetryStatus> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      cache: 'no-store',
+      ...(body === undefined
+        ? {}
+        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new Error('TurnAround could not reach its local server. Is the app still running?');
+  }
+  if (!response.ok) throw new Error(await readError(response, 'Telemetry request failed.'));
+  return (await response.json()) as TelemetryStatus;
+}
+
+export function requestTelemetryStatus(): Promise<TelemetryStatus> {
+  return requestTelemetry('/api/telemetry/status');
+}
+
+export function armTelemetry(input: {
+  flightId: string;
+  origin: string;
+  destination: string;
+  startedAt: string;
+  restart?: boolean;
+}): Promise<TelemetryStatus> {
+  return requestTelemetry('/api/telemetry/arm', input);
+}
+
+export function cancelTelemetry(): Promise<TelemetryStatus> {
+  return requestTelemetry('/api/telemetry/cancel', {});
+}
+
+export function ackTelemetry(sessionId: string): Promise<TelemetryStatus> {
+  return requestTelemetry('/api/telemetry/ack', { sessionId });
 }

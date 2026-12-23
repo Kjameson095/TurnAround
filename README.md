@@ -34,7 +34,8 @@ The download links need a public GitHub repository. If the repository is private
 - **Earn type ratings.** 12 ratings cover 22 aircraft variants, from the ATR 72 and 737 to the 777F, 747-8F and A380. Entry ratings are open to Cadets; heavier types need rank and experience.
 - **Work for real airlines.** 42 airlines (9 regional, 8 low-cost, 25 major; 30 passenger and 12 cargo) with 2,281 real routes across 172 airports. Each airline has its own hubs, fleet, pay factor and real-world schedule.
 - **Climb the ranks.** 8 ranks from Cadet to Senior Captain, each with flight-hour, sector, landing-average and rating requirements, plus a pay multiplier.
-- **File a PIREP and grade the landing.** Enter touchdown rate, landing speed, centerline offset, landing roll distance, touchdown zone and bounces. TurnAround calculates a weighted score and grade (A+ to F), then shows the full breakdown.
+- **Automatic PIREP import from MSFS.** With MSFS 2024 running on Windows, TurnAround reads your aircraft over SimConnect, measures the landing and files the PIREP when you slow to taxi speed. It verifies the takeoff, destination runway, tracked distance and position jumps so a sector cannot be faked. Manual entry unlocks only while MSFS is not connected and is marked unverified.
+- **Grade the landing.** TurnAround scores touchdown rate, landing speed, centerline offset, landing roll, touchdown zone and bounces into a weighted grade (A+ to F), then shows the full breakdown.
 - **Earn and spend.** Sector pay depends on distance, aircraft, airline, rank and cargo bonus. Landing bonuses, signing bonuses, promotion bonuses, training costs and review fees are tracked in a ledger with running balance.
 - **Brief with live weather.** Live METAR, decoded conditions, TAF, ATIS and online ATC at your departure, arrival and alternate airports, using BeyondATC, SayIntentions, VATSIM, IVAO or an automatic fallback.
 - **Link SimBrief.** Save your SimBrief Pilot ID to pull your latest OFP. It is attached to a sector automatically when the origin and destination match.
@@ -71,8 +72,10 @@ npm start
 | `npm run build:launcher` | Build the single-file launcher executable for the current platform (`build/TurnAround.exe` on Windows, with the TurnAround logo, icon and file details) |
 | `node scripts/write-launcher-manifest.mjs` | Write `build/launcher.json`, which tells existing launchers whether a new executable is available |
 | `npm run check:launcher` | Run install, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
-| `npx tsx scripts/validate-data.ts` | Check airports, airlines, fleets, routes and ratings for data issues |
-| `npx tsx scripts/check-engine.ts` | Exercise the career engine: offers, signing, flights, pay, grading and ledger |
+| `npm run check:telemetry` | Check the runway data, flight tracker, anti-cheat rejections and SimConnect manager (with simulated samples) |
+| `node scripts/build-telemetry-data.mjs [runways.csv]` | Rebuild `server/telemetry-data.json` from `src/data/airports.ts` and the OurAirports runways CSV |
+| `npx tsx scripts/validate-data.ts` | Check airports, airlines, fleets, routes, ratings and telemetry runway coverage |
+| `npx tsx scripts/check-engine.ts` | Exercise the career engine: offers, signing, flights, pay, grading, ledger and telemetry-verified PIREPs |
 
 Set `PORT` or `HOST` to change the server bind address. The default is `0.0.0.0:3000`. The launcher binds its local server to `127.0.0.1` and uses port 3000 by default.
 
@@ -80,7 +83,7 @@ Set `PORT` or `HOST` to change the server bind address. The default is `0.0.0.0:
 
 Pushing or merging to `main` starts [`.github/workflows/release.yml`](.github/workflows/release.yml). The workflow runs on Windows and:
 
-1. Installs dependencies, builds the app with the release tag and runs the data and career engine checks.
+1. Installs dependencies, builds the app with the release tag and runs the data, telemetry and career engine checks.
 2. Packages the app payload and builds `TurnAround.exe`.
 3. Writes `launcher.json` with the launcher version.
 4. Tests the real built executable against a fake GitHub release server, including install, update, bad checksum, rollback, second launch and launcher self-update.
@@ -105,9 +108,33 @@ Launcher options for advanced use:
 
 Run `TurnAround.exe --help` to see these options.
 
+## Automatic PIREP import (MSFS telemetry)
+
+TurnAround connects to a local Microsoft Flight Simulator 2020 or 2024 over SimConnect with `node-simconnect`. No SDK, add-on or extra app is needed.
+
+1. Start MSFS on Windows and load a flight on the ground at your departure airport.
+2. Start a sector in TurnAround. The local server arms a tracking session for that sector automatically.
+3. Fly the route. TurnAround reads position, altitude, indicated airspeed, ground speed, vertical speed, heading and ground contact once per second.
+4. After touchdown, slow to taxi speed (30 kt or less). TurnAround measures the landing and files the PIREP and grade by itself. The Debrief opens with an **MSFS telemetry verified** badge.
+
+What is checked before a PIREP is imported:
+
+- Takeoff from the sector origin. The aircraft must be on the ground near the departure airport after arming, then lift off.
+- Touchdown on a runway at the sector destination. The touchdown point is matched to the runway threshold, centerline and true heading; the landing is scored from the runway end used for landing.
+- Tracked path distance against the direct origin-to-destination distance. Teleports and position jumps are rejected.
+- A landing rollout is measured from touchdown until taxi speed. Short bounces are counted as bounces; a real go-around discards that landing attempt and keeps tracking.
+
+Measured metrics come from the simulator: touchdown rate from `PLANE TOUCHDOWN NORMAL VELOCITY` (falling back to vertical speed if the value is stale), landing speed from indicated airspeed, centerline offset and touchdown zone from the latched touchdown position on the destination runway (falling back to the current position if the latched point is not nearby), landing roll from the ground track, and bounces from ground contact transitions. Values are clamped to the same limits as manual PIREPs. The jump check tolerates aircraft moved by time acceleration, and a dropped SimConnect link resumes tracking without a false jump failure (recorded as `linkLosses` on the verification).
+
+Manual entry is a fallback only while telemetry is not connected (for example when MSFS is closed, or on Linux and macOS). Manual PIREPs are marked **unverified** in the form, Debrief and Logbook. An unverified PIREP pays base sector pay only (no landing bonus), awards capped XP, and does not count toward your landing average or rank landing requirement. Manual inputs are locked while MSFS telemetry is connected. A failed verification shows the reason and a **Restart tracking** button instead of the manual form.
+
+Telemetry verification is enforced by the local TurnAround server on your PC, and unverified manual flights do not earn landing bonuses or count toward landing average and rank landing requirements. It is designed to stop casual cheating in a single-player career; it is not a cloud anti-cheat for edited browser saves.
+
+Runway threshold geometry in `server/telemetry-data.json` comes from OurAirports runway data (public domain) matched to TurnAround airports. Five airports with legacy or incomplete OurAirports runway records are handled: SPJC uses SPIM, FLKK uses FLLS, and runways without coordinates at FALE, SBRF and SBSV are placed using the airport reference point, published heading and length.
+
 ## Integrations
 
-Open **Integrations** in the app to choose the default weather source, link SimBrief and test each connection. Keys are stored in this browser and sent only to your local TurnAround server. They are never written to the career file, backup or repository.
+Open **Integrations** in the app to choose the default weather source, link SimBrief, check MSFS telemetry and test each connection. Keys are stored in this browser and sent only to your local TurnAround server. They are never written to the career file, backup or repository.
 
 ### Weather sources
 
@@ -131,9 +158,9 @@ Each sector briefing lets you switch source tabs. The briefing chooses the arriv
 
 ## Data and privacy
 
-- TurnAround has no accounts, telemetry or cloud database.
+- TurnAround has no accounts, analytics telemetry or cloud database. The MSFS telemetry connection is local to your PC.
 - Your career, logbook, ledger and active sector are saved in the browser's `localStorage` under `turnaround.career.v1`. Settings and keys use `turnaround.settings.v1`.
-- The local server is stateless. It only proxies weather, network and SimBrief requests and never stores career data or keys on disk.
+- The local server proxies weather, network and SimBrief requests and holds the current MSFS telemetry tracking session in memory. It never stores career data or keys on disk.
 - The Windows launcher stores app files, a small `state.json` and `launcher.log` in `%LOCALAPPDATA%\TurnAround`. It contacts GitHub to check for and download releases. It does not collect or send career data.
 - A PIREP form that is not filed yet is kept in browser `sessionStorage` under `turnaround.pirepDraft.<sector start time>`. It survives an automatic reload after an update and is removed when the PIREP is filed or the sector is aborted.
 - **Download career backup** in Integrations exports a JSON copy of your career, logbook, ledger and settings, excluding API keys.
@@ -153,6 +180,9 @@ server/
   metar.mjs             METAR/TAF parsing helpers
   networks.mjs          VATSIM and IVAO network feeds
   simbrief.mjs          SimBrief OFP fetch and normalisation
+  telemetry.mjs         SimConnect connection manager and periodic aircraft data polling
+  flight-tracker.mjs    Flight tracking state machine, runway matching and verification
+  telemetry-data.json   Runway threshold geometry for all 172 airports (generated)
 src/
   App.tsx               App shell, routing, persistence, SimBrief and update reload state
   views/                Onboarding, Overview, FlightBoard, ActiveFlightView,
@@ -166,6 +196,8 @@ scripts/
   build-launcher.mjs    Bundle the launcher, add the icon and version details on Windows, and embed it into the single executable
   package-payload.mjs   Package the server, web build and production dependencies
   check-launcher.mjs    End-to-end installer, update, checksum, rollback and self-update checks
+  check-telemetry.mjs   Runway geometry, flight tracker and anti-cheat checks with simulated samples
+  build-telemetry-data.mjs  Build server/telemetry-data.json from OurAirports runways
   write-checksums.mjs   Write SHA256SUMS.txt for release assets
   write-launcher-manifest.mjs  Write launcher.json for launcher self-updates
   validate-data.ts      Data checks
@@ -186,7 +218,8 @@ Airline logos in `public/airlines` come from the FlightAware logo set supplied f
 ## Notes and limits
 
 - TurnAround is a career simulation, not a navigation or dispatch tool. Airline, airport and route data is based on real-world operations but is simplified for gameplay.
-- PIREP landing metrics are entered manually after the flight in MSFS 2024. There is no simulator telemetry connection.
+- Automatic PIREP import needs MSFS 2020/2024 on the same Windows PC as TurnAround. On other systems, or when MSFS is closed, only the unverified manual PIREP is available.
+- The SimConnect integration is tested here with simulated samples and a mocked SimConnect handle only; it has not been run against a live MSFS installation in this environment.
 - BeyondATC, SayIntentions and the direct IVAO METAR/TAF API need their local apps or keys to return live data. Without them, the briefing shows a clear message and Auto falls back to the next available source.
 - Demo career data is generated in the browser and uses the same engine as a normal career.
 - Careers are saved for the browser address you use. The default is `http://localhost:3000`. If port 3000 is busy, the launcher uses the next free port and shows a note, but the earlier career stays on its original address.

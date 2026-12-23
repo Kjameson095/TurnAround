@@ -1,0 +1,569 @@
+// Checks for automatic PIREP import: flight tracker state machine, runway geometry,
+// anti-cheat rejection paths and the SimConnect manager (with a mocked SimConnect handle).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
+import assert from 'node:assert/strict';
+import { FlightTracker, haversineNm, matchRunway, offsetFromThreshold } from '../server/flight-tracker.mjs';
+import { TelemetryManager } from '../server/telemetry.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const data = JSON.parse(fs.readFileSync(path.join(root, 'server', 'telemetry-data.json'), 'utf8'));
+const airports = data.airports;
+const NM_TO_FT = 6076.12;
+const toRad = (deg) => (deg * Math.PI) / 180;
+
+let checks = 0;
+function ok(condition, message) {
+  assert.ok(condition, message);
+  checks += 1;
+  console.log(`  ok  ${message}`);
+}
+function eq(actual, expected, message) {
+  assert.equal(actual, expected, `${message} (got ${actual}, expected ${expected})`);
+  checks += 1;
+  console.log(`  ok  ${message}`);
+}
+function near(actual, expected, tolerance, message) {
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${message} (got ${actual}, expected ${expected} ± ${tolerance})`);
+  checks += 1;
+  console.log(`  ok  ${message}`);
+}
+
+function destinationPoint(lat, lon, bearingDeg, distanceNm) {
+  const angular = distanceNm / 3440.065;
+  const bearing = toRad(bearingDeg);
+  const lat1 = toRad(lat);
+  const lon1 = toRad(lon);
+  const lat2 = Math.asin(Math.sin(lat1) * Math.cos(angular) + Math.cos(lat1) * Math.sin(angular) * Math.cos(bearing));
+  const lon2 =
+    lon1 +
+    Math.atan2(Math.sin(bearing) * Math.sin(angular) * Math.cos(lat1), Math.cos(angular) - Math.sin(lat1) * Math.sin(lat2));
+  return { lat: (lat2 * 180) / Math.PI, lon: ((((lon2 * 180) / Math.PI + 540) % 360) - 180) };
+}
+
+/** Point at alongFt from the runway threshold along the landing heading, lateralFt right of centerline. */
+function pointOnRunway(end, alongFt, lateralFt) {
+  const alongNm = alongFt / NM_TO_FT;
+  const lateralNm = lateralFt / NM_TO_FT;
+  const heading = toRad(end.heading);
+  const northNm = alongNm * Math.cos(heading) - lateralNm * Math.sin(heading);
+  const eastNm = alongNm * Math.sin(heading) + lateralNm * Math.cos(heading);
+  return {
+    lat: end.thresholdLat + northNm / 60,
+    lon: end.thresholdLon + eastNm / (60 * Math.cos(toRad(end.thresholdLat))),
+  };
+}
+
+const SIGN = { lat: 0, lon: 0 };
+
+function buildFlight({
+  origin = 'LHR',
+  destination = 'CDG',
+  endIndex = 0,
+  alongFt = 1200,
+  lateralFt = 8,
+  fpm = 135,
+  speed = 140,
+  bounces = 0,
+  takeoffAway = false,
+  skipOriginGround = false,
+  wrongLanding = false,
+  jumpNm = 0,
+  startOffsetNm = 0,
+  timeScale = 1,
+  customAirports = null,
+} = {}) {
+  const map = customAirports || airports;
+  const originAp = map[origin];
+  const destAp = map[destination];
+  const originRunways = originAp.runways || [];
+  const originEnd = originRunways[0]?.ends?.[0] || { thresholdLat: originAp.lat, thresholdLon: originAp.lon, heading: 90 };
+  const landingAp = wrongLanding ? originAp : destAp;
+  const landingRunways = landingAp.runways || [];
+  const landRunway = landingRunways.find((runway) => runway.lengthFt >= 6000) || landingRunways[0];
+  const landEnd = landRunway.ends[endIndex % landRunway.ends.length];
+  const tdPoint = pointOnRunway(landEnd, alongFt, lateralFt);
+  const samples = [];
+  let t = Date.parse('2026-12-23T12:00:00Z');
+  const push = (dtSeconds, sample) => {
+    samples.push({ t, ...sample });
+    t += (dtSeconds * 1000) / timeScale;
+  };
+
+  let takeoffPoint = { lat: originAp.lat, lon: originAp.lon };
+  if (!skipOriginGround) {
+    if (takeoffAway) {
+      const remote = destinationPoint(originAp.lat, originAp.lon, 0, 40);
+      takeoffPoint = remote;
+      push(1, { ...remote, aglFt: 0, iasKt: 0, gsKt: 10, vsFpm: 0, heading: 180, onGround: true, tdNormalVelocityFps: -1.2 });
+      push(1, { ...remote, aglFt: 0, iasKt: 0, gsKt: 50, vsFpm: 0, heading: 180, onGround: true });
+      push(1, { ...destinationPoint(remote.lat, remote.lon, 180, 0.3), aglFt: 80, iasKt: 140, gsKt: 145, vsFpm: 1600, heading: 180, onGround: false });
+    } else {
+      for (let i = 0; i < 3; i += 1) {
+        push(1, {
+          lat: originAp.lat,
+          lon: originAp.lon,
+          aglFt: 0,
+          iasKt: 0,
+          gsKt: i === 2 ? 60 : 5,
+          vsFpm: 0,
+          heading: originEnd.heading,
+          onGround: true,
+          tdNormalVelocityFps: -1.2,
+        });
+      }
+      const lift = pointOnRunway(originEnd, 3000, 0);
+      takeoffPoint = lift;
+      push(1, {
+        lat: lift.lat,
+        lon: lift.lon,
+        aglFt: 30,
+        iasKt: 150,
+        gsKt: 155,
+        vsFpm: 1600,
+        heading: originEnd.heading,
+        onGround: false,
+      });
+    }
+  }
+
+  const approachStart = pointOnRunway(landEnd, -8 * NM_TO_FT, 0);
+  const legNm = haversineNm(takeoffPoint.lat, takeoffPoint.lon, approachStart.lat, approachStart.lon);
+  const effectiveLegNm = Math.max(0.5, legNm - startOffsetNm);
+  const cruiseSamples = Math.max(skipOriginGround ? 6 : 8, Math.ceil(effectiveLegNm / 4));
+  for (let i = 1; i <= cruiseSamples; i += 1) {
+    const f = Math.min(1, (startOffsetNm + (effectiveLegNm * i) / cruiseSamples) / legNm);
+    let lat = takeoffPoint.lat + (approachStart.lat - takeoffPoint.lat) * f;
+    let lon = takeoffPoint.lon + (approachStart.lon - takeoffPoint.lon) * f;
+    if (jumpNm && i === Math.floor(cruiseSamples / 2)) {
+      const shifted = destinationPoint(lat, lon, 0, jumpNm);
+      lat = shifted.lat;
+      lon = shifted.lon;
+    }
+    if (skipOriginGround && i === 1) {
+      push(2, { lat, lon, aglFt: 5000, iasKt: 260, gsKt: 430, vsFpm: 0, heading: 90, onGround: false });
+      continue;
+    }
+    const aglFt = i === cruiseSamples ? 2500 : Math.min(30000, 30 + i * 900);
+    const vsFpm = i <= 3 ? 1600 : i > cruiseSamples - 3 ? -1400 : 0;
+    push(30, {
+      lat,
+      lon,
+      aglFt,
+      iasKt: i === cruiseSamples ? 180 : 280,
+      gsKt: i === cruiseSamples ? 190 : 450,
+      vsFpm,
+      heading: 90,
+      onGround: false,
+      tdNormalVelocityFps: -1.2,
+    });
+  }
+
+  // Final approach: 8 nm out to the touchdown point, drifting onto the centerline offset.
+  const finalSteps = 20;
+  for (let i = 1; i < finalSteps; i += 1) {
+    const f = i / finalSteps;
+    const along = -8 * NM_TO_FT + f * (8 * NM_TO_FT + alongFt);
+    const pos = pointOnRunway(landEnd, along, lateralFt * f);
+    push(2, {
+      ...pos,
+      aglFt: Math.max(15, 2500 * (1 - f) ** 1.4),
+      iasKt: speed + 12 * (1 - f),
+      gsKt: speed + 12 * (1 - f),
+      vsFpm: -Math.max(150, fpm + 250 * (1 - f)),
+      heading: landEnd.heading,
+      onGround: false,
+      tdNormalVelocityFps: -1.2,
+    });
+  }
+
+  // Touchdown.
+  push(2, {
+    ...tdPoint,
+    aglFt: 0,
+    iasKt: speed,
+    gsKt: speed - 5,
+    vsFpm: -fpm,
+    heading: landEnd.heading,
+    onGround: true,
+    tdNormalVelocityFps: -(fpm / 60),
+  });
+
+  // Optional bounces after the first touchdown.
+  let along = alongFt;
+  for (let b = 0; b < bounces; b += 1) {
+    for (let k = 1; k <= 2; k += 1) {
+      along += 150;
+      push(1, {
+        ...pointOnRunway(landEnd, along, lateralFt),
+        aglFt: 14,
+        iasKt: speed - 10,
+        gsKt: speed - 10,
+        vsFpm: 200,
+        heading: landEnd.heading,
+        onGround: false,
+        tdNormalVelocityFps: -(fpm / 60),
+      });
+    }
+    along += 150;
+    push(1, {
+      ...pointOnRunway(landEnd, along, lateralFt),
+      aglFt: 0,
+      iasKt: speed - 12,
+      gsKt: speed - 12,
+      vsFpm: -80,
+      heading: landEnd.heading,
+      onGround: true,
+      tdNormalVelocityFps: -(fpm / 60),
+    });
+  }
+
+  // Rollout to taxi speed.
+  let groundSpeed = speed - 5 - bounces * 12;
+  const decel = [105, 85, 68, 52, 38, 24];
+  for (const nextSpeed of decel) {
+    const gs = Math.min(groundSpeed, nextSpeed);
+    const average = (groundSpeed + gs) / 2;
+    along += average * 1.68781 * 2;
+    push(2, {
+      ...pointOnRunway(landEnd, along, lateralFt),
+      aglFt: 0,
+      iasKt: gs,
+      gsKt: gs,
+      vsFpm: 0,
+      heading: landEnd.heading,
+      onGround: true,
+      tdNormalVelocityFps: -(fpm / 60),
+    });
+    groundSpeed = gs;
+    if (gs <= 24) break;
+  }
+  return { samples, landEnd, landingAp, tdPoint };
+}
+
+function runFlight(options = {}, airportData = airports) {
+  const map = airportData !== airports ? airportData : options.customAirports || airports;
+  const built = buildFlight({ ...options, customAirports: map === airports ? null : map });
+  const tracker = new FlightTracker({ airports: map, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_test', origin: options.origin || 'LHR', destination: options.destination || 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  for (const sample of built.samples) tracker.sample(sample);
+  return { ...built, tracker, session: tracker.getSession() };
+}
+
+// ── 1. Runway data coverage ────────────────────────────────────────────────
+console.log('Runway data');
+eq(Object.keys(airports).length, 172, 'telemetry data covers all 172 airports');
+const missingRunways = Object.entries(airports).filter(([, airport]) => !airport.runways?.length).map(([iata]) => iata);
+eq(missingRunways.length, 0, 'every airport has at least one runway');
+ok(airports.LHR.runways.length >= 2, 'EGLL has both parallel runways');
+ok(airports.LIM.runways.length >= 2, 'SPJC legacy ident runways were mapped');
+ok(airports.LUN.runways.length >= 1, 'FLKK legacy ident runways were mapped');
+
+// ── 2. Runway geometry ────────────────────────────────────────────────────
+console.log('Runway geometry');
+const egllEnd = airports.LHR.runways[0].ends[0];
+const samplePoint = pointOnRunway(egllEnd, 1500, 12);
+const offset = offsetFromThreshold(egllEnd, samplePoint.lat, samplePoint.lon);
+near(offset.alongFt, 1500, 3, 'projection along runway matches the test point');
+near(offset.centerlineFt, 12, 3, 'centerline offset matches the test point');
+const matched = matchRunway(airports.LHR, samplePoint.lat, samplePoint.lon);
+ok(matched.ok && matched.ident === egllEnd.ident, 'matchRunway finds the EGLL runway end');
+const confirmed = matchRunway(airports.LHR, samplePoint.lat, samplePoint.lon, egllEnd.heading);
+ok(confirmed.ok && confirmed.ident === egllEnd.ident, 'aircraft heading confirms the landing runway end');
+const shortEnd = airports.CDG.runways.find((runway) => runway.lengthFt < 3000)?.ends[0];
+if (shortEnd) {
+  const shortPoint = pointOnRunway(shortEnd, shortEnd.displacedFt ? 800 : 1000, 4);
+  const shortMatch = matchRunway(airports.CDG, shortPoint.lat, shortPoint.lon, shortEnd.heading);
+  ok(shortMatch.ok && shortMatch.ident === shortEnd.ident, 'heading picks the right end of a short runway');
+  const reversed = matchRunway(airports.CDG, shortPoint.lat, shortPoint.lon, (shortEnd.heading + 180) % 360);
+  ok(!reversed.ok || reversed.ident !== shortEnd.ident, 'landing heading filters out the opposite runway end');
+}
+ok(!matchRunway(airports.LHR, 51.47, 0.45).ok, 'point far from any runway is rejected');
+ok(!matchRunway({ iata: 'XXX', icao: 'XXXX', lat: 0, lon: 0, runways: [] }, 0, 0).ok, 'airport without runway data is rejected');
+
+// ── 3. Normal automatic PIREP ──────────────────────────────────────────────
+console.log('Normal automatic PIREP (LHR → CDG)');
+const normal = runFlight();
+eq(normal.session.state, 'complete', 'session completes after rollout');
+ok(normal.session.verification?.verified === true, 'verification is marked true');
+eq(normal.session.verification.source, 'simconnect', 'verification source is simconnect');
+eq(normal.session.verification.runway.ident, normal.landEnd.ident, 'landing runway matches the destination runway');
+eq(normal.session.verification.origin, 'LHR', 'origin recorded');
+eq(normal.session.verification.destination, 'CDG', 'destination recorded');
+near(normal.session.metrics.fpm, 135, 1, 'touchdown rate comes from touchdown normal velocity');
+near(normal.session.metrics.speed, 140, 0.1, 'landing speed comes from IAS at touchdown');
+near(normal.session.metrics.centerlineFt, 8, 2, 'centerline offset measured from runway centerline');
+near(normal.session.metrics.touchdownZoneFt, 1200, 8, 'touchdown zone measured from threshold');
+eq(normal.session.metrics.bounces, 0, 'no bounces on a smooth landing');
+ok(normal.session.metrics.rollFt >= 500 && normal.session.metrics.rollFt <= 12000, 'rollout distance is in range');
+ok(normal.session.verification.pathNm >= 0.85 * normal.session.verification.directNm, 'tracked distance covers the route');
+near(normal.session.verification.maxAglFt, 30000, 600, 'max AGL recorded from cruise');
+ok(normal.session.verification.flightMinutes > 10, 'airborne time recorded');
+ok(normal.session.verification.takeoffAt && normal.session.verification.touchdownAt && normal.session.verification.rolloutAt, 'event timestamps recorded');
+ok(normal.tracker.getLive()?.onGround === true, 'live telemetry shows the aircraft on the ground at the end');
+// A second sample sequence from a later flight requires ack/arm reset.
+const firstId = normal.session.id;
+
+// ── 3b. Time acceleration should not look like a position jump ─────────────
+console.log('Time acceleration');
+const accelerated = runFlight({ timeScale: 4 });
+eq(accelerated.session.state, 'complete', '4x time acceleration completes without a jump failure');
+ok(accelerated.session.metrics.centerlineFt <= 200, 'accelerated landing still produces metrics');
+
+// ── 3c. Latched touchdown coordinates override a late sample ────────────────
+console.log('Latched touchdown position');
+{
+  const latched = buildFlight({ alongFt: 1200, lateralFt: 8 });
+  let seenAirborne = false;
+  let touchdownIndex = -1;
+  for (let i = 0; i < latched.samples.length; i += 1) {
+    const s = latched.samples[i];
+    if (!s.onGround && s.aglFt > 50) seenAirborne = true;
+    if (seenAirborne && s.onGround) {
+      touchdownIndex = i;
+      break;
+    }
+  }
+  const td = latched.samples[touchdownIndex];
+  const delayed = pointOnRunway(latched.landEnd, 1600, 40);
+  td.lat = delayed.lat;
+  td.lon = delayed.lon;
+  const aimed = pointOnRunway(latched.landEnd, 1500, 5);
+  td.tdLatDeg = aimed.lat;
+  td.tdLonDeg = aimed.lon;
+  td.tdHeading = latched.landEnd.heading;
+  const tracker = new FlightTracker({ airports, now: () => latched.samples[0].t });
+  tracker.arm({ flightId: 'flt_latched', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  for (const sample of latched.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'complete', 'session completes with latched touchdown data');
+  near(session.metrics.touchdownZoneFt, 1500, 12, 'latched touchdown coordinates set the touchdown zone');
+  near(session.metrics.centerlineFt, 5, 2, 'latched touchdown coordinates set the centerline offset');
+  near(session.verification.touchdownLat, aimed.lat, 0.0002, 'verification records the latched touchdown latitude');
+}
+
+// ── 3d. SimConnect link loss resumes without a false jump failure ──────────
+console.log('SimConnect link loss');
+{
+  const built = buildFlight();
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_link', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  for (let i = 0; i < built.samples.length; i += 1) {
+    if (i === 20) {
+      i += 10; // aircraft moves about 40 nm while the link is down
+      tracker.noteLinkLost();
+    }
+    tracker.sample(built.samples[i]);
+  }
+  const session = tracker.getSession();
+  eq(session.state, 'complete', 'session resumes after a SimConnect interruption');
+  eq(session.linkLosses, 1, 'link loss is counted once');
+  eq(session.verification.linkLosses, 1, 'verification records the link loss');
+  ok(session.verification.pathNm < 0.85 * session.verification.directNm, 'link-loss test skipped enough distance to exercise the path waiver');
+}
+
+// ── 4. Touchdown fallback when normal velocity is latched ──────────────────
+console.log('Touchdown fallback fpm');
+{
+  const built = buildFlight({ fpm: 210 });
+  for (const sample of built.samples) sample.tdNormalVelocityFps = -1.2; // unchanged latched value
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_latch', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'complete', 'session completes with a latched touchdown velocity');
+  ok(session.metrics.fpm > 100 && session.metrics.fpm < 400, 'fallback vertical speed gives a plausible touchdown rate');
+}
+
+// ── 5. Bounces ─────────────────────────────────────────────────────────────
+console.log('Bounces');
+const bounced = runFlight({ bounces: 2 });
+eq(bounced.session.state, 'complete', 'bouncy landing still completes');
+eq(bounced.session.metrics.bounces, 2, 'two bounces counted after touchdown');
+
+// ── 6. Touchdown rate and speed limits clamp into grading range ────────────
+console.log('Clamping');
+const hard = runFlight({ fpm: 4500, speed: 260, alongFt: 9000, lateralFt: 230 });
+eq(hard.session.state, 'complete', 'firm off-center arrival still produces metrics');
+ok(hard.session.metrics.fpm <= 3000, 'touchdown rate clamped to 3000 fpm');
+ok(hard.session.metrics.speed <= 220, 'landing speed clamped to 220 kt');
+ok(hard.session.metrics.touchdownZoneFt <= 10000, 'touchdown zone clamped to 10,000 ft');
+ok(hard.session.metrics.centerlineFt <= 200, 'centerline clamped to 200 ft');
+
+// ── 7. Rejections ──────────────────────────────────────────────────────────
+console.log('Anti-cheat and verification failures');
+{
+  const away = runFlight({ takeoffAway: true });
+  eq(away.session.state, 'failed', 'takeoff away from origin fails');
+  ok(/takeoff from LHR/i.test(away.session.failure.message), 'failure explains the missing origin takeoff');
+  ok(!away.session.verification, 'failed session has no verification');
+}
+{
+  const noGround = runFlight({ skipOriginGround: true });
+  eq(noGround.session.state, 'failed', 'landing without a tracked origin takeoff fails');
+  ok(/takeoff from LHR/i.test(noGround.session.failure.message), 'failure explains takeoff was not recorded');
+}
+{
+  const jump = runFlight({ jumpNm: 80 });
+  eq(jump.session.state, 'failed', 'large position jump fails');
+  ok(/position jumped/i.test(jump.session.failure.message), 'failure explains the position jump');
+}
+{
+  const wrong = runFlight({ wrongLanding: true });
+  eq(wrong.session.state, 'failed', 'touchdown at the wrong airport fails');
+  ok(/not on a runway at CDG/i.test(wrong.session.failure.message), 'failure names the destination airport');
+}
+{
+  const customAirports = {
+    AAA: { iata: 'AAA', icao: 'AAAA', name: 'Origin', lat: 48, lon: 2, runways: [] },
+    BBB: {
+      iata: 'BBB',
+      icao: 'BBBB',
+      name: 'Destination',
+      lat: 48,
+      lon: 4.5,
+      runways: [
+        {
+          ident: '09/27',
+          lengthFt: 8000,
+          widthFt: 150,
+          ends: [{ ident: '09', thresholdLat: 48, thresholdLon: 4.5, heading: 90, displacedFt: 0 }],
+        },
+      ],
+    },
+  };
+  const short = runFlight({ origin: 'AAA', destination: 'BBB', customAirports, startOffsetNm: 40 });
+  eq(short.session.state, 'failed', 'flight too short for the route fails');
+  ok(/too short/i.test(short.session.failure.message), 'failure explains tracked distance is too short');
+}
+{
+  const built = buildFlight();
+  const noRunways = {
+    ...airports,
+    CDG: { ...airports.CDG, runways: [] },
+  };
+  const tracker = new FlightTracker({ airports: noRunways, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_norwy', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'failed', 'destination without runway data fails');
+  ok(/Runway data is not available for CDG/i.test(session.failure.message), 'failure explains missing runway data');
+}
+
+// ── 8. Session lifecycle ───────────────────────────────────────────────────
+console.log('Session lifecycle');
+{
+  const tracker = new FlightTracker({ airports });
+  const armed = tracker.arm({ flightId: 'flt_a', origin: 'lhr', destination: 'cdg', startedAt: '2026-12-23T11:55:00.000Z' });
+  eq(armed.origin, 'LHR', 'airport codes normalise to upper case');
+  const again = tracker.arm({ flightId: 'flt_a', origin: 'LHR', destination: 'CDG' });
+  eq(again.id, armed.id, 'arming the same sector keeps the existing session');
+  const restarted = tracker.arm({ flightId: 'flt_a', origin: 'LHR', destination: 'CDG', restart: true });
+  ok(restarted.id !== armed.id, 'restart creates a fresh session');
+  assert.throws(() => tracker.arm({ flightId: 'flt_b', origin: 'ZZZ', destination: 'CDG' }), /Unknown departure airport/);
+  checks += 1;
+  console.log('  ok  unknown departure airport is rejected');
+  tracker.cancel();
+  eq(tracker.getSession(), null, 'cancel clears the session');
+  const completed = runFlight();
+  const tracker2 = new FlightTracker({ airports, now: () => 0 });
+  tracker2.arm({ flightId: 'flt_ack', origin: 'LHR', destination: 'CDG' });
+  const s = tracker2.arm({ flightId: 'flt_ack', origin: 'LHR', destination: 'CDG' });
+  ok(!tracker2.ack('wrong-id'), 'ack with wrong session id does nothing');
+  tracker2.session = { ...completed.tracker.session, id: s.id, flightId: 'flt_ack' };
+  ok(tracker2.ack(s.id), 'ack clears a completed session');
+  eq(tracker2.getSession(), null, 'session is empty after ack');
+  void firstId;
+}
+
+// ── 9. Telemetry manager (unsupported platform and mocked SimConnect) ──────
+console.log('Telemetry manager');
+{
+  const offline = new TelemetryManager({ supported: false, airports });
+  offline.start();
+  const status = offline.getStatus();
+  eq(status.supported, false, 'non-Windows platform reports unsupported');
+  eq(status.phase, 'unsupported', 'phase is unsupported');
+  ok(/Windows/i.test(status.error || ''), 'status explains telemetry needs Windows');
+  offline.stop();
+}
+{
+  const fakeHandle = new EventEmitter();
+  fakeHandle.definitions = [];
+  fakeHandle.requests = [];
+  fakeHandle.closed = false;
+  fakeHandle.addToDataDefinition = (...args) => fakeHandle.definitions.push(args);
+  fakeHandle.requestDataOnSimObject = (...args) => fakeHandle.requests.push(args);
+  fakeHandle.close = () => {
+    fakeHandle.closed = true;
+    fakeHandle.emit('close');
+  };
+  const fake = buildFlight();
+  let fakeNow = fake.samples[0].t;
+  const manager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => fakeNow,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Test' }, handle: fakeHandle }),
+  });
+  manager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const connected = manager.getStatus();
+  ok(connected.connected && connected.sim === 'MSFS Test', 'manager connects and reports the simulator name');
+  eq(connected.phase, 'connected', 'phase is connected');
+  eq(fakeHandle.definitions.length, 12, '12 SimConnect variables are registered');
+  eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
+  const { SimConnectPeriod, SimConnectConstants } = await import('node-simconnect');
+  eq(fakeHandle.requests[0][3], SimConnectPeriod.SECOND, 'data is requested once per second');
+  eq(fakeHandle.requests[0][2], SimConnectConstants.OBJECT_ID_USER, 'data is requested for the user aircraft');
+
+  const armResult = manager.arm({ flightId: 'flt_mock', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  eq(armResult.status.session.state, 'waiting', 'manager arms a tracking session');
+
+  // Simulate SimConnect data packets in the same order as the data definition.
+  for (const sample of fake.samples) {
+    fakeNow = sample.t;
+    const floats = [
+      sample.lat,
+      sample.lon,
+      sample.aglFt,
+      sample.iasKt,
+      sample.gsKt,
+      sample.vsFpm,
+      sample.heading,
+      sample.tdNormalVelocityFps,
+      sample.lat * (Math.PI / 180),
+      sample.lon * (Math.PI / 180),
+      sample.heading,
+    ];
+    const ints = [sample.onGround ? 1 : 0];
+    let fi = 0;
+    let ii = 0;
+    const buffer = {
+      readFloat64: () => floats[fi++],
+      readInt32: () => ints[ii++],
+    };
+    fakeHandle.emit('simObjectData', { requestID: 2, data: buffer });
+  }
+  const after = manager.getStatus();
+  eq(after.session.state, 'complete', 'mock SimConnect packets complete the session');
+  eq(after.session.verification.runway.ident, fake.landEnd.ident, 'mock session verification uses the destination runway');
+  near(after.session.metrics.fpm, 135, 1, 'mock session touchdown rate matches packets');
+  near(after.session.metrics.centerlineFt, 8, 2, 'mock session centerline matches packets');
+  ok(after.live && after.live.gsKt === 24, 'live telemetry reflects the last packet');
+  const ackResult = manager.ack(after.session.id);
+  ok(ackResult.acked && ackResult.status.session === null, 'ack clears the completed session');
+  fakeHandle.emit('quit');
+  const dropped = manager.getStatus();
+  ok(!dropped.connected && dropped.phase === 'disconnected', 'sim quit drops the connection');
+  manager.stop();
+  ok(fakeHandle.closed, 'stop closes the SimConnect handle');
+  assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'ZZZ' }), /Unknown arrival airport/);
+  checks += 1;
+  console.log('  ok  unknown arrival airport is rejected');
+}
+
+console.log(`\nTelemetry checks passed (${checks} assertions).`);

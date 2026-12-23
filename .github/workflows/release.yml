@@ -45,6 +45,9 @@ jobs:
       - name: Check the career engine
         run: npx tsx scripts/check-engine.ts
 
+      - name: Check telemetry tracking
+        run: npm run check:telemetry
+
       - name: Package the app payload
         run: node scripts/package-payload.mjs
 

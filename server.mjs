@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveWeather } from './server/weather.mjs';
 import { fetchSimBriefPlan } from './server/simbrief.mjs';
+import { TelemetryManager } from './server/telemetry.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.argv.includes('--prod') || process.env.NODE_ENV === 'production';
@@ -23,6 +24,9 @@ function readPackageVersion() {
 // The launcher passes the release tag, for example v1.0.42, so open browser tabs can
 // detect a restarted server after an update. Direct dev and npm starts use package.json.
 const appVersion = (process.env.TURNAROUND_VERSION || `v${readPackageVersion()}`).trim();
+
+const telemetry = new TelemetryManager();
+telemetry.start();
 
 const app = express();
 app.disable('x-powered-by');
@@ -67,6 +71,39 @@ app.get('/api/simbrief', async (req, res) => {
     const isInputError = /Enter|valid|did not find|unknown user|Pilot ID|username/i.test(message);
     res.status(isInputError ? 400 : 502).json({ error: message });
   }
+});
+
+app.get('/api/telemetry/status', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(telemetry.getStatus());
+});
+
+app.post('/api/telemetry/arm', (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = telemetry.arm({
+      flightId: body.flightId,
+      origin: body.origin,
+      destination: body.destination,
+      startedAt: body.startedAt,
+      restart: body.restart === true,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(result.status);
+  } catch (error) {
+    res.status(400).json({ error: error?.message || 'Could not start telemetry tracking.' });
+  }
+});
+
+app.post('/api/telemetry/cancel', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(telemetry.cancel());
+});
+
+app.post('/api/telemetry/ack', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  res.set('Cache-Control', 'no-store');
+  res.json(telemetry.ack(body.sessionId).status);
 });
 
 app.use('/api', (_req, res) => {

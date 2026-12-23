@@ -15,6 +15,7 @@ import type {
   Rank,
   RouteDef,
   SimBriefPlan,
+  TelemetryVerification,
 } from '../types';
 import { AIRLINES, AIRLINES_BY_ID, getAirline, airlineRatingIds } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID, TYPE_RATINGS } from '../data/fleet';
@@ -99,7 +100,7 @@ export function getRankRequirements(pilot: Pilot, targetRankIndex: number): Requ
           ? 'No minimum'
           : hasLanding
             ? `${avg.toFixed(1)} / ${rank.minLanding} average`
-            : `Log a landing to set your average (${rank.minLanding} needed)`,
+            : `Log a telemetry-verified landing to set your average (${rank.minLanding} needed)`,
     },
     {
       key: 'ratings',
@@ -406,6 +407,7 @@ export function completeFlight(
   state: CareerState,
   metrics: LandingMetrics,
   remarks: string,
+  telemetry: TelemetryVerification | null = null,
 ): CompleteFlightResult {
   const active = state.activeFlight;
   if (!active) throw new Error('There is no active flight to file.');
@@ -413,6 +415,14 @@ export function completeFlight(
   const airline = getAirline(active.airlineId);
   const aircraft = AIRCRAFT[active.aircraftCode];
   if (!route || !airline || !aircraft) throw new Error('The active flight data is incomplete.');
+  if (telemetry) {
+    if (telemetry.verified !== true || telemetry.source !== 'simconnect') {
+      throw new Error('Only verified MSFS telemetry can be attached to a PIREP.');
+    }
+    if (telemetry.origin !== active.origin || telemetry.destination !== active.destination) {
+      throw new Error('Telemetry does not match the active sector route.');
+    }
+  }
   const cleanMetrics: LandingMetrics = {
     fpm: Number(metrics.fpm),
     speed: Number(metrics.speed),
@@ -426,18 +436,31 @@ export function completeFlight(
   const validationError = validateLandingMetrics(cleanMetrics);
   if (validationError) throw new Error(validationError);
 
+  const verified = telemetry !== null;
   const next = structuredClone(state);
   const rankBefore = getRank(next.pilot.rankIndex);
   const landing = gradeLanding(cleanMetrics, aircraft);
-  const pay = computePay(route, airline, aircraft, rankBefore, landing.overall);
-  const xpEarned = computeXp(route, landing.overall);
+  const basePay = computePay(route, airline, aircraft, rankBefore, landing.overall);
+  // Unverified manual PIREPs are a fallback only: base sector pay, no landing bonus,
+  // capped XP, and the landing does not count toward the pilot's landing average.
+  const pay: PayBreakdown = verified
+    ? basePay
+    : {
+        ...basePay,
+        landingBonusRate: 0,
+        landingBonus: 0,
+        total: basePay.basePay - basePay.reviewFee,
+      };
+  const xpEarned = verified ? computeXp(route, landing.overall) : computeXp(route, 70);
   const now = new Date().toISOString();
   const hoursFlown = route.blockMinutes / 60;
 
   next.pilot.hours = Math.round((next.pilot.hours + hoursFlown) * 100) / 100;
   next.pilot.flights += 1;
-  next.pilot.landingSum += landing.overall;
-  next.pilot.landingCount += 1;
+  if (verified) {
+    next.pilot.landingSum += landing.overall;
+    next.pilot.landingCount += 1;
+  }
   next.pilot.xp += xpEarned;
 
   const log: FlightLog = {
@@ -464,6 +487,8 @@ export function completeFlight(
     conditions: active.conditions,
     simbriefUsed: active.simbriefUsed,
     simbriefPlan: active.simbriefPlan ?? null,
+    telemetry: telemetry ? structuredClone(telemetry) : null,
+    ...(verified ? {} : { unverified: true }),
   };
 
   next.log.unshift(log);

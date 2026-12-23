@@ -17,7 +17,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { CareerState, IntegrationSettings, WeatherSourceId } from '../types';
+import type { CareerState, IntegrationSettings, TelemetryStatus, WeatherSourceId } from '../types';
 import { downloadCareerBackup } from '../lib/storage';
 import { requestWeather } from '../lib/api';
 import { WEATHER_SOURCE_OPTIONS } from '../lib/weather';
@@ -35,6 +35,7 @@ interface IntegrationsViewProps {
   settings: IntegrationSettings;
   onSettingsChange: (settings: IntegrationSettings) => void;
   simbrief: SimBriefState;
+  telemetry: TelemetryStatus | null;
   onSaveSimbrief: (userId: string) => Promise<{ ok: boolean; error?: string }>;
   onRefreshSimbrief: () => void;
   onResetCareer: () => void;
@@ -126,6 +127,7 @@ export function IntegrationsView({
   settings,
   onSettingsChange,
   simbrief,
+  telemetry,
   onSaveSimbrief,
   onRefreshSimbrief,
   onResetCareer,
@@ -310,6 +312,11 @@ export function IntegrationsView({
   }
 
   const briefingsUsingDefault = WEATHER_SOURCE_OPTIONS.find((option) => option.id === settings.defaultWeatherSource);
+  const sessionLabel = telemetry?.session
+    ? ({ waiting: 'waiting for takeoff', airborne: 'in flight', rollout: 'rollout', complete: 'PIREP ready', failed: 'verification failed' } as const)[
+        telemetry.session.state
+      ]
+    : '';
   const ivaoDirty = ivaoDraft.trim() !== settings.ivaoApiKey;
   const siDirty = siApiDraft.trim() !== settings.sayIntentionsApiKey || siDevDraft.trim() !== settings.sayIntentionsDevKey;
 
@@ -502,6 +509,66 @@ export function IntegrationsView({
             )}
           </div>
         </div>
+      </section>
+
+      <section className="card card--pad int-telemetry">
+        <div className="int-card__head">
+          <span className="int-mark int-mark--telemetry" aria-hidden="true">MS</span>
+          <div>
+            <h3 className="int-card__name">MSFS telemetry</h3>
+            <p className="int-card__sub">Automatic PIREP import from Microsoft Flight Simulator 2024</p>
+          </div>
+          {telemetry?.connected ? (
+            <span className="tag tag--good"><CheckCircle size={11} /> Connected</span>
+          ) : telemetry && !telemetry.supported ? (
+            <span className="tag tag--outline">Windows only</span>
+          ) : (
+            <span className="tag tag--outline"><WifiOff size={11} /> Waiting for MSFS</span>
+          )}
+        </div>
+        <p className="int-card__desc">
+          TurnAround connects to MSFS over SimConnect on this PC. Start a sector, fly it from your departure airport, and
+          TurnAround reads your landing directly from the aircraft, grades it and files the PIREP when you slow to taxi speed.
+          No SDK, add-on or manual entry is needed.
+        </p>
+        <div className="int-telemetry__status">
+          <div>
+            <span>Status</span>
+            <strong>
+              {telemetry?.connected
+                ? `Connected to ${telemetry.sim ?? 'MSFS'}`
+                : telemetry?.supported
+                  ? 'Waiting for MSFS'
+                  : telemetry
+                    ? 'Not supported on this PC'
+                    : 'Telemetry server unreachable'}
+            </strong>
+          </div>
+          <div>
+            <span>Tracking</span>
+            <strong>
+              {telemetry?.session
+                ? `${telemetry.session.origin} → ${telemetry.session.destination} · ${sessionLabel}`
+                : 'No sector armed'}
+            </strong>
+          </div>
+          <div>
+            <span>Last sample</span>
+            <strong>{telemetry?.lastSampleAt ? timeAgo(telemetry.lastSampleAt) : '—'}</strong>
+          </div>
+        </div>
+        {telemetry?.error && (
+          <div className="callout callout--info" style={{ marginTop: 12 }}>
+            <Info size={15} />
+            <span>{telemetry.error}</span>
+          </div>
+        )}
+        <ul className="int-feature-list">
+          <li><CheckCircle size={14} /> Reads position, speed, vertical speed and ground contact directly from MSFS over SimConnect</li>
+          <li><CheckCircle size={14} /> Verifies takeoff at the departure airport, touchdown on a destination runway, tracked distance and position jumps</li>
+          <li><CheckCircle size={14} /> Measures touchdown rate, landing speed, centerline offset, rollout and touchdown zone, then files the PIREP automatically</li>
+          <li><CheckCircle size={14} /> Manual PIREP entry unlocks only while MSFS is not connected and is marked unverified</li>
+        </ul>
       </section>
 
       <div className="int-grid">

@@ -3,6 +3,7 @@ import { AIRLINE_ROUTES, getRoute } from '../src/data/networks';
 import { AIRCRAFT } from '../src/data/fleet';
 import { gradeLanding, sampleLandingMetrics, computePay } from '../src/lib/aviation';
 import { getRank } from '../src/lib/career';
+import type { TelemetryVerification } from '../src/types';
 
 const demo = createDemoCareer();
 console.log('DEMO pilot', {hours: demo.pilot.hours, flights: demo.pilot.flights, avg: landingAverage(demo.pilot).toFixed(2), balance: demo.pilot.balance, ledgerSum: demo.ledger.reduce((s,e)=>s+e.amount,0), logs: demo.log.length, priorHours: demo.pilot.priorHours, priorFlights: demo.pilot.priorFlights, xp: demo.pilot.xp});
@@ -30,6 +31,12 @@ const ac = AIRCRAFT[flyable.aircraftCode];
 const res = completeFlight(s, sampleLandingMetrics(ac), 'Test landing');
 s = res.state;
 console.log('completed', res.landing.grade, res.landing.overall, 'base', res.pay.basePay, 'total', res.pay.total, 'xp', res.log.xpEarned, 'promotions', res.promotions.map(p=>p.name));
+if (res.log.unverified !== true) throw new Error('Manual PIREP was not marked unverified.');
+if (res.pay.landingBonus !== 0 || res.pay.total !== res.pay.basePay - res.pay.reviewFee) {
+  throw new Error('Unverified PIREP should not earn a landing bonus.');
+}
+if (res.state.pilot.landingCount !== 0) throw new Error('Unverified landing counted toward landing average.');
+console.log('unverified PIREP', { unverified: res.log.unverified, landingBonus: res.pay.landingBonus, landingCount: res.state.pilot.landingCount });
 console.log('ledger vs balance', s.pilot.balance, s.ledger.reduce((a,e)=>a+e.amount,0), 'hours', s.pilot.hours, 'flights', s.pilot.flights, 'avg', landingAverage(s.pilot));
 
 // Regional flow
@@ -39,3 +46,58 @@ const rr = AIRLINE_ROUTES[r.pilot.employerId!].find(x => AIRCRAFT[x.aircraftCode
 console.log('swiftair 737 route', rr.flightNo, rr.origin, rr.destination, rr.aircraftCode);
 const bad = gradeLanding({fpm: 700, speed: 160, vref: 140, centerlineFt: 30, rollFt: 7000, touchdownZoneFt: 4000, bounces: 1}, AIRCRAFT.A320);
 console.log('bad landing', bad.grade, bad.overall, bad.summary);
+
+// Telemetry-verified PIREP
+let tf = startFlight(r, rr.id);
+const nowIso = new Date().toISOString();
+const telemetry: TelemetryVerification = {
+  verified: true,
+  source: 'simconnect',
+  sessionId: 'test-session',
+  armedAt: nowIso,
+  startedAt: tf.activeFlight!.startedAt,
+  takeoffAt: nowIso,
+  touchdownAt: nowIso,
+  rolloutAt: nowIso,
+  origin: rr.origin,
+  destination: rr.destination,
+  originIcao: 'ORIG',
+  destinationIcao: 'DEST',
+  runway: { airport: rr.destination, icao: 'DEST', ident: '27L', heading: 270, lengthFt: 12000 },
+  pathNm: rr.distanceNm + 5,
+  directNm: rr.distanceNm,
+  flightMinutes: rr.blockMinutes,
+  maxAglFt: 30000,
+  goArounds: 0,
+  linkLosses: 0,
+  touchdownLat: 0,
+  touchdownLon: 0,
+};
+const landingCountBefore = r.pilot.landingCount;
+const verifiedResult = completeFlight(tf, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), '', telemetry);
+if (verifiedResult.log.telemetry?.verified !== true || verifiedResult.log.telemetry.sessionId !== 'test-session') {
+  throw new Error('Telemetry verification was not attached to the log.');
+}
+if (verifiedResult.log.unverified) throw new Error('Verified PIREP was marked unverified.');
+if (verifiedResult.pay.landingBonus <= 0) throw new Error('Verified PIREP did not earn a landing bonus.');
+if (verifiedResult.state.pilot.landingCount !== landingCountBefore + 1) {
+  throw new Error('Verified landing did not count toward landing average.');
+}
+console.log('telemetry PIREP', verifiedResult.log.telemetry.source, verifiedResult.log.telemetry.runway.ident, verifiedResult.log.landing.grade);
+let mismatchThrew = false;
+try {
+  const tf2 = startFlight(r, rr.id);
+  completeFlight(tf2, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), '', { ...telemetry, destination: 'ZZZ' });
+} catch {
+  mismatchThrew = true;
+}
+if (!mismatchThrew) throw new Error('Mismatched telemetry route was not rejected.');
+let fakeThrew = false;
+try {
+  const tf3 = startFlight(r, rr.id);
+  completeFlight(tf3, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), '', { ...telemetry, verified: false as true });
+} catch {
+  fakeThrew = true;
+}
+if (!fakeThrew) throw new Error('Unverified telemetry payload was not rejected.');
+console.log('telemetry verification checks passed');

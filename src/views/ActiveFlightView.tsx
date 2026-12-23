@@ -17,15 +17,18 @@ import {
   PlaneLanding,
   PlaneTakeoff,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Users,
   Wallet,
+  WifiOff,
 } from 'lucide-react';
 import type {
   Aircraft,
   CareerState,
   LandingMetrics,
   SimBriefPlan,
+  TelemetryStatus,
 } from '../types';
 import { getAirport } from '../data/airports';
 import { getAirline } from '../data/airlines';
@@ -41,8 +44,6 @@ import {
   formatSignedMoney,
   gradeClass,
   gradeLanding,
-  landingBonusRate,
-  sampleLandingMetrics,
   validateLandingMetrics,
 } from '../lib/aviation';
 import { getRank, type CompleteFlightResult } from '../lib/career';
@@ -59,7 +60,9 @@ interface ActiveFlightViewProps {
   career: CareerState;
   simbrief: SimBriefState;
   result: CompleteFlightResult | null;
+  telemetry: TelemetryStatus | null;
   onCompleteFlight: (metrics: LandingMetrics, remarks: string) => CompleteFlightResult;
+  onRestartTelemetry: () => void | Promise<void>;
   onAbortFlight: () => void;
   onFinishDebrief: (view: 'overview' | 'logbook' | 'flights') => void;
 }
@@ -193,7 +196,9 @@ export function ActiveFlightView({
   career,
   simbrief,
   result,
+  telemetry,
   onCompleteFlight,
+  onRestartTelemetry,
   onAbortFlight,
   onFinishDebrief,
 }: ActiveFlightViewProps) {
@@ -202,6 +207,13 @@ export function ActiveFlightView({
   const [form, setForm] = useState<FormState>(() => (draftKey ? loadPirepDraft(draftKey) : { ...EMPTY_FORM }));
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [abortOpen, setAbortOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const connected = Boolean(telemetry?.connected);
+
+  // Telemetry lock: when MSFS connects (or the sector changes), close manual fallback.
+  useEffect(() => {
+    setManualOpen(false);
+  }, [active?.id, connected]);
 
   // Keep the PIREP form in sessionStorage so an automatic reload after an update does not
   // discard numbers the pilot has already typed. The draft is removed after filing.
@@ -253,23 +265,35 @@ export function ActiveFlightView({
     active.simbriefPlan ??
     (active.simbriefUsed && planMatchesRoute(simbrief.plan, route) ? simbrief.plan : null);
   const preview = previewState.landing;
+  const supported = telemetry?.supported ?? false;
+  const manualMode = !connected && manualOpen;
+  const session = telemetry?.session && telemetry.session.flightId === active.id ? telemetry.session : null;
+  const live = connected ? (telemetry?.live ?? null) : null;
+  const telemetryTitle = !session
+    ? 'Starting telemetry'
+    : session.state === 'waiting'
+      ? 'Waiting for takeoff'
+      : session.state === 'airborne'
+        ? 'Sector tracked live'
+        : session.state === 'rollout'
+          ? 'Landing recorded'
+          : session.state === 'complete'
+            ? 'PIREP ready'
+            : 'Telemetry check failed';
+  const telemetrySubtitle = !session
+    ? `Arming telemetry for ${active.flightNo}. This only takes a moment.`
+    : session.state === 'waiting'
+      ? `Armed for ${active.flightNo}. Start on the ground at ${active.origin} and take off.`
+      : session.state === 'airborne'
+        ? `Following ${active.flightNo} to ${active.destination}. Keep flying; no numbers to write down.`
+        : session.state === 'rollout'
+          ? `Touchdown on runway ${session.runway?.ident ?? '—'}. Slowing to taxi speed files the PIREP.`
+          : session.state === 'complete'
+            ? 'Verified. Filing the PIREP now.'
+            : 'This flight could not be verified automatically.';
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((previous) => ({ ...previous, [key]: value }));
-    setSubmitError(null);
-  }
-
-  function fillExample() {
-    const sample = sampleLandingMetrics(aircraft);
-    setForm({
-      fpm: String(sample.fpm),
-      speed: String(sample.speed),
-      centerline: String(sample.centerlineFt),
-      roll: String(sample.rollFt),
-      tdz: String(sample.touchdownZoneFt),
-      bounces: String(sample.bounces),
-      remarks: 'Smooth arrival. On speed and on the centerline.',
-    });
     setSubmitError(null);
   }
 
@@ -324,7 +348,7 @@ export function ActiveFlightView({
         </li>
         <li className="sector-steps__item">
           <span className="sector-steps__num">3</span>
-          <span><strong>File PIREP</strong><small>Enter your landing data</small></span>
+          <span><strong>File PIREP</strong><small>{connected ? 'Automatic from MSFS telemetry' : 'Auto-imports once MSFS connects'}</small></span>
         </li>
         <li className="sector-steps__item">
           <span className="sector-steps__num">4</span>
@@ -420,8 +444,9 @@ export function ActiveFlightView({
               <div className="callout callout--info active-note">
                 <Info size={15} />
                 <span>
-                  TurnAround does not read MSFS telemetry directly. Fly the sector in MSFS 2024, then record your
-                  landing data from your aircraft or add-on below. The grade is calculated instantly.
+                  TurnAround reads your aircraft directly from MSFS 2024 when SimConnect telemetry is connected. Fly the
+                  sector from {active.origin} to {active.destination}; the PIREP files itself after touchdown and rollout. If
+                  telemetry is not connected, manual entry stays available and is marked unverified.
                 </span>
               </div>
             </section>
@@ -538,18 +563,172 @@ export function ActiveFlightView({
         </div>
 
         <aside className="active-side">
+          {connected && (
+            <section className="card pirep-card telemetry-card" aria-live="polite">
+              <div className="pirep-card__head">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow__tick" /> MSFS telemetry</div>
+                  <h2 className="pirep-card__title">{telemetryTitle}</h2>
+                  <p className="pirep-card__sub">{telemetrySubtitle}</p>
+                </div>
+                <span className="tag tag--good telemetry-status">
+                  <span className="pulse-dot" /> Connected
+                </span>
+              </div>
+
+              {session?.state === 'failed' ? (
+                <div className="callout callout--bad" role="alert">
+                  <AlertTriangle size={15} />
+                  <span>{session.failure?.message ?? 'Telemetry could not verify this flight.'}</span>
+                </div>
+              ) : (
+                <>
+                  {live && (
+                    <div className="telemetry-live" aria-label="Live aircraft telemetry">
+                      <div><span>IAS</span><strong className="mono">{live.iasKt} kt</strong></div>
+                      <div><span>Ground speed</span><strong className="mono">{live.gsKt} kt</strong></div>
+                      <div><span>Altitude AGL</span><strong className="mono">{live.aglFt.toLocaleString('en-US')} ft</strong></div>
+                      <div><span>Vertical speed</span><strong className="mono">{live.vsFpm > 0 ? '+' : ''}{live.vsFpm} fpm</strong></div>
+                      <div><span>Heading</span><strong className="mono">{String(live.heading).padStart(3, '0')}°</strong></div>
+                      <div><span>Aircraft</span><strong>{live.onGround ? 'On ground' : 'Airborne'}</strong></div>
+                    </div>
+                  )}
+
+                  <ul className="telemetry-checks">
+                    <li className={session?.takeoffAt ? 'is-done' : 'is-current'}>
+                      {session?.takeoffAt ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
+                      <span>
+                        <strong>Takeoff from {active.origin}</strong>
+                        <small>
+                          {session?.takeoffAt
+                            ? `Recorded at ${hmmZ(session.takeoffAt)}.`
+                            : `Start on the ground at ${active.origin} and take off.`}
+                        </small>
+                      </span>
+                    </li>
+                    <li className={session?.touchdownAt ? 'is-done' : session?.state === 'airborne' ? 'is-current' : ''}>
+                      {session?.touchdownAt ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
+                      <span>
+                        <strong>Landing on a {active.destination} runway</strong>
+                        <small>
+                          {session?.touchdownAt
+                            ? `Touchdown on runway ${session.runway?.ident ?? '—'} at ${hmmZ(session.touchdownAt)}.`
+                            : `Runway match, distance and position checks run automatically.`}
+                        </small>
+                      </span>
+                    </li>
+                    <li className={session?.state === 'complete' ? 'is-done' : session?.state === 'rollout' ? 'is-current' : ''}>
+                      {session?.state === 'complete' ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
+                      <span>
+                        <strong>Rollout and automatic PIREP</strong>
+                        <small>
+                          {session?.state === 'rollout'
+                            ? 'Slowing to taxi speed. The PIREP files when rollout ends.'
+                            : 'Files automatically when you slow to taxi speed after landing.'}
+                        </small>
+                      </span>
+                    </li>
+                  </ul>
+
+                  {session?.takeoffAt && (
+                    <div className="telemetry-meta">
+                      <span><strong className="mono">{session.pathNm.toLocaleString('en-US')} nm</strong> tracked</span>
+                      <span><strong className="mono">{session.maxAglFt.toLocaleString('en-US')} ft</strong> max AGL</span>
+                      {session.bounces > 0 && (
+                        <span><strong className="mono">{session.bounces}</strong> bounce{session.bounces === 1 ? '' : 's'}</span>
+                      )}
+                    </div>
+                  )}
+
+                  <p className="telemetry-note">
+                    <Info size={13} /> Manual entry is locked while MSFS telemetry is connected. TurnAround measures
+                    touchdown rate, speed, centerline offset, roll and touchdown zone from the simulator.
+                  </p>
+                </>
+              )}
+
+              {session?.state === 'failed' && (
+                <button type="button" className="btn btn--ink btn--block" onClick={() => void onRestartTelemetry()}>
+                  <RefreshCw size={15} /> Restart tracking
+                </button>
+              )}
+            </section>
+          )}
+
+          {!connected && !manualMode && (
+            <section className="card pirep-card telemetry-card telemetry-card--offline" aria-live="polite">
+              <div className="pirep-card__head">
+                <div>
+                  <div className="eyebrow"><span className="eyebrow__tick" /> MSFS telemetry</div>
+                  <h2 className="pirep-card__title">{supported ? 'MSFS not detected' : 'Telemetry needs Windows'}</h2>
+                  <p className="pirep-card__sub">
+                    {supported
+                      ? `Start MSFS 2024 and load a flight on the ground at ${active.origin}. Telemetry connects by itself and the PIREP imports after landing.`
+                      : 'TurnAround reads MSFS telemetry only on Windows, where Microsoft Flight Simulator runs.'}
+                  </p>
+                </div>
+                <span className="tag tag--outline"><WifiOff size={11} /> Offline</span>
+              </div>
+
+              {supported && telemetry?.error && (
+                <p className="telemetry-error"><Info size={13} /> {telemetry.error}</p>
+              )}
+
+              {session?.state === 'failed' && (
+                <div className="callout callout--bad" role="alert">
+                  <AlertTriangle size={15} />
+                  <span>{session.failure?.message ?? 'Telemetry could not verify this flight.'}</span>
+                </div>
+              )}
+
+              {supported && session?.state !== 'failed' && (
+                <ul className="telemetry-checks">
+                  <li className="is-current">
+                    <span className="telemetry-dot" />
+                    <span>
+                      <strong>Telemetry armed for {active.origin} → {active.destination}</strong>
+                      <small>
+                        {session
+                          ? `Tracking session started ${hmmZ(session.armedAt)}. Waiting for MSFS to connect.`
+                          : 'Preparing this sector for automatic import.'}
+                      </small>
+                    </span>
+                  </li>
+                </ul>
+              )}
+
+              <p className="telemetry-note">
+                <Info size={13} /> Without telemetry you can still enter your landing data by hand. Manual PIREPs are marked
+                unverified.
+              </p>
+              <button type="button" className="btn btn--outline btn--block" onClick={() => setManualOpen(true)}>
+                <Flag size={15} /> Enter PIREP manually (unverified)
+              </button>
+            </section>
+          )}
+
+          {!connected && manualMode && (
           <form className="card pirep-card" onSubmit={handleSubmit} noValidate>
             <div className="pirep-card__head">
               <div>
-                <div className="eyebrow"><span className="eyebrow__tick" /> Landing report</div>
-                <h2 className="pirep-card__title">File your PIREP</h2>
+                <div className="eyebrow"><span className="eyebrow__tick" /> Manual landing report</div>
+                <h2 className="pirep-card__title">File manually</h2>
                 <p className="pirep-card__sub">
-                  Enter the numbers from your landing. Every metric is weighted into one score out of 100.
+                  MSFS telemetry is offline. Enter the numbers from your landing; every metric is weighted into one score
+                  out of 100.
                 </p>
               </div>
               <span className="pirep-card__vref">
                 <small>Target Vref</small>
                 <strong className="mono">{aircraft.vref} kt</strong>
+              </span>
+            </div>
+
+            <div className="callout callout--warn" role="status">
+              <AlertTriangle size={15} />
+              <span>
+                MSFS telemetry is not connected. This PIREP is saved as <strong>unverified</strong>: base sector pay only, no
+                landing bonus, and the landing does not count toward your landing average or rank landing requirement.
               </span>
             </div>
 
@@ -637,13 +816,6 @@ export function ActiveFlightView({
               </label>
             </div>
 
-            <div className="pirep-example-row">
-              <button type="button" className="btn btn--ghost btn--sm" onClick={fillExample}>
-                <RefreshCw size={13} /> Use example values
-              </button>
-              <span>Fills a typical arrival so you can see how grading works.</span>
-            </div>
-
             <div className={`pirep-preview ${preview ? `pirep-preview--${gradeClass(preview.overall)}` : ''}`} aria-live="polite">
               {preview ? (
                 <>
@@ -691,12 +863,17 @@ export function ActiveFlightView({
             )}
 
             <button type="submit" className="btn btn--primary btn--lg btn--block pirep-submit">
-              <Flag size={17} /> Submit PIREP &amp; grade landing
+              <Flag size={17} /> Submit unverified PIREP
             </button>
             <p className="pirep-submit__hint">
-              Base pay {formatMoney(basePay)} + landing bonus. Grades below 60 incur a {formatMoney(2000)} landing review fee.
+              Unverified: base pay {formatMoney(basePay)} only, no landing bonus. Grades below 60 incur a {formatMoney(2000)}{' '}
+              landing review fee.
             </p>
+            <button type="button" className="btn btn--ghost btn--sm btn--block" onClick={() => setManualOpen(false)}>
+              Back to automatic telemetry
+            </button>
           </form>
+          )}
         </aside>
       </div>
 
@@ -747,7 +924,7 @@ function Debrief({
   const destination = getAirport(log.destination);
   const newRank = getRank(state.pilot.rankIndex);
   const aircraft = AIRCRAFT[log.aircraftCode];
-  const bonusPct = Math.round(landingBonusRate(landing.overall) * 100);
+  const bonusPct = Math.round(log.pay.landingBonusRate * 100);
   const hoursAdded = log.blockMinutes / 60;
   const landingTone = gradeClass(landing.overall);
 
@@ -811,6 +988,16 @@ function Debrief({
             <span className="tag tag--dark-glass">{log.cargo ? <Package size={11} /> : <Users size={11} />} {log.cargo ? 'Cargo' : 'Passenger'}</span>
             <span className="tag tag--dark-glass">{formatDuration(log.blockMinutes)} block</span>
             <span className="tag tag--dark-glass">{log.distanceNm.toLocaleString('en-US')} nm</span>
+            {log.telemetry?.verified && (
+              <span className="tag tag--dark-glass">
+                <ShieldCheck size={11} /> MSFS telemetry verified{log.telemetry.runway ? ` · RWY ${log.telemetry.runway.ident}` : ''}
+              </span>
+            )}
+            {log.unverified && (
+              <span className="tag tag--dark-glass">
+                <AlertTriangle size={11} /> Unverified landing
+              </span>
+            )}
             {log.simbriefUsed && <span className="tag tag--dark-glass"><CheckCircle size={11} /> SimBrief OFP used</span>}
             {log.weatherSource && <span className="tag tag--dark-glass"><CloudSun size={11} /> {log.weatherSource}</span>}
           </div>
@@ -902,7 +1089,10 @@ function Debrief({
               </div>
               <div>
                 <dt>
-                  Landing bonus <span className="pay-rows__rate">{bonusPct > 0 ? `${bonusPct}%` : 'no bonus below 70'}</span>
+                  Landing bonus{' '}
+                  <span className="pay-rows__rate">
+                    {log.unverified ? 'not paid (unverified)' : bonusPct > 0 ? `${bonusPct}%` : 'no bonus below 70'}
+                  </span>
                 </dt>
                 <dd className={`mono ${pay.landingBonus > 0 ? 'text-good' : ''}`}>{formatSignedMoney(pay.landingBonus)}</dd>
               </div>
@@ -933,6 +1123,25 @@ function Debrief({
               <div><span>XP earned</span><strong className="mono">+{log.xpEarned.toLocaleString('en-US')}</strong></div>
               <div><span>Hours added</span><strong className="mono">+{formatHours(hoursAdded, 1)}</strong></div>
             </div>
+            {log.telemetry?.verified && (
+              <div className="callout callout--good" style={{ marginTop: 16 }}>
+                <ShieldCheck size={15} />
+                <span>
+                  Verified from MSFS telemetry: takeoff at {log.telemetry.origin}, runway {log.telemetry.runway.ident} landing at{' '}
+                  {log.telemetry.destination}, {log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in{' '}
+                  {Math.max(1, Math.round(log.telemetry.flightMinutes))} min.
+                </span>
+              </div>
+            )}
+            {log.unverified && (
+              <div className="callout callout--warn" style={{ marginTop: 16 }}>
+                <AlertTriangle size={15} />
+                <span>
+                  Filed without MSFS telemetry. No landing bonus was paid, and this landing is not included in your landing
+                  average or rank landing requirement.
+                </span>
+              </div>
+            )}
             <div className="callout callout--good" style={{ marginTop: 16 }}>
               <CheckCircle size={15} />
               <span>Saved to your logbook and ledger. Landing average is now {state.pilot.landingCount > 0 ? (state.pilot.landingSum / state.pilot.landingCount).toFixed(1) : '—'} across {state.pilot.landingCount} logged landings.</span>

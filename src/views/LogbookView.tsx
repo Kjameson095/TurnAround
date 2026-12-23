@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   BookOpen,
@@ -9,6 +10,7 @@ import {
   Gauge,
   PlaneTakeoff,
   Search,
+  ShieldCheck,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -353,7 +355,10 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                         <td data-label="Date" className="mono log-table__date">{formatDate(log.date)}</td>
                         <td data-label="Flight">
                           <strong>{log.flightNo}</strong>
-                          <small>{airline?.iata ?? ''} · {log.cargo ? 'Cargo' : 'Passenger'}</small>
+                          <small>
+                            {airline?.iata ?? ''} · {log.cargo ? 'Cargo' : 'Passenger'}
+                            {log.telemetry?.verified ? ' · Telemetry verified' : log.unverified ? ' · Unverified' : ''}
+                          </small>
                         </td>
                         <td data-label="Route">
                           <strong>{log.origin} → {log.destination}</strong>
@@ -569,7 +574,12 @@ function LandingDetail({ log }: { log: FlightLog }) {
             <dl className="pay-rows pay-rows--compact">
               <div><dt>Base sector pay</dt><dd className="mono">{formatMoney(log.pay.basePay)}</dd></div>
               <div>
-                <dt>Landing bonus <span className="pay-rows__rate">{bonusPct > 0 ? `${bonusPct}%` : 'none'}</span></dt>
+                <dt>
+                  Landing bonus{' '}
+                  <span className="pay-rows__rate">
+                    {log.unverified ? 'not paid (unverified)' : bonusPct > 0 ? `${bonusPct}%` : 'none'}
+                  </span>
+                </dt>
                 <dd className={`mono ${log.pay.landingBonus > 0 ? 'text-good' : ''}`}>{formatSignedMoney(log.pay.landingBonus)}</dd>
               </div>
               {log.pay.reviewFee > 0 && (
@@ -580,9 +590,20 @@ function LandingDetail({ log }: { log: FlightLog }) {
             <div className="landing-detail__chips">
               <span className="tag tag--brand">+{log.xpEarned.toLocaleString('en-US')} XP</span>
               <span className="tag tag--neutral">{log.cargo ? 'Cargo' : 'Passenger'}</span>
+              {log.telemetry?.verified && <span className="tag tag--good"><ShieldCheck size={11} /> Telemetry verified</span>}
+              {log.unverified && <span className="tag tag--bad"><AlertTriangle size={11} /> Unverified</span>}
               {log.simbriefUsed && <span className="tag tag--good">SimBrief OFP used</span>}
               {log.weatherSource && <span className="tag tag--neutral"><CloudSun size={11} /> {log.weatherSource}</span>}
             </div>
+            {log.unverified && (
+              <div className="callout callout--warn" style={{ marginTop: 12 }}>
+                <AlertTriangle size={15} />
+                <span>
+                  Unverified PIREP: no landing bonus was paid, and this landing is excluded from your landing average and rank
+                  landing requirement.
+                </span>
+              </div>
+            )}
             {log.conditions && (
               <div className="landing-detail__conditions">
                 <CloudSun size={14} />

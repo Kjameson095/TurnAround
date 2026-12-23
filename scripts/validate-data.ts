@@ -14,6 +14,22 @@ if (missingLogos.length) {
   throw new Error(`Missing airline logo files in public/airlines: ${missingLogos.join(', ')}`);
 }
 
+const telemetryPath = path.join(root, 'server', 'telemetry-data.json');
+if (!fs.existsSync(telemetryPath)) {
+  throw new Error('Missing server/telemetry-data.json. Run node scripts/build-telemetry-data.mjs.');
+}
+const telemetryData = JSON.parse(fs.readFileSync(telemetryPath, 'utf8')) as {
+  airports?: Record<string, { runways?: { ends?: unknown[] }[] }>;
+};
+const telemetryAirports = telemetryData.airports || {};
+const missingTelemetry = Object.entries(AIRPORTS)
+  .filter(([iata]) => !(telemetryAirports[iata]?.runways || []).some((runway) => (runway.ends || []).length > 0))
+  .map(([iata]) => iata);
+console.log(`Telemetry runway data: ${Object.keys(AIRPORTS).length - missingTelemetry.length}/${Object.keys(AIRPORTS).length} airports`);
+if (missingTelemetry.length) {
+  throw new Error(`Telemetry runway data is missing for: ${missingTelemetry.join(', ')}`);
+}
+
 console.log(`Airlines: ${AIRLINES.length}, Airports: ${Object.keys(AIRPORTS).length}`);
 console.log('Airlines:', AIRLINES.length, 'Routes:', ALL_ROUTES.length, 'Issues:', ROUTE_ISSUES.length);
 if (ROUTE_ISSUES.length) console.log(ROUTE_ISSUES.join('\n'));

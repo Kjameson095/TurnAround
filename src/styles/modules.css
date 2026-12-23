@@ -2934,3 +2934,45 @@
     height: 42px;
   }
 }
+
+/* ───────────────────────────── MSFS telemetry ───────────────────────────── */
+.int-telemetry {
+  margin-bottom: 18px;
+}
+.int-telemetry .int-card__desc {
+  max-width: 82ch;
+}
+.int-mark--telemetry {
+  background: linear-gradient(145deg, #2b7f95, #123a4a);
+}
+.int-telemetry__status {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 4px;
+}
+.int-telemetry__status > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(12, 26, 37, 0.03);
+}
+.int-telemetry__status span {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+.int-telemetry__status strong {
+  font-size: 0.8rem;
+  color: var(--ink-900);
+}
+@media (max-width: 720px) {
+  .int-telemetry__status {
+    grid-template-columns: 1fr;
+  }
+}

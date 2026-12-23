@@ -17,13 +17,17 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type {
+  ActiveFlight,
   CareerState,
   IntegrationSettings,
   LandingMetrics,
   SimBriefPlan,
+  TelemetryStatus,
+  TelemetryVerification,
   ViewId,
 } from './types';
 import { getAirline } from './data/airlines';
+import { AIRCRAFT } from './data/fleet';
 import {
   formatMoney,
   formatUtcClock,
@@ -46,7 +50,13 @@ import {
   saveCareer,
   saveSettings,
 } from './lib/storage';
-import { requestSimBrief } from './lib/api';
+import {
+  ackTelemetry,
+  armTelemetry,
+  cancelTelemetry,
+  requestSimBrief,
+  requestTelemetryStatus,
+} from './lib/api';
 import { AirlineMark, BrandMark } from './components/ui';
 import { Onboarding } from './views/Onboarding';
 import { Overview } from './views/Overview';
@@ -96,7 +106,12 @@ export default function App() {
   const [simbrief, setSimbrief] = useState<SimBriefUiState>({ plan: null, loading: false, error: null });
   const [now, setNow] = useState(() => new Date());
   const [serverVersion, setServerVersion] = useState('');
+  const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null);
   const simbriefTicket = useRef(0);
+  const activeFlightRef = useRef<ActiveFlight | null>(null);
+  const armPendingRef = useRef<string | null>(null);
+  const autoFiledRef = useRef<string | null>(null);
+  activeFlightRef.current = career?.activeFlight ?? null;
 
   const toast = useCallback((message: string, tone: ToastTone = 'info') => {
     const id = Date.now() + Math.random();
@@ -166,6 +181,93 @@ export default function App() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
+
+  // Poll local SimConnect telemetry. While a sector is active, arm a tracking session
+  // on the server so the PIREP can be imported automatically after landing.
+  const hasCareer = career !== null;
+  useEffect(() => {
+    if (!hasCareer) {
+      setTelemetry(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        let status = await requestTelemetryStatus();
+        if (cancelled) return;
+        const active = activeFlightRef.current;
+        if (
+          active &&
+          status.supported &&
+          status.session?.flightId !== active.id &&
+          armPendingRef.current !== active.id
+        ) {
+          armPendingRef.current = active.id;
+          try {
+            status = await armTelemetry({
+              flightId: active.id,
+              origin: active.origin,
+              destination: active.destination,
+              startedAt: active.startedAt,
+            });
+          } catch {
+            // Keep polling; arming is retried on the next tick.
+          } finally {
+            if (armPendingRef.current === active.id) armPendingRef.current = null;
+          }
+        }
+        if (!cancelled) setTelemetry(status);
+      } catch {
+        if (!cancelled) setTelemetry(null);
+      }
+      if (!cancelled) timer = window.setTimeout(tick, 1000);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [hasCareer]);
+
+  // When the server reports a complete and verified tracked sector, file the PIREP
+  // with the measured landing metrics. Each session is filed once.
+  useEffect(() => {
+    if (!career?.activeFlight || !telemetry?.session) return;
+    const active = career.activeFlight;
+    const session = telemetry.session;
+    if (session.flightId !== active.id || session.state !== 'complete') return;
+    if (!session.metrics || !session.verification) return;
+    if (autoFiledRef.current === session.id) return;
+    autoFiledRef.current = session.id;
+    try {
+      const aircraft = AIRCRAFT[active.aircraftCode];
+      const metrics: LandingMetrics = { ...session.metrics, vref: aircraft.vref };
+      const completed = completeFlight(career, metrics, '', session.verification);
+      try {
+        window.sessionStorage.removeItem(`turnaround.pirepDraft.${active.startedAt}`);
+      } catch {
+        // Ignore storage errors.
+      }
+      setCareer(completed.state);
+      setResult(completed);
+      setView('active');
+      setMobileOpen(false);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      toast(
+        `PIREP filed automatically: ${active.flightNo} ${active.origin} → ${active.destination}, landing grade ${completed.landing.grade}.`,
+        'success',
+      );
+      void ackTelemetry(session.id).catch(() => {
+        // The session expires with the server process; no retry needed.
+      });
+    } catch (error) {
+      toast(`Automatic PIREP import failed: ${error instanceof Error ? error.message : 'Unknown error.'}`, 'error');
+      window.setTimeout(() => {
+        if (autoFiledRef.current === session.id) autoFiledRef.current = null;
+      }, 5000);
+    }
+  }, [career, telemetry, toast]);
 
   const fetchSimBriefFor = useCallback(async (id: string): Promise<{ ok: boolean; error?: string }> => {
     const ticket = ++simbriefTicket.current;
@@ -292,22 +394,47 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
       const active = nextState.activeFlight;
       if (active) {
-        toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}. File your PIREP after landing.`, 'success');
+        toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}. Telemetry tracks the flight and files the PIREP after landing.`, 'success');
       }
     },
     [toast],
   );
 
   const handleCompleteFlight = useCallback(
-    (metrics: LandingMetrics, remarks: string): CompleteFlightResult => {
+    (metrics: LandingMetrics, remarks: string, verification?: TelemetryVerification | null): CompleteFlightResult => {
       if (!career) throw new Error('There is no career loaded.');
-      const completed = completeFlight(career, metrics, remarks);
+      const completed = completeFlight(career, metrics, remarks, verification ?? null);
       setCareer(completed.state);
       setResult(completed);
+      if (!verification) {
+        // Manual filing ends the sector; clear the server-side tracking session too.
+        void cancelTelemetry()
+          .then((status) => setTelemetry(status))
+          .catch(() => undefined);
+      }
       return completed;
     },
     [career],
   );
+
+  const handleRestartTelemetry = useCallback(async () => {
+    if (!career?.activeFlight) return;
+    const active = career.activeFlight;
+    try {
+      const status = await armTelemetry({
+        flightId: active.id,
+        origin: active.origin,
+        destination: active.destination,
+        startedAt: active.startedAt,
+        restart: true,
+      });
+      autoFiledRef.current = null;
+      setTelemetry(status);
+      toast(`Telemetry tracking restarted for ${active.flightNo}. Take off from ${active.origin}.`, 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not restart telemetry tracking.', 'error');
+    }
+  }, [career, toast]);
 
   const handleAbortFlight = useCallback(() => {
     if (!career) return;
@@ -315,6 +442,9 @@ export default function App() {
     setResult(null);
     setView('flights');
     setMobileOpen(false);
+    void cancelTelemetry()
+      .then((status) => setTelemetry(status))
+      .catch(() => undefined);
     toast('Sector aborted. No pay, hours or logbook entry were recorded.', 'info');
   }, [career, toast]);
 
@@ -337,6 +467,10 @@ export default function App() {
     setCareerTab('offers');
     setMobileOpen(false);
     simbriefTicket.current += 1;
+    autoFiledRef.current = null;
+    void cancelTelemetry()
+      .then((status) => setTelemetry(status))
+      .catch(() => undefined);
     setSimbrief((previous) => ({ plan: previous.plan, loading: false, error: null }));
     toast('Career reset. Your integrations and API keys stay saved.', 'info');
   }, [toast]);
@@ -530,7 +664,9 @@ export default function App() {
               career={career}
               simbrief={simbrief}
               result={result}
+              telemetry={telemetry}
               onCompleteFlight={handleCompleteFlight}
+              onRestartTelemetry={handleRestartTelemetry}
               onAbortFlight={handleAbortFlight}
               onFinishDebrief={handleFinishDebrief}
             />
@@ -562,6 +698,7 @@ export default function App() {
               settings={settings}
               onSettingsChange={setSettings}
               simbrief={simbrief}
+              telemetry={telemetry}
               onSaveSimbrief={saveSimbrief}
               onRefreshSimbrief={refreshSimbrief}
               onResetCareer={handleResetCareer}

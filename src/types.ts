@@ -186,6 +186,8 @@ export interface FlightLog {
   conditions: string | null;
   simbriefUsed: boolean;
   simbriefPlan?: SimBriefPlan | null;
+  telemetry?: TelemetryVerification | null;
+  unverified?: boolean;
 }
 
 export interface ActiveFlight {
@@ -384,4 +386,94 @@ export interface Offer {
   eligible: boolean;
   blockers: string[];
   requirements: { label: string; met: boolean; detail: string }[];
+}
+
+export interface TelemetryLive {
+  lat: number;
+  lon: number;
+  aglFt: number;
+  iasKt: number;
+  gsKt: number;
+  vsFpm: number;
+  heading: number;
+  onGround: boolean;
+}
+
+export interface TelemetryRunway {
+  airport: string;
+  icao: string;
+  ident: string;
+  heading: number;
+  lengthFt: number;
+}
+
+export interface TelemetryMetrics {
+  fpm: number;
+  speed: number;
+  centerlineFt: number;
+  rollFt: number;
+  touchdownZoneFt: number;
+  bounces: number;
+}
+
+export interface TelemetryVerification {
+  verified: true;
+  source: 'simconnect';
+  sessionId: string;
+  armedAt: string;
+  startedAt: string;
+  takeoffAt: string;
+  touchdownAt: string;
+  rolloutAt: string;
+  origin: string;
+  destination: string;
+  originIcao: string;
+  destinationIcao: string;
+  runway: TelemetryRunway;
+  pathNm: number;
+  directNm: number;
+  flightMinutes: number;
+  maxAglFt: number;
+  goArounds: number;
+  linkLosses: number;
+  touchdownLat: number;
+  touchdownLon: number;
+}
+
+export type TelemetrySessionState = 'waiting' | 'airborne' | 'rollout' | 'complete' | 'failed';
+
+export interface TelemetrySession {
+  id: string;
+  flightId: string;
+  origin: string;
+  destination: string;
+  startedAt: string;
+  armedAt: string;
+  state: TelemetrySessionState;
+  originSeen: boolean;
+  takeoffAt: string | null;
+  touchdownAt: string | null;
+  rolloutAt: string | null;
+  completedAt: string | null;
+  pathNm: number;
+  maxAglFt: number;
+  goArounds: number;
+  bounces: number;
+  linkLosses: number;
+  runway: TelemetryRunway | null;
+  metrics: TelemetryMetrics | null;
+  verification: TelemetryVerification | null;
+  failure: { message: string; at: string } | null;
+}
+
+export interface TelemetryStatus {
+  supported: boolean;
+  platform: string;
+  phase: 'unsupported' | 'disconnected' | 'connecting' | 'connected';
+  connected: boolean;
+  sim: string | null;
+  error: string | null;
+  lastSampleAt: string | null;
+  live: TelemetryLive | null;
+  session: TelemetrySession | null;
 }

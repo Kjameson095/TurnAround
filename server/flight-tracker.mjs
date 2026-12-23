@@ -1,0 +1,560 @@
+// Pure flight-tracking state machine used for automatic PIREP import.
+// It receives simulated-aircraft samples from server/telemetry.mjs (or tests) and
+// turns a tracked sector into landing metrics plus a verification record.
+import { randomUUID } from 'node:crypto';
+
+export const NM_TO_FT = 6076.12;
+const EARTH_RADIUS_NM = 3440.065;
+const ORIGIN_AIRPORT_RADIUS_NM = 5;
+const ORIGIN_RUNWAY_RADIUS_NM = 2.5;
+// Time acceleration moves the aircraft faster per real second. 3,600 kt leaves
+// room for 4x acceleration on a 600 kt ground speed while still catching teleports.
+const JUMP_SPEED_KT = 3600;
+const JUMP_FAIL_NM = 50;
+const MAX_JUMPS = 3;
+const BOUNCE_MAX_MS = 30000;
+const BOUNCE_MAX_AGL_FT = 400;
+const ROLLOUT_MAX_MS = 180000;
+const TAXI_SPEED_KT = 30;
+const TOUCHDOWN_MAX_CENTERLINE_FT = 250;
+const TOUCHDOWN_EDGE_MARGIN_FT = 200;
+const MIN_AIRBORNE_AGL_FT = 100;
+
+const toRad = (deg) => (deg * Math.PI) / 180;
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function finiteNumber(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function iso(ms) {
+  return new Date(ms).toISOString();
+}
+
+export function haversineNm(lat1, lon1, lat2, lon2) {
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_NM * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/** Project a point onto a runway end: distance along the runway from the threshold and offset from centerline. */
+export function offsetFromThreshold(end, lat, lon) {
+  const cosLat = Math.cos(toRad(end.thresholdLat));
+  const northNm = (lat - end.thresholdLat) * 60;
+  const eastNm = (lon - end.thresholdLon) * 60 * cosLat;
+  const heading = toRad(end.heading);
+  const alongNm = eastNm * Math.sin(heading) + northNm * Math.cos(heading);
+  const crossNm = eastNm * Math.cos(heading) - northNm * Math.sin(heading);
+  return { alongFt: alongNm * NM_TO_FT, centerlineFt: Math.abs(crossNm) * NM_TO_FT };
+}
+
+function nearAirport(airport, lat, lon) {
+  if (!airport) return false;
+  if (haversineNm(airport.lat, airport.lon, lat, lon) <= ORIGIN_AIRPORT_RADIUS_NM) return true;
+  for (const runway of airport.runways || []) {
+    for (const end of runway.ends || []) {
+      if (haversineNm(end.thresholdLat, end.thresholdLon, lat, lon) <= ORIGIN_RUNWAY_RADIUS_NM) return true;
+    }
+  }
+  return false;
+}
+
+function headingDifference(a, b) {
+  return Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+}
+
+/**
+ * Find the runway end a touchdown belongs to, using the destination airport's runway geometry.
+ * When the aircraft heading is supplied, runway ends that point the other way are ignored so
+ * opposite ends of the same runway cannot be confused near the far end.
+ */
+export function matchRunway(airport, lat, lon, aircraftHeading = null) {
+  const ends = [];
+  for (const runway of airport?.runways || []) {
+    for (const end of runway.ends || []) ends.push({ ...end, lengthFt: runway.lengthFt });
+  }
+  if (ends.length === 0) return { ok: false, reason: 'no-runway-data' };
+  let best = null;
+  for (const end of ends) {
+    if (aircraftHeading !== null && Number.isFinite(aircraftHeading) && headingDifference(end.heading, aircraftHeading) > 90) continue;
+    const offset = offsetFromThreshold(end, lat, lon);
+    if (offset.alongFt < -TOUCHDOWN_EDGE_MARGIN_FT - 50 || offset.alongFt > end.lengthFt + TOUCHDOWN_EDGE_MARGIN_FT + 300) continue;
+    if (offset.centerlineFt > 600) continue;
+    if (!best || offset.centerlineFt < best.centerlineFt) best = { ...end, ...offset };
+  }
+  if (
+    !best ||
+    best.centerlineFt > TOUCHDOWN_MAX_CENTERLINE_FT ||
+    best.alongFt < -TOUCHDOWN_EDGE_MARGIN_FT ||
+    best.alongFt > best.lengthFt + TOUCHDOWN_EDGE_MARGIN_FT
+  ) {
+    return { ok: false, reason: 'off-runway' };
+  }
+  return {
+    ok: true,
+    ident: best.ident,
+    heading: best.heading,
+    lengthFt: best.lengthFt,
+    centerlineFt: best.centerlineFt,
+    alongFt: best.alongFt,
+  };
+}
+
+export class FlightTracker {
+  constructor({ airports = {}, now = () => Date.now() } = {}) {
+    this.airports = airports;
+    this.now = now;
+    this.session = null;
+    this.live = null;
+    this.lastSampleAt = null;
+    this.sampleCount = 0;
+  }
+
+  arm({ flightId, origin, destination, startedAt, restart = false } = {}) {
+    const id = typeof flightId === 'string' ? flightId.trim().slice(0, 128) : '';
+    if (!id) throw new Error('A sector ID is required to arm telemetry.');
+    const originCode = String(origin || '').trim().toUpperCase();
+    const destinationCode = String(destination || '').trim().toUpperCase();
+    const originAirport = this.airports[originCode];
+    const destinationAirport = this.airports[destinationCode];
+    if (!originAirport) throw new Error(`Unknown departure airport: ${originCode || '—'}.`);
+    if (!destinationAirport) throw new Error(`Unknown arrival airport: ${destinationCode || '—'}.`);
+    const start = typeof startedAt === 'string' && startedAt ? startedAt : iso(this.now());
+
+    if (this.session && this.session.flightId === id && !restart) {
+      return this.getSession();
+    }
+
+    this.session = {
+      id: randomUUID(),
+      flightId: id,
+      origin: originCode,
+      destination: destinationCode,
+      originAirport,
+      destinationAirport,
+      startedAt: start,
+      armedAt: iso(this.now()),
+      state: 'waiting',
+      originSeen: false,
+      sawAirborne: false,
+      takeoffAt: null,
+      takeoffT: null,
+      takeoffLat: null,
+      takeoffLon: null,
+      touchdownAt: null,
+      rolloutAt: null,
+      completedAt: null,
+      touchdown: null,
+      rollFt: 0,
+      pathFt: 0,
+      maxAglFt: 0,
+      bounces: 0,
+      goArounds: 0,
+      jumpCount: 0,
+      linkLosses: 0,
+      failure: null,
+      metrics: null,
+      verification: null,
+      _lastT: null,
+      _lastLat: null,
+      _lastLon: null,
+      _prevOnGround: null,
+      _lastAirborneVsFpm: 0,
+      _latchTdFps: null,
+      _linkLost: false,
+      _offGroundT: null,
+      _offGroundMaxAgl: 0,
+    };
+    return this.getSession();
+  }
+
+  cancel() {
+    this.session = null;
+  }
+
+  /** Tell the tracker the SimConnect link dropped so the first sample after reconnect resumes instead of looking like a jump. */
+  noteLinkLost() {
+    if (this.session && (this.session.state === 'airborne' || this.session.state === 'rollout')) {
+      this.session._linkLost = true;
+    }
+  }
+
+  ack(sessionId) {
+    if (this.session && this.session.id === sessionId && this.session.state === 'complete') {
+      this.session = null;
+      return true;
+    }
+    return false;
+  }
+
+  getLive() {
+    return this.live;
+  }
+
+  getSession() {
+    const session = this.session;
+    if (!session) return null;
+    return {
+      id: session.id,
+      flightId: session.flightId,
+      origin: session.origin,
+      destination: session.destination,
+      startedAt: session.startedAt,
+      armedAt: session.armedAt,
+      state: session.state,
+      originSeen: session.originSeen || session.state !== 'waiting',
+      takeoffAt: session.takeoffAt,
+      touchdownAt: session.touchdownAt,
+      rolloutAt: session.rolloutAt,
+      completedAt: session.completedAt,
+      pathNm: Math.round((session.pathFt / NM_TO_FT) * 10) / 10,
+      maxAglFt: Math.round(session.maxAglFt),
+      goArounds: session.goArounds,
+      bounces: session.bounces,
+      linkLosses: session.linkLosses,
+      runway: session.touchdown?.runway ?? null,
+      metrics: session.metrics,
+      verification: session.verification,
+      failure: session.failure,
+    };
+  }
+
+  sample(input = {}) {
+    const t = finiteNumber(input.t) ?? this.now();
+    const lat = finiteNumber(input.lat);
+    const lon = finiteNumber(input.lon);
+    if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
+
+    const sample = {
+      t,
+      lat,
+      lon,
+      aglFt: finiteNumber(input.aglFt) ?? 0,
+      iasKt: Math.max(0, finiteNumber(input.iasKt) ?? 0),
+      gsKt: Math.max(0, finiteNumber(input.gsKt) ?? 0),
+      vsFpm: finiteNumber(input.vsFpm) ?? 0,
+      heading: finiteNumber(input.heading) ?? 0,
+      onGround: Boolean(input.onGround),
+      tdNormalVelocityFps: finiteNumber(input.tdNormalVelocityFps),
+      tdLatDeg: finiteNumber(input.tdLatDeg),
+      tdLonDeg: finiteNumber(input.tdLonDeg),
+      tdHeading: finiteNumber(input.tdHeading),
+    };
+
+    this.sampleCount += 1;
+    this.lastSampleAt = t;
+    this.live = {
+      lat: Number(lat.toFixed(6)),
+      lon: Number(lon.toFixed(6)),
+      aglFt: Math.round(sample.aglFt),
+      iasKt: Math.round(sample.iasKt),
+      gsKt: Math.round(sample.gsKt),
+      vsFpm: Math.round(sample.vsFpm),
+      heading: Math.round(((sample.heading % 360) + 360) % 360),
+      onGround: sample.onGround,
+    };
+
+    const session = this.session;
+    if (!session || session.state === 'complete' || session.state === 'failed') return;
+
+    if (session.state === 'waiting') this._sampleWaiting(session, sample);
+    else if (session.state === 'airborne') this._sampleAirborne(session, sample);
+    else if (session.state === 'rollout') this._sampleRollout(session, sample);
+  }
+
+  _sampleWaiting(session, sample) {
+    if (sample.onGround) {
+      if (nearAirport(session.originAirport, sample.lat, sample.lon)) {
+        session.originSeen = true;
+      } else if (
+        !session.originSeen &&
+        session.sawAirborne &&
+        sample.aglFt < 100 &&
+        nearAirport(session.destinationAirport, sample.lat, sample.lon)
+      ) {
+        this._fail(
+          session,
+          `Telemetry did not record a takeoff from ${session.origin}. Start the sector on the ground at ${session.origin} before takeoff.`,
+          sample.t,
+        );
+        return;
+      }
+      session._prevOnGround = true;
+      return;
+    }
+
+    // Airborne samples before a takeoff has been observed at the origin.
+    if (!session.originSeen) {
+      if (sample.aglFt > MIN_AIRBORNE_AGL_FT) session.sawAirborne = true;
+      session._prevOnGround = false;
+      return;
+    }
+
+    // Still skimming the runway on the ground flag flicker; wait for a real lift-off.
+    if (sample.aglFt < 20 && sample.gsKt < 30) return;
+
+    session.state = 'airborne';
+    session.takeoffAt = iso(sample.t);
+    session.takeoffT = sample.t;
+    session.takeoffLat = sample.lat;
+    session.takeoffLon = sample.lon;
+    session.pathFt = 0;
+    session.rollFt = 0;
+    session.maxAglFt = Math.max(0, sample.aglFt);
+    session._lastT = sample.t;
+    session._lastLat = sample.lat;
+    session._lastLon = sample.lon;
+    session._prevOnGround = false;
+    session._lastAirborneVsFpm = sample.vsFpm;
+  }
+
+  _sampleAirborne(session, sample) {
+    const step = this._step(session, sample, 'pathFt');
+    if (step.failed) return;
+    session.maxAglFt = Math.max(session.maxAglFt, sample.aglFt);
+
+    if (!sample.onGround) {
+      session._prevOnGround = false;
+      session._lastAirborneVsFpm = sample.vsFpm;
+      // PLANE TOUCHDOWN NORMAL VELOCITY latches the last landing, so remember its
+      // airborne value. A new value at touchdown is the fresh contact rate.
+      session._latchTdFps = sample.tdNormalVelocityFps;
+      return;
+    }
+
+    if (session._prevOnGround) return;
+    this._handleTouchdown(session, sample);
+  }
+
+  _handleTouchdown(session, sample) {
+    const destination = session.destinationAirport;
+    // Prefer the simulator's latched touchdown position and heading when they are close
+    // to the current sample; otherwise fall back to the sample itself.
+    let touchdownLat = sample.lat;
+    let touchdownLon = sample.lon;
+    let touchdownHeading = sample.heading;
+    if (
+      sample.tdLatDeg !== null &&
+      sample.tdLonDeg !== null &&
+      Math.abs(sample.tdLatDeg) <= 90 &&
+      Math.abs(sample.tdLonDeg) <= 180 &&
+      haversineNm(sample.lat, sample.lon, sample.tdLatDeg, sample.tdLonDeg) <= 1
+    ) {
+      touchdownLat = sample.tdLatDeg;
+      touchdownLon = sample.tdLonDeg;
+      if (sample.tdHeading !== null) touchdownHeading = sample.tdHeading;
+    }
+    const end = matchRunway(destination, touchdownLat, touchdownLon, touchdownHeading);
+    if (!end.ok) {
+      const message =
+        end.reason === 'no-runway-data'
+          ? `Runway data is not available for ${session.destination} (${destination.icao}), so the landing cannot be verified automatically.`
+          : `Touchdown was not on a runway at ${session.destination} (${destination.icao}). The PIREP was not imported.`;
+      this._fail(session, message, sample.t);
+      return;
+    }
+
+    let fpm = null;
+    const freshTouchdownRate =
+      sample.tdNormalVelocityFps !== null &&
+      Math.abs(sample.tdNormalVelocityFps) > 0.05 &&
+      Math.abs(sample.tdNormalVelocityFps) <= 100 &&
+      (session._latchTdFps === null || Math.abs(sample.tdNormalVelocityFps - session._latchTdFps) > 0.05);
+    if (freshTouchdownRate) {
+      fpm = Math.abs(sample.tdNormalVelocityFps) * 60;
+    }
+    if (fpm === null || !Number.isFinite(fpm) || fpm <= 0) {
+      const vs = sample.vsFpm < 0 ? sample.vsFpm : session._lastAirborneVsFpm < 0 ? session._lastAirborneVsFpm : sample.vsFpm;
+      fpm = Math.abs(vs);
+    }
+    const speed = sample.iasKt > 0 ? sample.iasKt : sample.gsKt;
+
+    session.touchdown = {
+      t: sample.t,
+      at: iso(sample.t),
+      lat: touchdownLat,
+      lon: touchdownLon,
+      fpm: clamp(fpm, 1, 3000),
+      speed: clamp(speed, 60, 220),
+      centerlineFt: end.centerlineFt,
+      tdzFt: clamp(end.alongFt, 0, 10000),
+      runway: {
+        airport: destination.iata,
+        icao: destination.icao,
+        ident: end.ident,
+        heading: end.heading,
+        lengthFt: end.lengthFt,
+      },
+    };
+    session.state = 'rollout';
+    session.touchdownAt = iso(sample.t);
+    session.rollFt = 0;
+    session.bounces = 0;
+    session._offGroundT = null;
+    session._offGroundMaxAgl = 0;
+    session._prevOnGround = true;
+  }
+
+  _sampleRollout(session, sample) {
+    const step = this._step(session, sample, 'rollFt');
+    if (step.failed) return;
+
+    if (!sample.onGround) {
+      if (session._offGroundT === null) {
+        session._offGroundT = sample.t;
+        session._offGroundMaxAgl = sample.aglFt;
+      }
+      session._offGroundMaxAgl = Math.max(session._offGroundMaxAgl, sample.aglFt);
+      const offMs = sample.t - session._offGroundT;
+      if (offMs > BOUNCE_MAX_MS || session._offGroundMaxAgl > BOUNCE_MAX_AGL_FT) {
+        // A real go-around: discard this landing attempt and keep tracking the flight.
+        session.goArounds += 1;
+        session.state = 'airborne';
+        session.touchdown = null;
+        session.touchdownAt = null;
+        session.rollFt = 0;
+        session.bounces = 0;
+        session._offGroundT = null;
+        session._offGroundMaxAgl = 0;
+        session._prevOnGround = false;
+        session._lastAirborneVsFpm = sample.vsFpm;
+        return;
+      }
+      session._prevOnGround = false;
+      return;
+    }
+
+    if (session._prevOnGround === false && session._offGroundT !== null) {
+      const offMs = sample.t - session._offGroundT;
+      if (offMs <= BOUNCE_MAX_MS && session._offGroundMaxAgl <= BOUNCE_MAX_AGL_FT) {
+        session.bounces += 1;
+      }
+      session._offGroundT = null;
+      session._offGroundMaxAgl = 0;
+    }
+    session._prevOnGround = true;
+
+    const elapsedMs = sample.t - session.touchdown.t;
+    if (sample.gsKt <= TAXI_SPEED_KT || elapsedMs >= ROLLOUT_MAX_MS) {
+      this._finish(session, sample);
+    }
+  }
+
+  _step(session, sample, bucket) {
+    if (session._linkLost) {
+      // Resume after a SimConnect interruption: no jump check or distance for the gap.
+      session._linkLost = false;
+      session.linkLosses += 1;
+      session._lastT = sample.t;
+      session._lastLat = sample.lat;
+      session._lastLon = sample.lon;
+      return { failed: false };
+    }
+    const previousT = session._lastT;
+    if (previousT !== null && sample.t > previousT) {
+      const dtSeconds = (sample.t - previousT) / 1000;
+      const distanceNm = haversineNm(session._lastLat, session._lastLon, sample.lat, sample.lon);
+      const impliedKt = distanceNm / (dtSeconds / 3600);
+      if (distanceNm > JUMP_FAIL_NM || (distanceNm > 0.05 && impliedKt > JUMP_SPEED_KT)) {
+        session.jumpCount += 1;
+        if (distanceNm > JUMP_FAIL_NM || session.jumpCount >= MAX_JUMPS) {
+          this._fail(
+            session,
+            `Aircraft position jumped ${distanceNm.toFixed(1)} nm in ${dtSeconds.toFixed(1)} s. Telemetry cannot verify this flight.`,
+            sample.t,
+          );
+          return { failed: true };
+        }
+      } else {
+        session[bucket] += distanceNm * NM_TO_FT;
+      }
+    }
+    session._lastT = sample.t;
+    session._lastLat = sample.lat;
+    session._lastLon = sample.lon;
+    return { failed: false };
+  }
+
+  _finish(session, sample) {
+    const origin = session.originAirport;
+    const destination = session.destinationAirport;
+    const touchdown = session.touchdown;
+    if (!touchdown) return;
+
+    const pathNm = session.pathFt / NM_TO_FT;
+    const directNm = haversineNm(origin.lat, origin.lon, destination.lat, destination.lon);
+    const requiredNm = Math.max(5, directNm * 0.85);
+    if (session.linkLosses === 0 && pathNm < requiredNm) {
+      this._fail(
+        session,
+        `Tracked distance ${pathNm.toFixed(1)} nm is too short for ${session.origin} → ${session.destination} (${directNm.toFixed(0)} nm direct). The PIREP was not imported.`,
+        sample.t,
+      );
+      return;
+    }
+    if (session.maxAglFt < MIN_AIRBORNE_AGL_FT) {
+      this._fail(
+        session,
+        `Telemetry did not record a climb above ${MIN_AIRBORNE_AGL_FT} ft AGL. The PIREP was not imported.`,
+        sample.t,
+      );
+      return;
+    }
+
+    const rollFt = session.rollFt;
+    const metrics = {
+      fpm: Math.round(clamp(touchdown.fpm, 1, 3000)),
+      speed: Math.round(clamp(touchdown.speed, 60, 220) * 10) / 10,
+      centerlineFt: Math.round(clamp(touchdown.centerlineFt, 0, 200) * 10) / 10,
+      rollFt: Math.round(clamp(rollFt, 500, 12000)),
+      touchdownZoneFt: Math.round(clamp(touchdown.tdzFt, 0, 10000)),
+      bounces: Math.round(clamp(session.bounces, 0, 5)),
+    };
+
+    session.rolloutAt = iso(sample.t);
+    session.completedAt = iso(sample.t);
+    session.metrics = metrics;
+    session.verification = {
+      verified: true,
+      source: 'simconnect',
+      sessionId: session.id,
+      armedAt: session.armedAt,
+      startedAt: session.startedAt,
+      takeoffAt: session.takeoffAt,
+      touchdownAt: session.touchdownAt,
+      rolloutAt: session.rolloutAt,
+      origin: session.origin,
+      destination: session.destination,
+      originIcao: origin.icao,
+      destinationIcao: destination.icao,
+      runway: touchdown.runway,
+      pathNm: Math.round(pathNm * 10) / 10,
+      directNm: Math.round(directNm * 10) / 10,
+      flightMinutes: Math.round(((touchdown.t - session.takeoffT) / 60000) * 10) / 10,
+      maxAglFt: Math.round(session.maxAglFt),
+      goArounds: session.goArounds,
+      linkLosses: session.linkLosses,
+      touchdownLat: Number(touchdown.lat.toFixed(6)),
+      touchdownLon: Number(touchdown.lon.toFixed(6)),
+    };
+    session.state = 'complete';
+  }
+
+  _fail(session, message, t) {
+    session.state = 'failed';
+    session.failure = { message, at: iso(t) };
+    session.completedAt = iso(t);
+    session.metrics = null;
+    session.verification = null;
+  }
+}
+
+export default FlightTracker;
