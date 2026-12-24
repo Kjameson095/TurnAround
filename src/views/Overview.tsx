@@ -33,6 +33,7 @@ import {
   formatMoney,
   formatShortDate,
   formatUtcDate,
+  pathwayPayMultiplier,
   xpProgressInLevel,
 } from '../lib/aviation';
 import { currencyStatus, dutyStatus, getRank, landingAverage, nextRankInfo } from '../lib/career';
@@ -45,6 +46,7 @@ interface OverviewProps {
   simbrief: { plan: SimBriefPlan | null; loading: boolean; error: string | null };
   onNavigate: (view: ViewId) => void;
   onBriefRoute: (routeId: string) => void;
+  onStartReserved: () => void;
   onOpenCareerTab: (tab: 'offers' | 'ranks') => void;
 }
 
@@ -62,7 +64,7 @@ function hmmZ(iso: string): string {
   return `${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}z`;
 }
 
-export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCareerTab }: OverviewProps) {
+export function Overview({ career, simbrief, onNavigate, onBriefRoute, onStartReserved, onOpenCareerTab }: OverviewProps) {
   const pilot = career.pilot;
   const rank = getRank(pilot.rankIndex);
   const airline = getAirline(pilot.employerId);
@@ -158,7 +160,7 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCar
       )}
 
       {!activeFlight && reservation && reservedRoute && (
-        <button type="button" className="resume-banner" onClick={() => onBriefRoute(reservedRoute.id)}>
+        <div className="resume-banner">
           <span className="resume-banner__icon"><Clock size={20} /></span>
           <span className="resume-banner__copy">
             <span className="resume-banner__kicker mono">Reserved flight · {reservation.plannedDate}</span>
@@ -171,10 +173,15 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onOpenCar
               This is only a plan. You can fly any sector at any time.
             </small>
           </span>
-          <span className="resume-banner__cta">
-            Open briefing <ArrowRight size={16} />
+          <span className="resume-banner__actions">
+            <button type="button" className="btn btn--sm btn--primary" onClick={onStartReserved}>
+              <PlaneTakeoff size={14} /> Start reserved sector
+            </button>
+            <button type="button" className="btn btn--sm resume-banner__brief" onClick={() => onBriefRoute(reservedRoute.id)}>
+              Open briefing <ArrowRight size={14} />
+            </button>
           </span>
-        </button>
+        </div>
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, marginBottom: 18 }}>
@@ -678,7 +685,7 @@ function SuggestedSector({
   const rating = RATINGS_BY_ID[aircraft.ratingId];
   const hasRating = pilot.ratingIds.includes(aircraft.ratingId);
   const rank = getRank(pilot.rankIndex);
-  const pay = computePay(route, airline, aircraft, rank, 85);
+  const pay = computePay(route, airline, aircraft, rank, 85, pathwayPayMultiplier(pilot));
   const origin = getAirport(route.origin);
   const destination = getAirport(route.destination);
 

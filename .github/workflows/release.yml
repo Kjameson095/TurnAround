@@ -85,7 +85,7 @@ jobs:
           NOTES=$(printf '%s\n' \
             "TurnAround $TAG" \
             "" \
-            "Download TurnAround.exe and run it. On first start it installs the latest app files and opens TurnAround in your browser. Later releases install automatically while it is open." \
+            "Download TurnAround.exe and run it. On first start it installs the latest app files and opens TurnAround in its own app window. Later releases install automatically while it is open." \
             "" \
             "Requires Windows 10 or 11 (64-bit). This build is unsigned, so Windows SmartScreen can show a warning: select More info, then Run anyway." \
             "" \

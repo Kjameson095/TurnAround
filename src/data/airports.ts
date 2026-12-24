@@ -1,5 +1,6 @@
 // Airport reference data (coordinates, elevation and time zones) sourced from the public
 // mwgg/Airports dataset (OurAirports-derived). IATA code is used as the app's key for readability.
+import { EXTRA_AIRPORTS } from './airports-extra';
 
 export interface Airport {
   iata: string;
@@ -13,7 +14,7 @@ export interface Airport {
   tz: string;
 }
 
-export const AIRPORTS: Record<string, Airport> = {
+const BASE_AIRPORTS: Record<string, Airport> = {
   "ABZ": {"iata":"ABZ","icao":"EGPD","name":"Aberdeen Dyce Airport","city":"Aberdeen","country":"GB","elevation":215,"lat":57.2019,"lon":-2.1978,"tz":"Europe/London"},
   "ADD": {"iata":"ADD","icao":"HAAB","name":"Bole International Airport","city":"Addis Ababa","country":"ET","elevation":7630,"lat":8.9779,"lon":38.7993,"tz":"Africa/Addis_Ababa"},
   "ADL": {"iata":"ADL","icao":"YPAD","name":"Adelaide International Airport","city":"Adelaide","country":"AU","elevation":20,"lat":-34.945,"lon":138.531,"tz":"Australia/Adelaide"},
@@ -187,6 +188,8 @@ export const AIRPORTS: Record<string, Airport> = {
   "YYZ": {"iata":"YYZ","icao":"CYYZ","name":"Lester B. Pearson International Airport","city":"Toronto","country":"CA","elevation":569,"lat":43.6772,"lon":-79.6306,"tz":"America/Toronto"},
   "ZRH": {"iata":"ZRH","icao":"LSZH","name":"Zurich Airport","city":"Zurich","country":"CH","elevation":1416,"lat":47.4647,"lon":8.5492,"tz":"Europe/Zurich"},
 };
+
+export const AIRPORTS: Record<string, Airport> = { ...BASE_AIRPORTS, ...EXTRA_AIRPORTS };
 
 export const AIRPORT_LIST: Airport[] = Object.values(AIRPORTS);
 

@@ -87,12 +87,14 @@ function parseCsv(text) {
 }
 
 function loadAirports() {
-  const source = fs.readFileSync(path.join(root, 'src', 'data', 'airports.ts'), 'utf8');
   const airports = {};
-  for (const line of source.split('\n')) {
-    const match = /^\s*"([A-Z0-9]{3})":\s*(\{.*\}),?\s*$/.exec(line);
-    if (!match) continue;
-    airports[match[1]] = JSON.parse(match[2]);
+  for (const file of ['airports.ts', 'airports-extra.ts']) {
+    const source = fs.readFileSync(path.join(root, 'src', 'data', file), 'utf8');
+    for (const line of source.split('\n')) {
+      const match = /^\s*"([A-Z0-9]{3})":\s*(\{.*\}),?\s*$/.exec(line);
+      if (!match) continue;
+      airports[match[1]] = JSON.parse(match[2]);
+    }
   }
   return airports;
 }

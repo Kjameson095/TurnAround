@@ -33,15 +33,26 @@ interface IssuedState {
   promotions: Rank[];
 }
 
-export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks, onNavigate }: TrainingViewProps) {
+export function TrainingView({
+  career,
+  onCareerChange,
+  toast,
+  onOpenCareerRanks,
+  onNavigate,
+}: TrainingViewProps) {
   const pilot = career.pilot;
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [issued, setIssued] = useState<IssuedState | null>(null);
   const [enrolError, setEnrolError] = useState<string | null>(null);
 
+  const allTrackRatings = useMemo(
+    () => TYPE_RATINGS.filter((rating) => rating.uses.includes(pilot.focus)),
+    [pilot.focus],
+  );
+
   const trackRatings = useMemo(() => {
     const weights = { open: 0, owned: 1, locked: 2 } as const;
-    const items = TYPE_RATINGS.filter((rating) => rating.uses.includes(pilot.focus)).map((rating) => {
+    const items = allTrackRatings.map((rating) => {
       const eligibility = ratingEligibility(career, rating.id);
       const owned = pilot.ratingIds.includes(rating.id);
       const status: keyof typeof weights = owned ? 'owned' : eligibility.eligible ? 'open' : 'locked';
@@ -51,7 +62,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
       if (weights[a.status] !== weights[b.status]) return weights[a.status] - weights[b.status];
       return a.rating.cost - b.rating.cost;
     });
-  }, [career, pilot.focus, pilot.ratingIds]);
+  }, [career, allTrackRatings, pilot.ratingIds]);
 
   const trainingSpend = career.ledger
     .filter((entry) => entry.type === 'training' && entry.amount < 0)
@@ -59,6 +70,9 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
   const openCount = trackRatings.filter((item) => item.status === 'open').length;
   const ownedTracked = pilot.ratingIds.length;
   const nextMajorUnlock = pilot.ratingIds.length < 2 ? 2 - pilot.ratingIds.length : 0;
+  const cheapestEntry = [...TYPE_RATINGS]
+    .filter((rating) => rating.uses.includes(pilot.focus) && rating.minRank === 0)
+    .sort((a, b) => a.cost - b.cost)[0] ?? null;
 
   const reviewItem = trackRatings.find((item) => item.rating.id === reviewId) ?? null;
   const currency = currencyStatus(career, new Date().toISOString());
@@ -88,7 +102,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
       setIssued({ rating: result.rating, promotions: result.promotions });
       toast(`Type rating issued: ${rating.name}.`, 'success');
     } catch (error) {
-      setEnrolError(error instanceof Error ? error.message : 'Enrolment failed.');
+      setEnrolError(error instanceof Error ? error.message : 'Enrollment failed.');
     }
   }
 
@@ -103,7 +117,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
           <>
             Type ratings decide which aircraft you can fly and which airlines will hire you. You hold{' '}
             <strong>{ownedTracked}</strong> rating{ownedTracked === 1 ? '' : 's'}; entry ratings are open from Cadet rank,
-            and widebody or freighter ratings need more experience.
+            and widebody or freighter ratings need more experience. All ratings on your track are shown below.
           </>
         }
         actions={
@@ -155,7 +169,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
         <div className="training-stat card">
           <span className="training-stat__icon"><GraduationCap size={18} /></span>
           <div>
-            <span>Open for enrolment</span>
+            <span>Open for enrollment</span>
             <strong>{openCount}<small> on your {pilot.focus} track</small></strong>
           </div>
         </div>
@@ -179,14 +193,13 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
         <div className="callout callout--brand training-note">
           <Sparkles size={16} />
           <span>
-            <strong>Start here.</strong> You are a Cadet with {formatMoney(pilot.balance)} in your training fund. Enrol in an
+            <strong>Start here.</strong> You are a Cadet with {formatMoney(pilot.balance)} in your training fund. Enroll in an
             entry-level {pilot.focus} rating below; once it is issued, airlines in the Airline office can offer you a job.
-            {pilot.focus === 'passenger'
-              ? ' Every entry rating costs $9,500–$19,500, so you will still have a cash buffer.'
-              : ' The ATR 72 family is the cheapest way in at $9,500; the 737 family costs $19,500 and covers the 737-800BCF.'}
+            {cheapestEntry ? ` Entry courses start at ${formatMoney(cheapestEntry.cost)}.` : ''} All ratings on your
+            track are shown.
           </span>
         </div>
-      ) : pilot.path === 'regional' && ownedTracked < 2 ? (
+      ) : (pilot.startPath || pilot.path === 'regional') && ownedTracked < 2 ? (
         <div className="callout callout--info training-note">
           <CheckCircle size={16} />
           <span>
@@ -209,7 +222,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
                 {owned ? (
                   <span className="tag tag--good"><BadgeCheck size={11} /> On your licence</span>
                 ) : eligibility.eligible ? (
-                  <span className="tag tag--brand">Open for enrolment</span>
+                  <span className="tag tag--brand">Open for enrollment</span>
                 ) : (
                   <span className="tag tag--outline"><Lock size={11} /> Locked</span>
                 )}
@@ -223,6 +236,20 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
                   {covers.map((aircraft) => (
                     <span className="plane-chip" key={aircraft.code} title={aircraft.name}>
                       <Plane size={11} /> <strong className="mono">{aircraft.code}</strong> {aircraft.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rating-card__covers">
+                <span className="rating-card__label">Recognized MSFS aircraft</span>
+                <div className="rating-card__aircraft">
+                  {rating.simModels.map((model) => (
+                    <span className="plane-chip" key={model.name} title={`${model.name} — ${model.source} MSFS aircraft`}>
+                      <Plane size={11} /> {model.name}{' '}
+                      <small className="rating-card__addon-source">
+                        {model.source === 'freeware' ? 'Freeware' : model.source === 'payware' ? 'Payware' : model.source === 'included' ? 'Included' : 'Add-on'}
+                      </small>
                     </span>
                   ))}
                 </div>
@@ -271,7 +298,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
                       setReviewId(rating.id);
                     }}
                   >
-                    Enrol — {formatMoney(rating.cost)} <ArrowRight size={15} />
+                    Enroll — {formatMoney(rating.cost)} <ArrowRight size={15} />
                   </button>
                 ) : (
                   <button type="button" className="btn btn--outline btn--block" disabled>
@@ -285,15 +312,15 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
       </div>
 
       <p className="training-footnote">
-        The Academy is simulated instantly: enrolment deducts the course cost, adds the rating to your licence and applies any
+        The Academy is simulated instantly: enrollment deducts the course cost, adds the rating to your licence and applies any
         promotion you have earned. Type ratings never expire.
       </p>
 
       <Modal
         open={modalOpen}
         onClose={closeModal}
-        kicker={issued ? 'Academy · Graduation' : 'Academy · Enrolment'}
-        title={issued ? 'Type rating issued' : reviewItem ? `Enrol in ${reviewItem.rating.name}?` : 'Enrolment'}
+        kicker={issued ? 'Academy · Graduation' : 'Academy · Enrollment'}
+        title={issued ? 'Type rating issued' : reviewItem ? `Enroll in ${reviewItem.rating.name}?` : 'Enrollment'}
         size="md"
         footer={
           issued ? (
@@ -325,7 +352,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
                 disabled={!reviewItem?.eligibility.eligible}
                 onClick={() => reviewItem && handleEnrol(reviewItem.rating)}
               >
-                Enrol &amp; pay {reviewItem ? formatMoney(reviewItem.rating.cost) : ''} <ArrowRight size={15} />
+                Enroll &amp; pay {reviewItem ? formatMoney(reviewItem.rating.cost) : ''} <ArrowRight size={15} />
               </button>
             </>
           )
@@ -437,6 +464,7 @@ export function TrainingView({ career, onCareerChange, toast, onOpenCareerRanks,
           </div>
         ) : null}
       </Modal>
+
     </>
   );
 }

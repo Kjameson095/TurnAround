@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { METRIC_KEYS } from './receipts.mjs';
+import { LEGACY_RECEIPT_VERSION, METRIC_KEYS, receiptPayloadVersion } from './receipts.mjs';
+import { matchAircraftTitle } from './aircraft-match.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = path.join(__dirname, 'career-data.json');
@@ -379,10 +380,16 @@ export function landingBonusRate(overall) {
   return 0;
 }
 
-export function computePay(route, airline, aircraft, rank, overall) {
+export const REGIONAL_PATHWAY_BONUS = 0.2;
+
+export function pathwayPayMultiplier(pilot) {
+  return pilot?.startPath === 'regional' ? 1 + REGIONAL_PATHWAY_BONUS : 1;
+}
+
+export function computePay(route, airline, aircraft, rank, overall, pathwayMultiplier = 1) {
   const baseSector = aircraft.cargo ? 900 : 700;
   const perNm = aircraft.cargo ? 5.2 : 4.8;
-  const raw = (baseSector + route.distanceNm * perNm * aircraft.payFactor) * airline.payMultiplier * rank.payMultiplier;
+  const raw = (baseSector + route.distanceNm * perNm * aircraft.payFactor) * airline.payMultiplier * rank.payMultiplier * pathwayMultiplier;
   const basePay = roundTo(raw, 5);
   const rate = landingBonusRate(overall);
   const landingBonus = roundTo(basePay * rate, 5);
@@ -420,10 +427,10 @@ export function vrefForPayload(aircraft, payloadFactor) {
   return aircraft.vref;
 }
 
-export function monthlySalaryFor(airline, rank) {
+export function monthlySalaryFor(airline, rank, pathwayMultiplier = 1) {
   const base = airline.tier === 'regional' ? 2800 : airline.tier === 'lcc' ? 4200 : 6200;
   const cargo = airline.cargo ? 1.05 : 1;
-  return roundTo(base * cargo * rank.payMultiplier, 100);
+  return roundTo(base * cargo * rank.payMultiplier * pathwayMultiplier, 100);
 }
 
 function tailPrefixFor(country) {
@@ -517,7 +524,7 @@ function validateLedger(career, fail) {
       const rankIndex = career.pilot.rankIndex - promotionsAfter;
       const rank = RANKS[rankIndex];
       if (!rank) fail('Monthly salary rank history does not match the pilot.');
-      const expectedSalary = monthlySalaryFor(airline, rank);
+      const expectedSalary = monthlySalaryFor(airline, rank, pathwayPayMultiplier(career.pilot));
       if (entry.amount !== expectedSalary) fail(`Monthly salary amount for ${name} was edited.`);
     } else if (entry.type === 'training') {
       const name = descriptionTail(entry.description, 'Type rating — ');
@@ -638,6 +645,22 @@ export function validateCareerEconomics(career, fail) {
 
     const telemetry = entry.telemetry ?? null;
     const verified = telemetry !== null;
+    if (verified && receiptPayloadVersion(telemetry.receipt) !== LEGACY_RECEIPT_VERSION) {
+      if (typeof telemetry.aircraftTitle !== 'string' || !telemetry.aircraftTitle.trim()) {
+        fail(`${label}: telemetry receipt is missing the aircraft title.`);
+      }
+      if (typeof telemetry.aircraftRatingId !== 'string' || !telemetry.aircraftRatingId.trim()) {
+        fail(`${label}: telemetry receipt is missing the aircraft type rating.`);
+      }
+      const aircraftMatch = matchAircraftTitle(telemetry.aircraftTitle);
+      if (!aircraftMatch) fail(`${label}: verified PIREP aircraft title is not recognized.`);
+      if (aircraftMatch.ratingId !== telemetry.aircraftRatingId) {
+        fail(`${label}: verified PIREP aircraft title does not match its type rating.`);
+      }
+      if (telemetry.aircraftRatingId !== aircraft.ratingId) {
+        fail(`${label}: verified PIREP aircraft does not match the flight's type rating.`);
+      }
+    }
     let signedWind = null;
     if (verified && telemetry.wind !== undefined && telemetry.wind !== null) {
       const raw = telemetry.wind;
@@ -848,7 +871,7 @@ export function validateCareerEconomics(career, fail) {
     const rank = RANKS[rankIndex];
     if (!Number.isInteger(rankIndex) || !rank) fail(`${label}: rank history does not match the pilot.`);
 
-    let fullPay = computePay(route, airline, aircraft, rank, expectedLanding.overall);
+    let fullPay = computePay(route, airline, aircraft, rank, expectedLanding.overall, pathwayPayMultiplier(pilot));
     if (diversion) {
       fullPay = {
         ...fullPay,

@@ -62,6 +62,86 @@
   font-weight: 700;
   color: #ffb199;
 }
+.resume-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.resume-banner__brief {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f4efe5;
+}
+.resume-banner__brief:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.reservation-reminder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: linear-gradient(120deg, #fff5e6, #ffe8d6);
+  border: 1px solid rgba(214, 118, 46, 0.35);
+  color: var(--ink-900);
+  box-shadow: 0 16px 30px -24px rgba(120, 66, 18, 0.55);
+}
+.reservation-reminder__icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 11px;
+  background: rgba(214, 118, 46, 0.16);
+  color: #b4581a;
+}
+.reservation-reminder__copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.reservation-reminder__kicker {
+  font-size: 0.56rem;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #9a6a3f;
+}
+.reservation-reminder__copy strong {
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+.reservation-reminder__copy small {
+  font-size: 0.74rem;
+  color: #7c6048;
+  line-height: 1.4;
+}
+.reservation-reminder__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+@media (max-width: 760px) {
+  .resume-banner,
+  .reservation-reminder {
+    flex-wrap: wrap;
+  }
+  .resume-banner__actions,
+  .reservation-reminder__actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
 
 .ov-hero {
   display: grid;

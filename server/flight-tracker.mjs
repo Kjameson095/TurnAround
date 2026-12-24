@@ -2,6 +2,7 @@
 // It receives simulated-aircraft samples from server/telemetry.mjs (or tests) and
 // turns a tracked sector into landing metrics plus a verification record.
 import { randomBytes, randomUUID } from 'node:crypto';
+import { matchAircraftTitle, ratingNameForId } from './aircraft-match.mjs';
 
 export const NM_TO_FT = 6076.12;
 export const FILING_TOKEN_TTL_MS = 30 * 60 * 1000;
@@ -119,9 +120,11 @@ export class FlightTracker {
     this.sampleCount = 0;
   }
 
-  arm({ flightId, origin, destination, startedAt, restart = false } = {}) {
+  arm({ flightId, origin, destination, startedAt, restart = false, expectedRatingId = null } = {}) {
     const id = typeof flightId === 'string' ? flightId.trim().slice(0, 128) : '';
     if (!id) throw new Error('A sector ID is required to arm telemetry.');
+    const expected = typeof expectedRatingId === 'string' ? expectedRatingId.trim() : '';
+    if (!expected) throw new Error('The flight aircraft type is required to arm telemetry.');
     const originCode = String(origin || '').trim().toUpperCase();
     const destinationCode = String(destination || '').trim().toUpperCase();
     const originAirport = this.airports[originCode];
@@ -143,6 +146,9 @@ export class FlightTracker {
       destinationAirport,
       startedAt: start,
       armedAt: iso(this.now()),
+      expectedRatingId: expected,
+      aircraftTitle: null,
+      aircraftRatingId: null,
       state: 'waiting',
       originSeen: false,
       sawAirborne: false,
@@ -221,6 +227,9 @@ export class FlightTracker {
       destination: session.destination,
       startedAt: session.startedAt,
       armedAt: session.armedAt,
+      expectedRatingId: session.expectedRatingId,
+      aircraftTitle: session.aircraftTitle,
+      aircraftRatingId: session.aircraftRatingId,
       state: session.state,
       originSeen: session.originSeen || session.state !== 'waiting',
       takeoffAt: session.takeoffAt,
@@ -291,6 +300,7 @@ export class FlightTracker {
       landingLights: input.landingLights === undefined ? true : Boolean(input.landingLights),
       windDirection: finiteNumber(input.windDirection),
       windSpeedKt: finiteNumber(input.windSpeedKt),
+      aircraftTitle: typeof input.aircraftTitle === 'string' ? input.aircraftTitle : null,
     };
 
     this.sampleCount += 1;
@@ -345,6 +355,12 @@ export class FlightTracker {
     // Still skimming the runway on the ground flag flicker; wait for a real lift-off.
     if (sample.aglFt < 20 && sample.gsKt < 30) return;
 
+    // Check the MSFS aircraft title at takeoff before accepting the flight.
+    const checked = this._checkAircraftTitle(session, sample, 'at takeoff');
+    if (!checked) return;
+    session.aircraftTitle = checked.title;
+    session.aircraftRatingId = checked.matched.ratingId;
+
     session.state = 'airborne';
     session.takeoffAt = iso(sample.t);
     session.takeoffT = sample.t;
@@ -360,7 +376,41 @@ export class FlightTracker {
     session._lastAirborneVsFpm = sample.vsFpm;
   }
 
+  _checkAircraftTitle(session, sample, stage) {
+    const expectedName = ratingNameForId(session.expectedRatingId);
+    const title = typeof sample.aircraftTitle === 'string' ? sample.aircraftTitle.trim().slice(0, 160) : '';
+    if (!title) {
+      this._fail(
+        session,
+        `MSFS did not report an aircraft title ${stage}, so the aircraft cannot be verified. This sector needs the ${expectedName}. The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
+        sample.t,
+      );
+      return null;
+    }
+    const matched = matchAircraftTitle(title);
+    if (!matched) {
+      this._fail(
+        session,
+        `MSFS reports "${title}" ${stage}, which is not a recognized aircraft for TurnAround. This sector needs the ${expectedName}. The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
+        sample.t,
+      );
+      return null;
+    }
+    if (matched.ratingId !== session.expectedRatingId) {
+      const switched = stage === 'at takeoff' ? '' : ' The aircraft may have changed during the flight.';
+      this._fail(
+        session,
+        `MSFS reports ${matched.ratingName} ("${title}") ${stage}, but this sector needs the ${expectedName}.${switched} The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
+        sample.t,
+      );
+      return null;
+    }
+    return { title, matched };
+  }
+
   _sampleAirborne(session, sample) {
+    // Check the aircraft title on every airborne sample, not only at takeoff and touchdown.
+    if (!sample.onGround && !this._checkAircraftTitle(session, sample, 'in flight')) return;
     const step = this._step(session, sample, 'pathFt');
     if (step.failed) return;
     session.maxAglFt = Math.max(session.maxAglFt, sample.aglFt);
@@ -389,6 +439,8 @@ export class FlightTracker {
   }
 
   _handleTouchdown(session, sample) {
+    // Check the MSFS aircraft title at touchdown so an aircraft switch after takeoff is rejected.
+    if (!this._checkAircraftTitle(session, sample, 'at touchdown')) return;
     const destination = session.destinationAirport;
     // Prefer the simulator's latched touchdown position and heading when they are close
     // to the current sample; otherwise fall back to the sample itself.
@@ -458,6 +510,7 @@ export class FlightTracker {
   }
 
   _sampleRollout(session, sample) {
+    if (!this._checkAircraftTitle(session, sample, 'in flight')) return;
     const step = this._step(session, sample, 'rollFt');
     if (step.failed) return;
 
@@ -617,6 +670,8 @@ export class FlightTracker {
       destination: session.destination,
       originIcao: origin.icao,
       destinationIcao: destination.icao,
+      aircraftTitle: session.aircraftTitle,
+      aircraftRatingId: session.aircraftRatingId,
       ...(approach ? { approach } : {}),
       ...(wind ? { wind } : {}),
       runway: touchdown.runway,

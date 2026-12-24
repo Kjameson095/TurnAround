@@ -500,19 +500,28 @@ export function landingBonusRate(overall: number): number {
   return 0;
 }
 
+/** Permanent sector-pay and salary bonus for pilots who started on the regional pathway. */
+export const REGIONAL_PATHWAY_BONUS = 0.2;
+
+export function pathwayPayMultiplier(pilot: { startPath?: string }): number {
+  return pilot.startPath === 'regional' ? 1 + REGIONAL_PATHWAY_BONUS : 1;
+}
+
 export function computePay(
   route: RouteDef,
   airline: { payMultiplier: number },
   aircraft: Aircraft,
   rank: Rank,
   overall: number,
+  pathwayMultiplier = 1,
 ): PayBreakdown {
   const baseSector = aircraft.cargo ? 900 : 700;
   const perNm = aircraft.cargo ? 5.2 : 4.8;
   const raw =
     (baseSector + route.distanceNm * perNm * aircraft.payFactor) *
     airline.payMultiplier *
-    rank.payMultiplier;
+    rank.payMultiplier *
+    pathwayMultiplier;
   const basePay = roundTo(raw, 5);
   const rate = landingBonusRate(overall);
   const landingBonus = roundTo(basePay * rate, 5);
@@ -554,10 +563,14 @@ export function vrefForPayload(aircraft: Aircraft, payloadFactor: number | null 
 }
 
 /** Monthly base salary by airline tier and rank. */
-export function monthlySalaryFor(airline: Pick<Airline, 'tier' | 'cargo'>, rank: Pick<Rank, 'payMultiplier'>): number {
+export function monthlySalaryFor(
+  airline: Pick<Airline, 'tier' | 'cargo'>,
+  rank: Pick<Rank, 'payMultiplier'>,
+  pathwayMultiplier = 1,
+): number {
   const base = airline.tier === 'regional' ? 2800 : airline.tier === 'lcc' ? 4200 : 6200;
   const cargo = airline.cargo ? 1.05 : 1;
-  return roundTo(base * cargo * rank.payMultiplier, 100);
+  return roundTo(base * cargo * rank.payMultiplier * pathwayMultiplier, 100);
 }
 
 const TAIL_PREFIX: Record<string, string> = {

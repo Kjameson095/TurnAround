@@ -8,7 +8,8 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 const SECRET_FILE = 'telemetry-secret.key';
-const RECEIPT_VERSION = 1;
+const RECEIPT_VERSION = 2;
+export const LEGACY_RECEIPT_VERSION = 1;
 
 export const RUNWAY_KEYS = ['airport', 'icao', 'ident', 'heading', 'lengthFt'];
 export const METRIC_KEYS = ['fpm', 'speed', 'centerlineFt', 'rollFt', 'touchdownZoneFt', 'bounces'];
@@ -49,8 +50,25 @@ function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-/** Build the exact, fixed-order payload that the receipt signs. Throws when a field is missing or malformed. */
-export function canonicalReceiptPayload(telemetry) {
+/** Read the payload version of a stored receipt without checking its signature. */
+export function receiptPayloadVersion(receipt) {
+  try {
+    if (typeof receipt !== 'string') return null;
+    const parts = receipt.split('.');
+    if (parts.length !== 2) return null;
+    const parsed = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    return parsed && typeof parsed === 'object' ? parsed.v ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the exact, fixed-order payload that the receipt signs. Throws when a field is missing or malformed.
+ * Version 1 (legacy) keeps the old fields so saves created before aircraft checks still verify.
+ * Version 2 adds the MSFS aircraft title and its matched type rating.
+ */
+export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
   if (!telemetry || typeof telemetry !== 'object') {
     throw new Error('Telemetry verification is missing.');
   }
@@ -65,6 +83,16 @@ export function canonicalReceiptPayload(telemetry) {
   for (const key of NUMBER_KEYS) {
     if (!isFiniteNumber(telemetry[key])) {
       throw new Error(`Telemetry verification has an invalid ${key}.`);
+    }
+  }
+  if (!legacy) {
+    for (const key of ['aircraftTitle', 'aircraftRatingId']) {
+      if (!isNonEmptyString(telemetry[key])) {
+        throw new Error(`Telemetry verification is missing ${key}.`);
+      }
+    }
+    if (telemetry.aircraftTitle.length > 160) {
+      throw new Error('Telemetry verification aircraftTitle is too long.');
     }
   }
   const runway = telemetry.runway;
@@ -131,7 +159,7 @@ export function canonicalReceiptPayload(telemetry) {
   }
 
   return {
-    v: RECEIPT_VERSION,
+    v: legacy ? LEGACY_RECEIPT_VERSION : RECEIPT_VERSION,
     logId: telemetry.logId,
     verification: {
       verified: true,
@@ -148,6 +176,12 @@ export function canonicalReceiptPayload(telemetry) {
       destination: telemetry.destination,
       originIcao: telemetry.originIcao,
       destinationIcao: telemetry.destinationIcao,
+      ...(legacy
+        ? {}
+        : {
+            aircraftTitle: telemetry.aircraftTitle.trim(),
+            aircraftRatingId: telemetry.aircraftRatingId.trim(),
+          }),
       runway: {
         airport: runway.airport,
         icao: runway.icao,
@@ -278,7 +312,9 @@ export class ReceiptAuthority {
       const supplied = Buffer.from(parts[1], 'base64url');
       if (supplied.length !== expected.length || !crypto.timingSafeEqual(expected, supplied)) return false;
       const parsed = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
-      return isDeepStrictEqual(parsed, canonicalReceiptPayload(telemetry));
+      const version = parsed && typeof parsed === 'object' ? parsed.v : null;
+      if (version !== RECEIPT_VERSION && version !== LEGACY_RECEIPT_VERSION) return false;
+      return isDeepStrictEqual(parsed, canonicalReceiptPayload(telemetry, { legacy: version === LEGACY_RECEIPT_VERSION }));
     } catch {
       return false;
     }

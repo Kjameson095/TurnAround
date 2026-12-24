@@ -94,6 +94,7 @@ app.post('/api/telemetry/arm', (req, res) => {
       startedAt: body.startedAt,
       restart: body.restart === true,
       simulatorTimeUtc: body.simulatorTimeUtc ?? null,
+      aircraftCode: body.aircraftCode,
     });
     res.set('Cache-Control', 'no-store');
     res.json(result.status);

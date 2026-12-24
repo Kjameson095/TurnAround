@@ -26,6 +26,7 @@ const data = {
       aircraft.code,
       {
         code: aircraft.code,
+        ratingId: aircraft.ratingId,
         cargo: aircraft.cargo,
         vref: aircraft.vref,
         landingRollRef: aircraft.landingRollRef,
@@ -56,6 +57,7 @@ const data = {
     id: rating.id,
     name: rating.name,
     cost: rating.cost,
+    simModels: rating.simModels,
   })),
   routes: Object.fromEntries(
     ALL_ROUTES.map((route) => [

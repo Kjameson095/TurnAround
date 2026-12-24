@@ -9,8 +9,11 @@ TurnAround is a local-first airline career companion for Microsoft Flight Simula
 **[Download TurnAround.exe](https://github.com/Kjameson095/TurnAround/releases/latest/download/TurnAround.exe)** · [All releases](https://github.com/Kjameson095/TurnAround/releases)
 
 1. Download `TurnAround.exe` from the latest release and run it. You do not need Node.js or a separate installer.
-2. On first start, the launcher downloads the latest app files from GitHub to `%LOCALAPPDATA%\TurnAround`, starts the local server and opens TurnAround in your browser.
-3. Keep the launcher window open while you fly. Closing it stops TurnAround.
+2. On first start, the launcher installs a local copy of itself in `%LOCALAPPDATA%\TurnAround\TurnAround.exe`, downloads the latest app files from GitHub to `%LOCALAPPDATA%\TurnAround`, and adds **TurnAround** shortcuts to your Desktop and Start Menu. Start the game from either shortcut after this first run, and you can delete the copy in your Downloads folder.
+3. The launcher starts the local server and opens TurnAround in its own app window. On Windows it uses Microsoft Edge in app mode (no tabs or address bar) when Edge is installed, so TurnAround runs as a standalone program; otherwise it opens your default browser.
+4. Keep the launcher window open while you fly. Closing it stops TurnAround.
+
+To add the shortcuts again later, run `TurnAround.exe --install-shortcut`. Set `TURNAROUND_NO_SHORTCUT=1` to skip shortcut creation on first start. On Linux, the launcher also adds a desktop entry to `~/.local/share/applications` and a shortcut to `~/Desktop` when that folder exists.
 
 The download links need a public GitHub repository. If the repository is private, set `TURNAROUND_GITHUB_TOKEN` to a token that can read releases, or make the repository public before you share the executable.
 
@@ -29,10 +32,13 @@ The download links need a public GitHub repository. If the repository is private
 
 ## What you can do
 
-- **Start from zero or fast-track.** Begin as a Cadet with a $42,000 training fund, or join a regional airline with your first type rating already issued.
+- **Start from zero or fast-track.** Begin as a Cadet with a $42,000 training fund and earn your ratings, or take a regional fast-start: choose a flying region and up to three regional or low-cost airlines as your top choices. You apply with your first type rating already issued. Airlines are marked with a high, medium or low acceptance rate. The first airline that accepts you hires you as a First Officer; if all decline, you keep the $7,500 joining advance and start as a free agent.
 - **Choose a track.** Fly passengers or fly cargo. Cargo has its own regional and major carriers, freighter ratings and sector pay.
-- **Earn type ratings.** 12 ratings cover 22 aircraft variants, from the ATR 72 and 737 to the 777F, 747-8F and A380. Entry ratings are open to Cadets; heavier types need rank and experience.
-- **Work for real airlines.** 42 airlines (9 regional, 8 low-cost, 25 major; 30 passenger and 12 cargo) with 2,281 real routes across 172 airports. Each airline has its own hubs, fleet, pay factor and real-world schedule.
+- **Earn type ratings.** 26 ratings cover 62 aircraft variants, from Caravan and Beechcraft feeders and the ATR 42/72, A220 and 737 to the A350-1000, 777F, 747-8F and A380. Each rating card lists the MSFS add-ons recognised for it, including PMDG, iniBuilds, BlueBird Simulations, TFDi Design, Just Flight, FlightSim Studio, Aerosoft, Carenado, BlackBox Simulations and Majestic Software, included aircraft and freeware such as the FlyByWire A32NX and A380X, Headwind A330-900, Horizon 787-9, Kuro 787-8 and Salty 747-8. Entry ratings are open to Cadets; heavier types need rank and experience.
+- **Work for real airlines.** 86 airlines (29 passenger regional, 22 cargo regional, 10 low-cost, 15 passenger major and 10 cargo major) with 3,259 routes across 204 airports in North America, Europe, Asia-Pacific, the Middle East, South America and Africa. Each airline has its own hubs, fleet, pay factor and real-world schedule. The A220 flies with JetBlue, Breeze, Delta, Air Canada and Air France. Cargo includes express feeder carriers such as Empire, Ameriflight, West Air, Mountain Air Cargo, CSA Air, Martinaire, Baron Aviation, Wiggins, Alpine Air Express, Key Lime Air, Air Cargo Carriers, Freight Runners Express, ASL Airlines Belgium, Everts Air Cargo and Bridges Air Cargo, flying Caravans, SkyCouriers, Beech 99/1900s, Metroliners, Shorts 360s, Saab 340Fs, E190Fs, BAe 146Fs and DC-6Fs.
+- **Choose and transfer your home base.** When you sign with an airline you rank up to three of its bases. The airline awards the highest choice your company seniority can hold. Popular bases such as JFK, LAX, LHR and CDG need more seniority; if none of your choices are open yet, the airline assigns the least popular choice as a junior base. A single-base airline always assigns its only base without a junior assignment. Company seniority grows with time at the airline, flight hours and rank. You can request a base transfer later when you hold enough seniority for the target base.
+- **Apply to airlines and choose a region.** Pick a flying region to limit your applications and later offers to that area. Free agents apply to up to three regional or low-cost airlines per round; declined airlines stay closed and every other open airline stays available for the next round. If you run out of airlines in your preferred region, you can include other regions and relocate. You can change your flying region at any time in the Airline office.
+- **Earn offers on performance and partner fast-track.** While you work at a regional, your performance score uses your landing average, type ratings, flight hours and rank. High performers get better offers and legacy carrier offers sooner: a normal fast-track offer can come at Senior First Officer with 110 or 150 hours and two ratings. Strong or elite performers at a partner regional get a legacy fast-track at First Officer with 90 hours (66 for elite) and two ratings, one rank earlier than the normal path. Partners include SkyWest to Delta, United and American; Republic to American, Delta and United; Jazz to Air Canada; Loganair and Airlink to British Airways; Empire to FedEx and UPS; SwiftAir to FedEx, UPS and Atlas Air. Poor performance brings more offers from other regional carriers and smaller low-cost carriers, and top low-cost carriers screen for a minimum performance score.
 - **Climb the ranks.** 8 ranks from Cadet to Senior Captain, each with flight-hour, sector, landing-average and rating requirements, plus a pay multiplier.
 - **Automatic PIREP import from MSFS.** With MSFS 2024 running on Windows, TurnAround reads your aircraft over SimConnect, measures the landing and files the PIREP when you slow to taxi speed. It verifies the takeoff, destination runway, tracked distance and position jumps so a sector cannot be faked. Manual entry unlocks only while MSFS is not connected and is marked unverified.
 - **Grade the landing.** TurnAround scores touchdown rate, landing speed, centerline offset, landing roll, touchdown zone and bounces into a weighted grade (A+ to F), then shows the full breakdown.
@@ -41,7 +47,7 @@ The download links need a public GitHub repository. If the repository is private
 - **Link SimBrief.** Save your SimBrief Pilot ID to pull your latest OFP. It is attached to a sector automatically when the origin and destination match.
 - **Fly realistic arrivals.** The landing grade uses the runway used, arrival wind, headwind, crosswind and gusts. Verified flights use the touchdown wind signed in the telemetry receipt; manual flights use the briefing wind. Telemetry also checks a stable approach below 1,000 ft (gear, flaps, landing lights, bank and g-load), and every PIREP reports cabin comfort from the landing and the approach.
 - **Work a roster and duty clock.** Each week offers three bid lines with flying days, one reserve day and days off. Duty and rest times come from your logbook: sectors are limited to 12 h of duty and 6 sectors per duty period, with 10 h of rest between duty periods.
-- **Fly on your own timetable.** Each route has a daily timetable of four departures in local time at the origin, with arrival times and a daylight label. Pick a scheduled time or any time you like, save your preferred departure time, and reserve a flight as a reminder. Reservations and the roster never block a flight, so you can fly whenever it suits you. When MSFS telemetry is connected, starting a sector sets MSFS local time to your chosen departure time at the origin airport automatically.
+- **Fly on your own timetable.** Each route has a daily timetable of four departures in local time at the origin, with arrival times and a daylight label. Pick a scheduled time or any time you like, save your preferred departure time, and reserve a flight as a reminder. You can start a reserved flight with one click from Overview, or open its briefing with the date, time and route already filled in. TurnAround shows an optional reminder before a reserved departure, in the app and, if you allow it, as a browser notification. Reservations and the roster never block a flight, so you can fly whenever it suits you. When MSFS telemetry is connected, starting a sector sets MSFS local time to your chosen departure time at the origin airport automatically.
 - **Stay current.** Keep at least 3 telemetry-verified landings in 90 days. If currency lapses, complete a recurrent line check in the Academy to fly again.
 - **Cope with delays and diversions.** Sectors can start with an ATC, weather or holding delay. From the manual PIREP form you can divert to the route alternate for 80% of sector pay.
 - **Earn like an airline pilot.** Sector pay adds trip per diem by airline tier, a payload bonus from your SimBrief load, and a monthly salary you can claim every 30 days while employed. Each sector gets a tail number from the company fleet, and the logbook tracks PIC, day and night time, crosswind landings and instrument approaches.
@@ -77,7 +83,7 @@ npm start
 | `npm run build:payload` | Package the built app and its production dependencies into `build/TurnAround-<platform>-<arch>.zip` |
 | `npm run build:launcher` | Build the single-file launcher executable for the current platform (`build/TurnAround.exe` on Windows, with the TurnAround logo, icon and file details) |
 | `node scripts/write-launcher-manifest.mjs` | Write `build/launcher.json`, which tells existing launchers whether a new executable is available |
-| `npm run check:launcher` | Run install, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
+| `npm run check:launcher` | Run install, local shortcuts, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
 | `npm run check:telemetry` | Check the runway data, flight tracker, anti-cheat rejections, one-time tokens and SimConnect manager (with simulated samples) |
 | `npm run check:career-store` | Check the local career file, backups, data folder resolution and rejection of forged or edited PIREPs, totals and ledger entries |
 | `npm run build:career-data` | Rebuild `server/career-data.json`, the route, fleet, airline and rank snapshot used by server career checks |
@@ -94,7 +100,7 @@ Pushing or merging to `main` starts [`.github/workflows/release.yml`](.github/wo
 1. Installs dependencies, builds the app with the release tag and runs the data, telemetry, career engine and career file checks.
 2. Packages the app payload and builds `TurnAround.exe`.
 3. Writes `launcher.json` with the launcher version.
-4. Tests the real built executable against a fake GitHub release server, including install, update, bad checksum, rollback, second launch and launcher self-update.
+4. Tests the real built executable against a fake GitHub release server, including install, local shortcuts, update, bad checksum, rollback, second launch and launcher self-update.
 5. Writes `SHA256SUMS.txt` for all three files.
 6. Creates a draft release tagged `v1.0.<workflow run number>`, uploads `TurnAround.exe`, `TurnAround-win-x64.zip`, `launcher.json` and `SHA256SUMS.txt`, then publishes it as the latest release.
 
@@ -112,7 +118,7 @@ Launcher options for advanced use:
 | `TURNAROUND_PORT` | Local port (default `3000`) |
 | `TURNAROUND_GITHUB_TOKEN` | Token for checking and downloading releases from a private repository |
 | `TURNAROUND_UPDATE_INTERVAL_MS` | Time between update checks (default `600000`, 10 minutes) |
-| `TURNAROUND_NO_BROWSER=1` | Start the server without opening the browser |
+| `TURNAROUND_NO_BROWSER=1` | Start the server without opening the app window |
 | `TURNAROUND_API_URL` | Custom release endpoint for a mirror or test server |
 
 Run `TurnAround.exe --help` to see these options.
@@ -122,8 +128,8 @@ Run `TurnAround.exe --help` to see these options.
 TurnAround connects to a local Microsoft Flight Simulator 2020 or 2024 over SimConnect with `node-simconnect`. No SDK, add-on or extra app is needed.
 
 1. Start MSFS on Windows and load a flight on the ground at your departure airport.
-2. Start a sector in TurnAround. The local server arms a tracking session for that sector automatically. If you chose a departure date and time, TurnAround converts it from local time at the origin airport to UTC and sets the MSFS simulator time when the sector starts (or as soon as SimConnect connects). Changing the time in MSFS later is allowed; TurnAround only sets it once at sector start and on tracking restart.
-3. Fly the route. TurnAround reads position, altitude, indicated airspeed, ground speed, vertical speed, heading, ground contact and ambient wind once per second.
+2. Start a sector in TurnAround. The local server arms a tracking session for that sector automatically. If you chose a departure date and time, TurnAround converts it from local time at the origin airport to UTC and sets the MSFS simulator time when the sector starts (or as soon as SimConnect connects). TurnAround reads the simulator UTC clock back to confirm the new time, and shows the result in the active-flight view. Changing the time in MSFS later is allowed; TurnAround only sets it once at sector start and on tracking restart.
+3. Fly the route. TurnAround reads position, altitude, indicated airspeed, ground speed, vertical speed, heading, ground contact, ambient wind and the aircraft title once per second. The top bar shows when MSFS is connected or not connected. When the aircraft title matches a known add-on, the active-flight view names the recognised type rating and marks it as freeware, payware or included.
 4. After touchdown, slow to taxi speed (30 kt or less). TurnAround measures the landing and files the PIREP and grade by itself. The Debrief opens with an **MSFS telemetry verified** badge.
 
 What is checked before a PIREP is imported:
@@ -173,7 +179,7 @@ Each sector briefing lets you switch source tabs. The briefing chooses the arriv
 - The data folder is `%LOCALAPPDATA%\TurnAround\data` on Windows (or `TURNAROUND_HOME\data` when the install folder is changed), `~/Library/Application Support/TurnAround/data` on macOS and `~/.local/share/TurnAround/data` on Linux. Set `TURNAROUND_DATA_DIR` to use a different folder.
 - The local server writes `career.json`, its backup and the telemetry signing key `telemetry-secret.key` in the data folder. It also proxies weather, network and SimBrief requests and holds the current MSFS telemetry tracking session in memory. API keys stay in the browser and are never written to the career file or backup.
 - Settings and keys use browser `localStorage` under `turnaround.settings.v1`.
-- The Windows launcher stores app files, a small `state.json`, `launcher.log` and the `data` folder in `%LOCALAPPDATA%\TurnAround`. It contacts GitHub to check for and download releases. It does not collect or send career data.
+- The Windows launcher stores app files, its local executable copy, a small `state.json`, `shortcuts.json`, `launcher.log` and the `data` folder in `%LOCALAPPDATA%\TurnAround`. It adds Desktop and Start Menu shortcuts on first start. It contacts GitHub to check for and download releases. It does not collect or send career data.
 - A PIREP form that is not filed yet is kept in browser `sessionStorage` under `turnaround.pirepDraft.<sector start time>`. It survives an automatic reload after an update and is removed when the PIREP is filed or the sector is aborted.
 - **Reset career** removes the local career file, its backup, the browser cache, logbook and ledger, but keeps your integrations and API keys.
 
@@ -197,7 +203,7 @@ server/
   career-store.mjs      Local career file, backup, validation and data folder resolution
   career-rules.mjs      Server pay, XP, landing grade, totals and ledger checks
   career-data.json      Fleet, airline, rank and route snapshot for server career checks (generated)
-  telemetry-data.json   Runway threshold geometry for all 172 airports (generated)
+  telemetry-data.json   Runway threshold geometry for all 204 airports (generated)
 src/
   App.tsx               App shell, routing, local career file sync, SimBrief and update reload state
   views/                Onboarding, Overview, FlightBoard, ActiveFlightView,
@@ -230,7 +236,7 @@ public/
 
 To regenerate the raster icons after a logo change, render `public/logo.svg` on a transparent background at 16, 24, 32, 48, 64, 128 and 256 px and pack those PNGs into `public/turnaround.ico`. Render it at 180 px on white for `public/apple-touch-icon.png`.
 
-Airline logos in `public/airlines` come from the FlightAware logo set supplied for this project. They remain trademarks of their respective airlines and are used only to identify the carriers in the app.
+Airline logos in `public/airlines` for the original carriers come from the FlightAware logo set supplied for this project. The added regional carriers use simple generated placeholder marks. All marks remain trademarks of their respective airlines and are used only to identify the carriers in the app.
 
 ## Notes and limits
 

@@ -33,6 +33,45 @@ function fakeSimConnectHandle() {
   return handle;
 }
 
+function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, seconds: 0 }, title = 'FlyByWire A32NX') {
+  const floats = [
+    sample.lat,
+    sample.lon,
+    sample.aglFt,
+    sample.iasKt,
+    sample.gsKt,
+    sample.vsFpm,
+    sample.heading,
+    sample.tdNormalVelocityFps,
+    sample.lat * (Math.PI / 180),
+    sample.lon * (Math.PI / 180),
+    sample.heading,
+    sample.bankDeg ?? 0,
+    sample.gForce ?? 1,
+    sample.flapsPercent ?? 100,
+    sample.spoilersPercent ?? 0,
+    sample.windDirection ?? 0,
+    sample.windSpeedKt ?? 0,
+    zulu.seconds,
+  ];
+  const ints = [
+    sample.onGround ? 1 : 0,
+    sample.gearDown === undefined ? 1 : sample.gearDown ? 1 : 0,
+    sample.landingLights === undefined ? 1 : sample.landingLights ? 1 : 0,
+    zulu.year,
+    zulu.month,
+    zulu.day,
+  ];
+  let fi = 0;
+  let ii = 0;
+  const buffer = {
+    readFloat64: () => floats[fi++],
+    readInt32: () => ints[ii++],
+    readString256: () => title,
+  };
+  handle.emit('simObjectData', { requestID: 2, data: buffer });
+}
+
 let checks = 0;
 function ok(condition, message) {
   assert.ok(condition, message);
@@ -95,6 +134,7 @@ function buildFlight({
   customAirports = null,
   windDirection = 280,
   windSpeedKt = 8,
+  aircraftTitle = 'FlyByWire A32NX',
 } = {}) {
   const map = customAirports || airports;
   const originAp = map[origin];
@@ -109,7 +149,7 @@ function buildFlight({
   const samples = [];
   let t = Date.parse('2026-12-23T12:00:00Z');
   const push = (dtSeconds, sample) => {
-    samples.push({ t, ...sample });
+    samples.push({ aircraftTitle, t, ...sample });
     t += (dtSeconds * 1000) / timeScale;
   };
 
@@ -272,14 +312,14 @@ function runFlight(options = {}, airportData = airports) {
   const map = airportData !== airports ? airportData : options.customAirports || airports;
   const built = buildFlight({ ...options, customAirports: map === airports ? null : map });
   const tracker = new FlightTracker({ airports: map, now: () => built.samples[0].t });
-  tracker.arm({ flightId: 'flt_test', origin: options.origin || 'LHR', destination: options.destination || 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  tracker.arm({ flightId: 'flt_test', origin: options.origin || 'LHR', destination: options.destination || 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (const sample of built.samples) tracker.sample(sample);
   return { ...built, tracker, session: tracker.getSession() };
 }
 
 // ── 1. Runway data coverage ────────────────────────────────────────────────
 console.log('Runway data');
-eq(Object.keys(airports).length, 172, 'telemetry data covers all 172 airports');
+eq(Object.keys(airports).length, 204, 'telemetry data covers all 204 airports');
 const missingRunways = Object.entries(airports).filter(([, airport]) => !airport.runways?.length).map(([iata]) => iata);
 eq(missingRunways.length, 0, 'every airport has at least one runway');
 ok(airports.LHR.runways.length >= 2, 'EGLL has both parallel runways');
@@ -328,6 +368,8 @@ near(normal.session.metrics.touchdownZoneFt, 1200, 8, 'touchdown zone measured f
   eq(normal.session.verification.wind.direction, 280, 'verification signs the ambient wind direction at touchdown');
   eq(normal.session.verification.wind.speedKt, 8, 'verification signs the ambient wind speed at touchdown');
   eq(normal.session.verification.wind.gustKt, null, 'verification wind has a null gust when the simulator gives no gust');
+eq(normal.session.verification.aircraftTitle, 'FlyByWire A32NX', 'verification records the MSFS aircraft title from takeoff');
+eq(normal.session.verification.aircraftRatingId, 'a320', 'verification records the matched aircraft type rating');
 ok(normal.session.metrics.rollFt >= 500 && normal.session.metrics.rollFt <= 12000, 'rollout distance is in range');
 ok(normal.session.verification.pathNm >= 0.85 * normal.session.verification.directNm, 'tracked distance covers the route');
 near(normal.session.verification.maxAglFt, 30000, 600, 'max AGL recorded from cruise');
@@ -351,7 +393,7 @@ console.log('Approach stability');
     }
   }
   const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
-  tracker.arm({ flightId: 'flt_unstable', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  tracker.arm({ flightId: 'flt_unstable', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (const sample of built.samples) tracker.sample(sample);
   const session = tracker.getSession();
   eq(session.state, 'complete', 'unstable approach still completes verification');
@@ -392,7 +434,7 @@ console.log('Latched touchdown position');
   td.tdLonDeg = aimed.lon;
   td.tdHeading = latched.landEnd.heading;
   const tracker = new FlightTracker({ airports, now: () => latched.samples[0].t });
-  tracker.arm({ flightId: 'flt_latched', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  tracker.arm({ flightId: 'flt_latched', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (const sample of latched.samples) tracker.sample(sample);
   const session = tracker.getSession();
   eq(session.state, 'complete', 'session completes with latched touchdown data');
@@ -406,7 +448,7 @@ console.log('SimConnect link loss');
 {
   const built = buildFlight();
   const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
-  tracker.arm({ flightId: 'flt_link', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  tracker.arm({ flightId: 'flt_link', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (let i = 0; i < built.samples.length; i += 1) {
     if (i === 20) {
       i += 10; // aircraft moves about 40 nm while the link is down
@@ -427,7 +469,7 @@ console.log('Touchdown fallback fpm');
   const built = buildFlight({ fpm: 210 });
   for (const sample of built.samples) sample.tdNormalVelocityFps = -1.2; // unchanged latched value
   const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
-  tracker.arm({ flightId: 'flt_latch', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  tracker.arm({ flightId: 'flt_latch', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (const sample of built.samples) tracker.sample(sample);
   const session = tracker.getSession();
   eq(session.state, 'complete', 'session completes with a latched touchdown velocity');
@@ -468,6 +510,62 @@ console.log('Anti-cheat and verification failures');
   ok(/position jumped/i.test(jump.session.failure.message), 'failure explains the position jump');
 }
 {
+  const wrongAircraft = runFlight({ aircraftTitle: 'PMDG 737-800' });
+  eq(wrongAircraft.session.state, 'failed', 'takeoff in the wrong aircraft fails');
+  ok(/Airbus A320 family/i.test(wrongAircraft.session.failure.message), 'wrong aircraft message names the required type rating');
+  ok(/Boeing 737/i.test(wrongAircraft.session.failure.message), 'wrong aircraft message names the MSFS aircraft rating');
+  ok(/verified PIREP is blocked/i.test(wrongAircraft.session.failure.message), 'wrong aircraft message says the verified PIREP is blocked');
+  eq(wrongAircraft.session.verification, null, 'wrong aircraft session has no verification');
+}
+{
+  const unknownAircraft = runFlight({ aircraftTitle: 'Unknown Plane 123' });
+  eq(unknownAircraft.session.state, 'failed', 'takeoff in an unknown aircraft fails');
+  ok(/not a recognized aircraft/i.test(unknownAircraft.session.failure.message), 'unknown aircraft message explains the title is not recognized');
+  ok(/verified PIREP is blocked/i.test(unknownAircraft.session.failure.message), 'unknown aircraft message says the verified PIREP is blocked');
+}
+{
+  const missingTitle = runFlight({ aircraftTitle: '' });
+  eq(missingTitle.session.state, 'failed', 'missing aircraft title at takeoff fails');
+  ok(/did not report an aircraft title/i.test(missingTitle.session.failure.message), 'missing title message explains the title was not reported');
+}
+{
+  const built = buildFlight();
+  const takeoffIndex = built.samples.findIndex((sample) => !sample.onGround);
+  const touchdownIndex = built.samples.findIndex((sample, index) => index > takeoffIndex && sample.onGround);
+  for (let i = touchdownIndex; i < built.samples.length; i += 1) {
+    built.samples[i].aircraftTitle = 'PMDG 737-800';
+  }
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_switch', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'failed', 'aircraft switch before touchdown fails at touchdown');
+  ok(/at touchdown/i.test(session.failure.message), 'aircraft switch failure names the touchdown check');
+  ok(/Airbus A320 family/i.test(session.failure.message), 'aircraft switch message names the required type rating');
+  ok(/Boeing 737/i.test(session.failure.message), 'aircraft switch message names the aircraft reported at touchdown');
+  ok(/changed during the flight/i.test(session.failure.message), 'aircraft switch message explains the aircraft may have changed');
+  eq(session.verification, null, 'aircraft switch session has no verification');
+}
+{
+  const built = buildFlight();
+  const takeoffIndex = built.samples.findIndex((sample) => !sample.onGround);
+  const touchdownIndex = built.samples.findIndex((sample, index) => index > takeoffIndex && sample.onGround);
+  const mid = Math.floor((takeoffIndex + touchdownIndex) / 2);
+  for (let i = mid - 1; i <= mid + 1; i += 1) {
+    built.samples[i].aircraftTitle = 'PMDG 737-800';
+  }
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_temp_switch', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'failed', 'temporary aircraft switch during the flight fails in flight');
+  ok(/in flight/i.test(session.failure.message), 'temporary switch failure names the in-flight check');
+  ok(/Airbus A320 family/i.test(session.failure.message), 'temporary switch message names the required type rating');
+  ok(/Boeing 737/i.test(session.failure.message), 'temporary switch message names the aircraft reported in flight');
+  ok(/changed during the flight/i.test(session.failure.message), 'temporary switch message explains the aircraft may have changed');
+  eq(session.verification, null, 'temporary switch session has no verification');
+}
+{
   const wrong = runFlight({ wrongLanding: true });
   eq(wrong.session.state, 'failed', 'touchdown at the wrong airport fails');
   ok(/not on a runway at CDG/i.test(wrong.session.failure.message), 'failure names the destination airport');
@@ -502,7 +600,7 @@ console.log('Anti-cheat and verification failures');
     CDG: { ...airports.CDG, runways: [] },
   };
   const tracker = new FlightTracker({ airports: noRunways, now: () => built.samples[0].t });
-  tracker.arm({ flightId: 'flt_norwy', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z' });
+  tracker.arm({ flightId: 'flt_norwy', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (const sample of built.samples) tracker.sample(sample);
   const session = tracker.getSession();
   eq(session.state, 'failed', 'destination without runway data fails');
@@ -513,21 +611,26 @@ console.log('Anti-cheat and verification failures');
 console.log('Session lifecycle');
 {
   const tracker = new FlightTracker({ airports });
-  const armed = tracker.arm({ flightId: 'flt_a', origin: 'lhr', destination: 'cdg', startedAt: '2026-12-23T11:55:00.000Z' });
+  const armed = tracker.arm({ flightId: 'flt_a', origin: 'lhr', destination: 'cdg', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   eq(armed.origin, 'LHR', 'airport codes normalise to upper case');
-  const again = tracker.arm({ flightId: 'flt_a', origin: 'LHR', destination: 'CDG' });
+  const again = tracker.arm({ flightId: 'flt_a', origin: 'LHR', destination: 'CDG', expectedRatingId: 'a320' });
   eq(again.id, armed.id, 'arming the same sector keeps the existing session');
-  const restarted = tracker.arm({ flightId: 'flt_a', origin: 'LHR', destination: 'CDG', restart: true });
+  const restarted = tracker.arm({ flightId: 'flt_a', origin: 'LHR', destination: 'CDG', restart: true, expectedRatingId: 'a320' });
   ok(restarted.id !== armed.id, 'restart creates a fresh session');
-  assert.throws(() => tracker.arm({ flightId: 'flt_b', origin: 'ZZZ', destination: 'CDG' }), /Unknown departure airport/);
+  assert.throws(() => tracker.arm({ flightId: 'flt_b', origin: 'ZZZ', destination: 'CDG', expectedRatingId: 'a320' }), /Unknown departure airport/);
+  checks += 1;
+  console.log('  ok  unknown departure airport is rejected');
+  assert.throws(() => tracker.arm({ flightId: 'flt_c', origin: 'LHR', destination: 'CDG' }), /aircraft type/i);
+  checks += 1;
+  console.log('  ok  arming without an aircraft type is rejected');
   checks += 1;
   console.log('  ok  unknown departure airport is rejected');
   tracker.cancel();
   eq(tracker.getSession(), null, 'cancel clears the session');
   const completed = runFlight();
   const tracker2 = new FlightTracker({ airports, now: () => 0 });
-  tracker2.arm({ flightId: 'flt_ack', origin: 'LHR', destination: 'CDG' });
-  const s = tracker2.arm({ flightId: 'flt_ack', origin: 'LHR', destination: 'CDG' });
+  tracker2.arm({ flightId: 'flt_ack', origin: 'LHR', destination: 'CDG', expectedRatingId: 'a320' });
+  const s = tracker2.arm({ flightId: 'flt_ack', origin: 'LHR', destination: 'CDG', expectedRatingId: 'a320' });
   ok(!tracker2.ack('wrong-id'), 'ack with wrong session id does nothing');
   tracker2.session = { ...completed.tracker.session, id: s.id, flightId: 'flt_ack' };
   ok(tracker2.ack(s.id), 'ack clears a completed session');
@@ -564,7 +667,8 @@ console.log('Telemetry manager');
   const connected = manager.getStatus();
   ok(connected.connected && connected.sim === 'MSFS Test', 'manager connects and reports the simulator name');
   eq(connected.phase, 'connected', 'phase is connected');
-  eq(fakeHandle.definitions.length, 20, '20 SimConnect variables are registered');
+  eq(fakeHandle.definitions.length, 25, '25 SimConnect variables are registered, including the UTC clock read-back and aircraft title');
+  eq(fakeHandle.definitions[24][1], 'TITLE', 'aircraft title variable is registered');
   eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
   eq(fakeHandle.mappedEvents.length, 4, 'four SimConnect time events are mapped on connect');
   eq(
@@ -581,7 +685,7 @@ console.log('Telemetry manager');
     flightId: 'flt_mock',
     origin: 'LHR',
     destination: 'CDG',
-    startedAt: '2026-12-23T11:55:00.000Z',
+    startedAt: '2026-12-23T11:55:00.000Z', aircraftCode: 'A320',
     simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
   });
   eq(armResult.status.session.state, 'waiting', 'manager arms a tracking session');
@@ -602,44 +706,28 @@ console.log('Telemetry manager');
     flightId: 'flt_mock',
     origin: 'LHR',
     destination: 'CDG',
-    startedAt: '2026-12-23T11:55:00.000Z',
+    startedAt: '2026-12-23T11:55:00.000Z', aircraftCode: 'A320',
     simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
   });
   eq(fakeHandle.transmittedEvents.length, 4, 're-arming the same sector and time does not set simulator time again');
 
   // Simulate SimConnect data packets in the same order as the data definition.
+  const plannedClockMs = Date.parse('2026-12-23T14:27:00.000Z');
   for (const sample of fake.samples) {
     fakeNow = sample.t;
-    const floats = [
-      sample.lat,
-      sample.lon,
-      sample.aglFt,
-      sample.iasKt,
-      sample.gsKt,
-      sample.vsFpm,
-      sample.heading,
-      sample.tdNormalVelocityFps,
-      sample.lat * (Math.PI / 180),
-      sample.lon * (Math.PI / 180),
-      sample.heading,
-      sample.bankDeg ?? 0,
-      sample.gForce ?? 1,
-      sample.flapsPercent ?? 100,
-      sample.spoilersPercent ?? 0,
-      sample.windDirection ?? 0,
-      sample.windSpeedKt ?? 0,
-    ];
-    const ints = [sample.onGround ? 1 : 0, sample.gearDown === undefined ? 1 : sample.gearDown ? 1 : 0, sample.landingLights === undefined ? 1 : sample.landingLights ? 1 : 0];
-    let fi = 0;
-    let ii = 0;
-    const buffer = {
-      readFloat64: () => floats[fi++],
-      readInt32: () => ints[ii++],
-    };
-    fakeHandle.emit('simObjectData', { requestID: 2, data: buffer });
+    const simClock = new Date(plannedClockMs + (sample.t - fake.samples[0].t));
+    emitSimObjectData(fakeHandle, sample, {
+      year: simClock.getUTCFullYear(),
+      month: simClock.getUTCMonth() + 1,
+      day: simClock.getUTCDate(),
+      seconds: simClock.getUTCHours() * 3600 + simClock.getUTCMinutes() * 60 + simClock.getUTCSeconds(),
+    });
   }
   const after = manager.getStatus();
   eq(after.session.state, 'complete', 'mock SimConnect packets complete the session');
+  eq(after.simAircraftTitle, 'FlyByWire A32NX', 'aircraft title is reported from SimConnect for add-on recognition');
+  ok(after.timeSync && after.timeSync.clockMatches === true, 'UTC clock read-back confirms the planned simulator time');
+  ok(after.timeSync && Boolean(after.timeSync.clockCheckedAt), 'UTC clock read-back records when the clock was checked');
   eq(after.session.verification.runway.ident, fake.landEnd.ident, 'mock session verification uses the destination runway');
   eq(after.session.verification.wind.direction, 280, 'mock session wind direction comes from SimConnect packets');
   eq(after.session.verification.wind.speedKt, 8, 'mock session wind speed comes from SimConnect packets');
@@ -664,9 +752,13 @@ console.log('Telemetry manager');
   fakeHandle.emit('quit');
   const dropped = manager.getStatus();
   ok(!dropped.connected && dropped.phase === 'disconnected', 'sim quit drops the connection');
+  eq(dropped.simAircraftTitle, null, 'aircraft title clears when MSFS drops');
   manager.stop();
   ok(fakeHandle.closed, 'stop closes the SimConnect handle');
-  assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'ZZZ' }), /Unknown arrival airport/);
+  assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'CDG' }), /aircraft type/i);
+  checks += 1;
+  console.log('  ok  manager arm without an aircraft type is rejected');
+  assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'ZZZ', aircraftCode: 'A320' }), /Unknown arrival airport/);
   checks += 1;
   console.log('  ok  unknown arrival airport is rejected');
 }
@@ -687,12 +779,12 @@ console.log('Telemetry manager');
     flightId: 'flt_pending',
     origin: 'LHR',
     destination: 'CDG',
-    startedAt: '2026-12-23T11:55:00.000Z',
+    startedAt: '2026-12-23T11:55:00.000Z', aircraftCode: 'A320',
     simulatorTimeUtc: '2026-12-23T22:45:00.000Z',
   });
   ok(pendingArm.status.timeSync && pendingArm.status.timeSync.appliedAt === null, 'planned time waits while MSFS is disconnected');
   assert.throws(
-    () => pendingManager.arm({ flightId: 'flt_bad_time', origin: 'LHR', destination: 'CDG', simulatorTimeUtc: 'not-a-date' }),
+    () => pendingManager.arm({ flightId: 'flt_bad_time', origin: 'LHR', destination: 'CDG', aircraftCode: 'A320', simulatorTimeUtc: 'not-a-date' }),
     /valid simulator time/i,
   );
   ok(pendingManager.getStatus().session.flightId === 'flt_pending', 'an invalid planned time does not replace the armed session');
@@ -720,7 +812,7 @@ console.log('Telemetry manager');
     flightId: 'flt_pending',
     origin: 'LHR',
     destination: 'CDG',
-    startedAt: '2026-12-23T11:55:00.000Z',
+    startedAt: '2026-12-23T11:55:00.000Z', aircraftCode: 'A320',
     simulatorTimeUtc: '2028-03-01T05:06:00.000Z',
     restart: true,
   });
@@ -749,12 +841,52 @@ console.log('Telemetry manager');
     flightId: 'flt_time_error',
     origin: 'LHR',
     destination: 'CDG',
-    startedAt: '2026-12-23T11:55:00.000Z',
+    startedAt: '2026-12-23T11:55:00.000Z', aircraftCode: 'A320',
     simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
   });
   eq(errorArm.status.timeSync?.appliedAt, null, 'failed time event leaves the applied time empty');
   ok(/rejected time event/.test(errorArm.status.timeSync?.error || ''), 'failed time event is reported in status');
   errorManager.stop();
+}
+{
+  // The UTC clock read-back reports the simulator time and warns when it does not match.
+  const clockHandle = fakeSimConnectHandle();
+  const flight = buildFlight();
+  let clockNow = Date.parse('2026-12-23T14:27:00.000Z');
+  const clockManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => clockNow,
+    retryMs: 60000,
+    timeReadbackGraceMs: 5000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Clock' }, handle: clockHandle }),
+  });
+  clockManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  clockManager.arm({
+    flightId: 'flt_clock',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z', aircraftCode: 'A320',
+    simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
+  });
+  emitSimObjectData(clockHandle, flight.samples[0], { year: 2026, month: 12, day: 23, seconds: 10 * 3600 });
+  ok(clockManager.getStatus().timeSync?.clockMatches === null, 'a clock that differs during the grace window is still pending');
+  clockNow += 6000;
+  emitSimObjectData(clockHandle, flight.samples[0], { year: 2026, month: 12, day: 23, seconds: 10 * 3600 });
+  eq(clockManager.getStatus().timeSync?.clockMatches, false, 'a clock that still differs after the grace window is reported as a mismatch');
+  eq(
+    clockManager.getStatus().timeSync?.simulatorClockUtc,
+    '2026-12-23T10:00:00.000Z',
+    'the read-back status carries the simulator UTC clock',
+  );
+  clockNow += 1000;
+  emitSimObjectData(clockHandle, flight.samples[0], { year: 2026, month: 12, day: 23, seconds: 14 * 3600 + 27 * 60 });
+  eq(clockManager.getStatus().timeSync?.clockMatches, true, 'the read-back clock confirms the target time when it matches');
+  clockNow += 1000;
+  emitSimObjectData(clockHandle, flight.samples[0], { year: 0, month: 0, day: 0, seconds: 0 });
+  eq(clockManager.getStatus().timeSync?.simulatorClockUtc, '2026-12-23T14:27:00.000Z', 'invalid clock values do not replace the last good read-back');
+  clockManager.stop();
 }
 
 // ── 10. One-time filing tokens and signed receipts ─────────────────────────
@@ -797,8 +929,11 @@ function claimRequest(session, overrides = {}) {
   eq(claimed.verification.flightId, 'flt_test', 'receipt covers the tracked flight ID');
   eq(claimed.verification.sessionId, session.id, 'receipt covers the tracked session ID');
   eq(claimed.verification.metrics.fpm, session.metrics.fpm, 'receipt covers the tracked landing metrics');
+  eq(claimed.verification.aircraftTitle, 'FlyByWire A32NX', 'receipt covers the MSFS aircraft title from takeoff');
+  eq(claimed.verification.aircraftRatingId, 'a320', 'receipt covers the matched aircraft type rating');
   ok(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(claimed.verification.receipt), 'claim returns a server-signed receipt');
   ok(receipts.verify(claimed.verification), 'server receipt verifies against the signing key');
+  ok(!receipts.verify({ ...claimed.verification, aircraftTitle: 'PMDG 737-800' }), 'edited aircraft title in a stored PIREP breaks the receipt');
   const editedMetrics = { ...claimed.verification, metrics: { ...claimed.verification.metrics, fpm: claimed.verification.metrics.fpm + 1 } };
   ok(!receipts.verify(editedMetrics), 'edited metrics in a stored PIREP break the receipt');
   const editedApproach = { ...claimed.verification, approach: { ...claimed.verification.approach, maxBankDeg: 45 } };

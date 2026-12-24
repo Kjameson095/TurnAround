@@ -104,6 +104,17 @@ export function plannedDepartureUtcFor(originIata: string, dateLocal: string, ti
   return zonedDateTimeToUtc(dateLocal, timeLocal, airport?.tz || 'UTC');
 }
 
+/** Minutes from now until a reserved departure. Negative means it has passed. */
+export function reservationMinutesUntil(
+  route: Pick<RouteDef, 'origin'>,
+  reservation: { plannedDate: string; plannedDepartureLocal: string },
+  nowMs = Date.now(),
+): number | null {
+  const departure = plannedDepartureUtcFor(route.origin, reservation.plannedDate, reservation.plannedDepartureLocal);
+  if (!departure) return null;
+  return (departure.getTime() - nowMs) / 60000;
+}
+
 /** Convert a local wall-clock date and time at a time zone into a UTC instant. */
 export function zonedDateTimeToUtc(dateLocal: string, timeLocal: string, timeZone: string): Date {
   const [year, month, day] = dateLocal.split('-').map(Number);

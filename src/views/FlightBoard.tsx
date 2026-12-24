@@ -34,9 +34,11 @@ import {
   computePay,
   computeXp,
   getAlternateIata,
+  pathwayPayMultiplier,
 } from '../lib/aviation';
 import { bidRoster, cancelReservation, getRank, reserveFlight, startFlight } from '../lib/career';
 import { buildRoster, rosterWeekDates, rosterWeekStart } from '../lib/roster';
+import { REMINDER_MINUTES_OPTIONS } from '../lib/storage';
 import {
   buildTimetable,
   daylightLabel,
@@ -104,6 +106,7 @@ export function FlightBoard({
   const pilot = career.pilot;
   const airline = getAirline(pilot.employerId);
   const rank = getRank(pilot.rankIndex);
+  const pathwayMultiplier = pathwayPayMultiplier(pilot);
   const routes = useMemo(() => (airline ? getAirlineRoutes(airline.id) : []), [airline]);
   const weekStart = rosterWeekStart(new Date().toISOString());
   const weekDates = rosterWeekDates(weekStart);
@@ -120,7 +123,7 @@ export function FlightBoard({
       const aircraft = AIRCRAFT[route.aircraftCode];
       const rating = RATINGS_BY_ID[aircraft.ratingId];
       const hasRating = pilot.ratingIds.includes(aircraft.ratingId);
-      const estimate = computePay(route, airline, aircraft, rank, 85);
+      const estimate = computePay(route, airline, aircraft, rank, 85, pathwayMultiplier);
       return {
         route,
         hasRating,
@@ -131,10 +134,11 @@ export function FlightBoard({
         estPay: estimate.basePay,
       };
     });
-  }, [airline, routes, pilot.ratingIds, rank]);
+  }, [airline, routes, pilot.ratingIds, rank, pathwayMultiplier]);
 
   const initialSelection = useMemo(() => {
     if (initialRouteId && routes.some((route) => route.id === initialRouteId)) return initialRouteId;
+    if (career.reservation && routes.some((route) => route.id === career.reservation?.routeId)) return career.reservation.routeId;
     const ready = enriched.filter((item) => item.hasRating);
     const preferred =
       ready.find((item) => item.route.origin === pilot.baseIata) ?? ready[0] ?? enriched[0] ?? null;
@@ -142,6 +146,8 @@ export function FlightBoard({
     // Selection is intentionally computed once when the board opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const initialReservation =
+    career.reservation && career.reservation.routeId === initialSelection ? career.reservation : null;
 
   const [selectedId, setSelectedId] = useState<string | null>(initialSelection);
   const [search, setSearch] = useState('');
@@ -152,17 +158,32 @@ export function FlightBoard({
   const [weatherSnap, setWeatherSnap] = useState<WeatherSnapshot | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [plannedTime, setPlannedTime] = useState(() =>
-    isValidHhmm(settings.preferredDepartureTime) ? settings.preferredDepartureTime : '14:00',
+    initialReservation && isValidHhmm(initialReservation.plannedDepartureLocal)
+      ? initialReservation.plannedDepartureLocal
+      : isValidHhmm(settings.preferredDepartureTime)
+        ? settings.preferredDepartureTime
+        : '14:00',
   );
-  const [plannedDateOverride, setPlannedDateOverride] = useState<string | null>(null);
+  const [plannedDateOverride, setPlannedDateOverride] = useState<string | null>(() =>
+    initialReservation && isValidLocalDate(initialReservation.plannedDate) ? initialReservation.plannedDate : null,
+  );
+  const [reminderNote, setReminderNote] = useState<string | null>(null);
   const briefingRef = useRef<HTMLDivElement | null>(null);
   const consumedRef = useRef(false);
+  const preferredTimeAppliedRef = useRef(false);
+  const selectedRef = useRef(selectedId);
 
   useEffect(() => {
+    if (!preferredTimeAppliedRef.current) {
+      preferredTimeAppliedRef.current = true;
+      return;
+    }
     if (isValidHhmm(settings.preferredDepartureTime)) setPlannedTime(settings.preferredDepartureTime);
   }, [settings.preferredDepartureTime]);
 
   useEffect(() => {
+    if (selectedRef.current === selectedId) return;
+    selectedRef.current = selectedId;
     setPlannedDateOverride(null);
   }, [selectedId]);
 
@@ -242,6 +263,11 @@ export function FlightBoard({
   }
 
   function handleSelect(routeId: string) {
+    const reserved = career.reservation;
+    if (reserved && reserved.routeId === routeId) {
+      if (isValidLocalDate(reserved.plannedDate)) setPlannedDateOverride(reserved.plannedDate);
+      if (isValidHhmm(reserved.plannedDepartureLocal)) setPlannedTime(reserved.plannedDepartureLocal);
+    }
     setSelectedId(routeId);
     setStartError(null);
     setWeatherSnap(null);
@@ -366,6 +392,27 @@ export function FlightBoard({
       onCareerChange(reserveFlight(career, selectedRoute.id, plannedDate, plannedTime));
     } catch (error) {
       setStartError(error instanceof Error ? error.message : 'Could not reserve this flight.');
+    }
+  }
+
+  async function handleReminderNotify(enabled: boolean) {
+    if (!enabled) {
+      setReminderNote(null);
+      onSettingsChange({ ...settings, reservationReminderNotify: false });
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      setReminderNote('This browser does not support notifications.');
+      return;
+    }
+    let permission = Notification.permission;
+    if (permission === 'default') permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      setReminderNote(null);
+      onSettingsChange({ ...settings, reservationReminderNotify: true });
+    } else {
+      setReminderNote('Browser notifications are blocked. TurnAround still shows the reminder in the app.');
+      onSettingsChange({ ...settings, reservationReminderNotify: false });
     }
   }
 
@@ -776,7 +823,7 @@ export function FlightBoard({
                 <div className="briefing-payline">
                   <span className="tag tag--neutral">+{computeXp(selectedRoute, 85).toLocaleString('en-US')} XP est.</span>
                   <span className="briefing-payline__note">
-                    Base {formatMoney(computePay(selectedRoute, airline, AIRCRAFT[selectedRoute.aircraftCode], rank, 60).basePay)} + landing bonus up to 15%
+                    Base {formatMoney(computePay(selectedRoute, airline, AIRCRAFT[selectedRoute.aircraftCode], rank, 60, pathwayMultiplier).basePay)} + landing bonus up to 15%
                   </span>
                 </div>
 
@@ -914,8 +961,39 @@ export function FlightBoard({
                     </button>
                   )}
                 </div>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 12 }}>
+                  <label className="field" style={{ margin: 0, minWidth: 190 }}>
+                    <span className="field__label">Departure reminder</span>
+                    <select
+                      className="input select"
+                      value={settings.reservationReminderMinutes}
+                      onChange={(event) => {
+                        setReminderNote(null);
+                        onSettingsChange({ ...settings, reservationReminderMinutes: Number(event.target.value) });
+                      }}
+                    >
+                      {REMINDER_MINUTES_OPTIONS.map((minutes) => (
+                        <option key={minutes} value={minutes}>
+                          {minutes === 0 ? 'Off' : `${minutes} min before departure`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, paddingBottom: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={settings.reservationReminderNotify}
+                      disabled={settings.reservationReminderMinutes === 0}
+                      onChange={(event) => {
+                        void handleReminderNotify(event.target.checked);
+                      }}
+                    />
+                    <span>Browser notification</span>
+                  </label>
+                </div>
+                {reminderNote && <p className="small-muted" style={{ marginTop: 6 }}>{reminderNote}</p>}
                 <p className="small-muted" style={{ marginTop: 8 }}>
-                  Your departure time is saved as a plan. When MSFS telemetry is connected, starting the sector sets MSFS local time to {plannedTime} at {selectedRoute.origin} automatically. You can still fly whenever you like.
+                  Your departure time is saved as a plan. When MSFS telemetry is connected, starting the sector sets MSFS local time to {plannedTime} at {selectedRoute.origin} automatically. Reserved flights show a reminder before departure; you can start them from Overview or the reminder. You can still fly whenever you like.
                 </p>
               </div>
 

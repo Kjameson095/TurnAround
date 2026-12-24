@@ -1,6 +1,10 @@
 import type {
+  AcceptanceBand,
   ActiveFlight,
   Airline,
+  AirlineApplication,
+  BaseAssignment,
+  BaseDemandLevel,
   CareerFocus,
   CareerPath,
   CareerState,
@@ -12,13 +16,26 @@ import type {
   Offer,
   PayBreakdown,
   Pilot,
+  PilotPerformance,
   Rank,
   RouteDef,
   SimBriefPlan,
+  StartPath,
   TelemetryVerification,
 } from '../types';
-import { AIRLINES, AIRLINES_BY_ID, getAirline, airlineRatingIds } from '../data/airlines';
-import { AIRCRAFT, RATINGS_BY_ID, TYPE_RATINGS } from '../data/fleet';
+import {
+  ACCEPTANCE_CHANCE,
+  AIRLINES,
+  AIRLINES_BY_ID,
+  FLYING_REGIONS,
+  airlineAcceptanceBand,
+  airlineRatingIds,
+  fastTrackPartners,
+  getAirline,
+  starterAircraftCodeFor,
+} from '../data/airlines';
+import { AIRCRAFT, RATINGS_BY_ID, TYPE_RATINGS, matchSimAircraftTitle } from '../data/fleet';
+import { STARTER_DEFAULT_LICENSE, STARTER_LICENSES, STARTER_PATH_FOCUS, airlineMatchesStarter } from '../data/starting';
 import { getAirlineRoutes, getRoute } from '../data/networks';
 import { RANKS, TIER_VALUE } from '../data/ranks';
 import {
@@ -30,6 +47,7 @@ import {
   getAlternateIata,
   gradeLanding,
   monthlySalaryFor,
+  pathwayPayMultiplier,
   payloadBonusFor,
   perDiemFor,
   roundTo,
@@ -51,6 +69,7 @@ export const CURRENCY_DAYS = 90;
 export const CURRENCY_LANDINGS = 3;
 export const SALARY_INTERVAL_DAYS = 30;
 export const DIVERSION_PAY_FACTOR = 0.8;
+const STARTER_ACCEPTANCE_WEIGHT: Record<AcceptanceBand, number> = { high: 100, medium: 25, low: 5 };
 
 export function uid(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 10);
@@ -206,7 +225,333 @@ export function signingBonusFor(airline: Airline, pilot: Pilot): number {
   return roundTo(base * cargoBonus + captainBonus, 500);
 }
 
-export function buildOffer(pilot: Pilot, airline: Airline): Offer {
+/** A regional pilot can move sideways to another regional that flies a new type on their licence. */
+function lateralRegionalEligible(
+  pilot: Pilot,
+  currentEmployer: Airline | null,
+  airline: Airline,
+  performance: PilotPerformance,
+): boolean {
+  if (!currentEmployer || currentEmployer.tier !== 'regional' || airline.tier !== 'regional') return false;
+  if (performance.score < 68) return true;
+  const currentRatings = new Set(airlineRatingIds(currentEmployer));
+  return airlineRatingIds(airline).some((ratingId) => pilot.ratingIds.includes(ratingId) && !currentRatings.has(ratingId));
+}
+
+// ───────────────────────────── Bases, seniority and performance ─────────────────────────────
+
+// Popular bases need more company seniority. Seniority grows with time on property,
+// flight hours and rank. These points are company-specific and reset when a pilot
+// signs with a new airline.
+export const BASE_HIGH_SENIORITY = 18;
+export const BASE_MEDIUM_SENIORITY = 10;
+
+export const HIGH_DEMAND_BASES = new Set([
+  'JFK', 'LAX', 'SFO', 'BOS', 'ORD', 'ATL', 'DFW', 'MIA', 'SEA', 'DEN',
+  'LHR', 'CDG', 'FRA', 'AMS', 'DXB', 'HND', 'SYD', 'YYZ',
+]);
+
+export const MEDIUM_DEMAND_BASES = new Set([
+  'EWR', 'IAD', 'PHL', 'CLT', 'IAH', 'MCO', 'FLL', 'PHX', 'LAS', 'MSP', 'DTW', 'SLC',
+  'MUC', 'MAD', 'BCN', 'FCO', 'LGW', 'YVR', 'YUL', 'MEL', 'BNE', 'NRT', 'KIX', 'IST', 'DOH', 'SIN', 'GRU', 'GIG',
+]);
+
+export function baseDemandFor(airline: Airline, baseIata: string): BaseDemandLevel {
+  const code = baseIata.toUpperCase();
+  if (HIGH_DEMAND_BASES.has(code)) return 'high';
+  if (MEDIUM_DEMAND_BASES.has(code) || airline.hubs[0] === code) return 'medium';
+  return 'low';
+}
+
+export function baseDemandLabel(level: BaseDemandLevel): string {
+  if (level === 'high') return 'High demand';
+  if (level === 'medium') return 'Medium demand';
+  return 'Standard demand';
+}
+
+export function baseSeniorityRequirement(airline: Airline, baseIata: string): number {
+  const demand = baseDemandFor(airline, baseIata);
+  if (demand === 'high') return BASE_HIGH_SENIORITY;
+  if (demand === 'medium') return BASE_MEDIUM_SENIORITY;
+  return 0;
+}
+
+export function seniorityPoints(pilot: Pilot, nowMs = Date.now()): number {
+  const startMs = Date.parse(pilot.hiredAt ?? pilot.createdAt ?? '');
+  const months = Number.isFinite(startMs) ? Math.max(0, (nowMs - startMs) / (30.4375 * 86400000)) : 0;
+  return Math.max(0, Math.floor(months + Math.max(0, pilot.hours) / 100 + Math.max(0, pilot.rankIndex) * 2));
+}
+
+export interface BaseAward {
+  baseIata: string;
+  demand: BaseDemandLevel;
+  requiredSeniority: number;
+  seniority: number;
+  preferenceRank: number;
+  choiceCount: number;
+  juniorAssignment: boolean;
+  message: string;
+}
+
+/**
+ * Award a home base from up to three ranked choices. The airline tries each choice
+ * in order and awards the first one the pilot's seniority can hold. If none can be
+ * held, the least competitive choice is assigned as a junior base. A single-base
+ * airline always assigns its only base, without a junior assignment.
+ */
+export function awardBase(
+  airline: Airline,
+  pilot: Pilot,
+  preferences?: string[],
+  nowMs = Date.now(),
+): BaseAward {
+  if (airline.hubs.length === 0) throw new Error(`${airline.name} has no bases listed.`);
+  const cleaned: string[] = [];
+  if (preferences !== undefined) {
+    for (const raw of preferences) {
+      const code = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+      if (!code) continue;
+      if (!airline.hubs.includes(code)) throw new Error(`${code} is not a base for ${airline.name}.`);
+      if (cleaned.includes(code)) throw new Error('Choose a different base for each preference.');
+      cleaned.push(code);
+    }
+  }
+  const choices = (cleaned.length > 0 ? cleaned : airline.hubs).slice(0, 3);
+  if (cleaned.length > 3) throw new Error('Choose up to three base preferences.');
+  const seniority = seniorityPoints(pilot, nowMs);
+  const evaluated = choices.map((code, index) => ({
+    code,
+    rank: index + 1,
+    demand: baseDemandFor(airline, code),
+    required: baseSeniorityRequirement(airline, code),
+  }));
+  const onlyBase = airline.hubs.length === 1;
+  const eligible = evaluated.find((entry) => seniority >= entry.required);
+  const pick = eligible
+    ?? [...evaluated].sort((a, b) => a.required - b.required || a.rank - b.rank)[0];
+  const juniorAssignment = !eligible && !onlyBase;
+  const message = onlyBase
+    ? `${airline.name} has one base. You are assigned to ${pick.code}.`
+    : juniorAssignment
+      ? `${airline.name} assigned ${pick.code} as a junior base (choice ${pick.rank} of ${evaluated.length}). It needs ${pick.required} seniority points; you have ${seniority}.`
+      : pick.rank === 1
+        ? `${airline.name} awarded ${pick.code}, your first choice (${seniority} seniority points).`
+        : `${airline.name} awarded ${pick.code}, choice ${pick.rank} of ${evaluated.length}. Choice ${pick.rank - 1} needs more seniority (you have ${seniority} points).`;
+  return {
+    baseIata: pick.code,
+    demand: pick.demand,
+    requiredSeniority: pick.required,
+    seniority,
+    preferenceRank: pick.rank,
+    choiceCount: evaluated.length,
+    juniorAssignment,
+    message,
+  };
+}
+
+export function requestBaseTransfer(
+  state: CareerState,
+  targetIata: string,
+  nowMs = Date.now(),
+): { state: CareerState; fromBaseIata: string; baseIata: string; seniority: number; requiredSeniority: number; message: string } {
+  const airline = getAirline(state.pilot.employerId);
+  if (!airline) throw new Error('You need an airline contract before you can request a base transfer.');
+  const code = targetIata.trim().toUpperCase();
+  if (!airline.hubs.includes(code)) throw new Error(`${code} is not a base for ${airline.name}.`);
+  if (code === state.pilot.baseIata) throw new Error(`You are already based at ${code}.`);
+  const required = baseSeniorityRequirement(airline, code);
+  const seniority = seniorityPoints(state.pilot, nowMs);
+  if (seniority < required) {
+    throw new Error(
+      `${code} is a ${baseDemandLabel(baseDemandFor(airline, code)).toLowerCase()} base and needs ${required} seniority points. You have ${seniority}.`,
+    );
+  }
+  const next = structuredClone(state);
+  const fromBaseIata = next.pilot.baseIata;
+  next.pilot.baseIata = code;
+  const assignment: BaseAssignment = {
+    baseIata: code,
+    at: new Date(nowMs).toISOString(),
+    kind: 'transfer',
+    fromBaseIata,
+    demand: baseDemandFor(airline, code),
+  };
+  next.pilot.baseHistory = [...(next.pilot.baseHistory ?? []), assignment];
+  return {
+    state: next,
+    fromBaseIata,
+    baseIata: code,
+    seniority,
+    requiredSeniority: required,
+    message: `Base transfer approved: ${fromBaseIata} → ${code}.`,
+  };
+}
+
+/** Performance score from landing average, type ratings, flight hours and rank. */
+export function pilotPerformance(pilot: Pilot): PilotPerformance {
+  const avg = landingAverage(pilot);
+  const landingScore = pilot.landingCount > 0 ? avg : 50;
+  const ratingScore = Math.min(100, 25 + Math.max(0, pilot.ratingIds.length - 1) * 35 + (pilot.ratingIds.length > 0 ? 10 : 0));
+  const hoursScore = Math.min(100, (Math.max(0, pilot.hours) / 200) * 100);
+  const rankScore = Math.min(100, 20 + Math.max(0, pilot.rankIndex) * 20);
+  const score = Math.round(0.55 * landingScore + 0.25 * ratingScore + 0.12 * hoursScore + 0.08 * rankScore);
+  if (score >= 82) {
+    return {
+      score,
+      tier: 'elite',
+      label: 'High performer',
+      note: 'Legacy carriers can fast-track you at Senior First Officer with 110 hours and two ratings.',
+    };
+  }
+  if (score >= 68) {
+    return {
+      score,
+      tier: 'strong',
+      label: 'Strong',
+      note: 'Legacy carriers can offer you at Senior First Officer with 150 hours and two ratings.',
+    };
+  }
+  if (score >= 52) {
+    return {
+      score,
+      tier: 'steady',
+      label: 'Steady',
+      note: 'Legacy carriers need Captain rank, 180 hours and two ratings.',
+    };
+  }
+  return {
+    score,
+    tier: 'developing',
+    label: 'Developing',
+    note: 'Legacy carriers need Captain rank, 200 hours and two ratings. Regional and smaller carriers will make more offers.',
+  };
+}
+
+export function majorOfferThresholds(
+  performance: PilotPerformance,
+  partnerFastTrack = false,
+): { rankIndex: number; rankName: string; hours: number; ratings: number } {
+  if (partnerFastTrack && (performance.tier === 'elite' || performance.tier === 'strong')) {
+    return {
+      rankIndex: 2,
+      rankName: 'First Officer',
+      hours: performance.tier === 'elite' ? 66 : 90,
+      ratings: 2,
+    };
+  }
+  if (performance.tier === 'elite') return { rankIndex: 3, rankName: 'Senior First Officer', hours: 110, ratings: 2 };
+  if (performance.tier === 'strong') return { rankIndex: 3, rankName: 'Senior First Officer', hours: 150, ratings: 2 };
+  if (performance.tier === 'steady') return { rankIndex: 4, rankName: 'Captain', hours: 180, ratings: 2 };
+  return { rankIndex: 4, rankName: 'Captain', hours: 200, ratings: 2 };
+}
+
+// ───────────────────────────── Airline applications ─────────────────────────────
+
+export interface ApplicationChoice {
+  airline: Airline;
+  band: AcceptanceBand;
+  chance: number;
+  inPreferredRegion: boolean;
+}
+
+export interface ApplicationResult {
+  airlineId: string;
+  accepted: boolean;
+  band: AcceptanceBand;
+  chance: number;
+  status: 'offer' | 'denied';
+}
+
+/** Entry airlines open to a free agent's applications, sorted by acceptance band. */
+export function getApplicationChoices(
+  state: CareerState,
+  options: { includeOutsideRegion?: boolean } = {},
+): ApplicationChoice[] {
+  const pilot = state.pilot;
+  if (pilot.employerId || !Array.isArray(pilot.applications)) return [];
+  const applied = new Set(pilot.applications.map((entry) => entry.airlineId));
+  const regions = pilot.preferredRegions ?? [];
+  const bandRank: Record<AcceptanceBand, number> = { high: 0, medium: 1, low: 2 };
+  return AIRLINES.filter((airline) => airline.cargo === (pilot.focus === 'cargo'))
+    .filter((airline) => airline.tier === 'regional' || airline.tier === 'lcc')
+    .filter((airline) => !applied.has(airline.id))
+    .filter((airline) => airlineRatingIds(airline).some((ratingId) => pilot.ratingIds.includes(ratingId)))
+    .filter((airline) => options.includeOutsideRegion || regions.length === 0 || regions.includes(airline.region))
+    .map((airline) => {
+      const band = airlineAcceptanceBand(airline);
+      return {
+        airline,
+        band,
+        chance: ACCEPTANCE_CHANCE[band],
+        inPreferredRegion: regions.length === 0 || regions.includes(airline.region),
+      };
+    })
+    .sort((a, b) => bandRank[a.band] - bandRank[b.band] || a.airline.name.localeCompare(b.airline.name));
+}
+
+/** Submit up to three applications. High = 100%, medium = 25%, low = 0% acceptance. */
+export function applyToAirlines(
+  state: CareerState,
+  airlineIds: string[],
+  roll: () => number = Math.random,
+  nowMs = Date.now(),
+): { state: CareerState; results: ApplicationResult[] } {
+  const pilot = state.pilot;
+  if (pilot.employerId) throw new Error('You already have an airline contract.');
+  const unique = Array.from(new Set(airlineIds.map((id) => id.trim()).filter(Boolean)));
+  if (unique.length === 0) throw new Error('Choose at least one airline to apply to.');
+  if (unique.length > 3) throw new Error('Choose up to three airlines per application round.');
+  const existing = pilot.applications ?? [];
+  const nowIso = new Date(nowMs).toISOString();
+  const additions: AirlineApplication[] = [];
+  const results: ApplicationResult[] = [];
+  for (const airlineId of unique) {
+    const airline = getAirline(airlineId);
+    if (!airline) throw new Error('That airline does not exist.');
+    if (airline.cargo !== (pilot.focus === 'cargo')) throw new Error('That airline is not on your career track.');
+    if (airline.tier !== 'regional' && airline.tier !== 'lcc') {
+      throw new Error('You can apply directly to regional and low-cost airlines. Legacy carriers make offers after you build time.');
+    }
+    if (!airlineRatingIds(airline).some((ratingId) => pilot.ratingIds.includes(ratingId))) {
+      throw new Error(`${airline.name} does not fly an aircraft on your licence.`);
+    }
+    if (existing.some((entry) => entry.airlineId === airlineId) || additions.some((entry) => entry.airlineId === airlineId)) {
+      throw new Error(`You already applied to ${airline.name}.`);
+    }
+    const band = airlineAcceptanceBand(airline);
+    const chance = ACCEPTANCE_CHANCE[band];
+    const accepted = chance === 100 || (chance > 0 && roll() * 100 < chance);
+    const status: 'offer' | 'denied' = accepted ? 'offer' : 'denied';
+    const entry: AirlineApplication = {
+      airlineId,
+      appliedAt: nowIso,
+      band,
+      status,
+    };
+    additions.push(entry);
+    results.push({ airlineId, accepted, band, chance, status });
+  }
+  const next = structuredClone(state);
+  next.pilot.applications = [...existing, ...additions];
+  return { state: next, results };
+}
+
+export function updatePreferredRegions(state: CareerState, regions: string[]): CareerState {
+  const allowed = new Set<string>(FLYING_REGIONS);
+  const cleaned = Array.from(new Set(regions.filter((region) => allowed.has(region))));
+  const next = structuredClone(state);
+  next.pilot.preferredRegions = cleaned;
+  return next;
+}
+
+export function buildOffer(pilot: Pilot, airline: Airline, performance: PilotPerformance = pilotPerformance(pilot)): Offer {
+  const currentEmployer = getAirline(pilot.employerId);
+  const partnerFastTrack = Boolean(
+    currentEmployer &&
+      currentEmployer.tier === 'regional' &&
+      fastTrackPartners(currentEmployer).includes(airline.id) &&
+      performance.score >= 68,
+  );
   const ownedCompatible = airline.fleet
     .filter((code) => AIRCRAFT[code] && pilot.ratingIds.includes(AIRCRAFT[code].ratingId))
     .sort((a, b) => AIRCRAFT[b].payFactor - AIRCRAFT[a].payFactor);
@@ -223,37 +568,72 @@ export function buildOffer(pilot: Pilot, airline: Airline): Offer {
     },
   ];
   if (airline.tier === 'major') {
+    const thresholds = majorOfferThresholds(performance, partnerFastTrack);
+    const rankLabel = partnerFastTrack
+      ? `${thresholds.rankName} rank (partner fast-track)`
+      : performance.tier === 'elite' || performance.tier === 'strong'
+        ? `${thresholds.rankName} rank (performance fast-track)`
+        : `${thresholds.rankName} rank`;
     requirements.push(
       {
-        label: 'Captain rank',
-        met: pilot.rankIndex >= 4,
-        detail: pilot.rankIndex >= 4 ? `${getRank(pilot.rankIndex).name}` : `Reach Captain (currently ${getRank(pilot.rankIndex).name})`,
+        label: rankLabel,
+        met: pilot.rankIndex >= thresholds.rankIndex,
+        detail:
+          pilot.rankIndex >= thresholds.rankIndex
+            ? `${getRank(pilot.rankIndex).name} · ${partnerFastTrack ? 'partner' : performance.label} fast-track path`
+            : `Reach ${thresholds.rankName} (currently ${getRank(pilot.rankIndex).name})`,
       },
       {
-        label: '180+ flight hours',
-        met: pilot.hours >= 180,
-        detail: `${pilot.hours.toFixed(1)} / 180 h`,
+        label: `${thresholds.hours}+ flight hours`,
+        met: pilot.hours >= thresholds.hours,
+        detail: `${pilot.hours.toFixed(1)} / ${thresholds.hours} h · ${partnerFastTrack ? 'partner' : performance.label} fast-track path`,
       },
       {
-        label: 'Two type ratings',
-        met: pilot.ratingIds.length >= 2,
-        detail: pilot.ratingIds.length >= 2 ? `${pilot.ratingIds.length} ratings held` : `${pilot.ratingIds.length} of 2 held`,
+        label: `Two type ratings`,
+        met: pilot.ratingIds.length >= thresholds.ratings,
+        detail:
+          pilot.ratingIds.length >= thresholds.ratings
+            ? `${pilot.ratingIds.length} ratings held`
+            : `${pilot.ratingIds.length} of ${thresholds.ratings} held`,
       },
     );
   }
-  const currentEmployer = getAirline(pilot.employerId);
+  if (airline.tier === 'lcc' && airline.payMultiplier >= 0.98) {
+    requirements.push({
+      label: 'Performance score 52+',
+      met: performance.score >= 52,
+      detail:
+        performance.score >= 52
+          ? `Score ${performance.score}/100 (${performance.label})`
+          : `Score ${performance.score}/100 — needs 52. Build your landing average, hours and ratings.`,
+    });
+  }
   if (currentEmployer && currentEmployer.id !== airline.id) {
     const stepUp = TIER_VALUE[airline.tier] > TIER_VALUE[currentEmployer.tier];
+    const lateralRegional = !stepUp && lateralRegionalEligible(pilot, currentEmployer, airline, performance);
     requirements.push({
-      label: 'Move up a tier',
-      met: stepUp,
-      detail: stepUp
-        ? `${currentEmployer.name} → ${airline.name}`
-        : 'You already fly at this tier or higher. Finish your current chapter first.',
+      label: lateralRegional ? 'Regional lateral offer' : 'Move up a tier',
+      met: stepUp || lateralRegional,
+      detail: lateralRegional
+        ? performance.score < 68
+          ? `${currentEmployer.name} → ${airline.name} · offered on your current performance (${performance.label})`
+          : `${currentEmployer.name} → ${airline.name} · new type on your licence`
+        : stepUp
+          ? `${currentEmployer.name} → ${airline.name}`
+          : 'You already fly at this tier or higher. Finish your current chapter first.',
     });
   }
   const eligible = requirements.every((r) => r.met);
   const aircraftCode = ownedCompatible[0] ?? airline.fleet[0];
+  const offerLabel = partnerFastTrack
+    ? `Partner fast-track · ${airline.cargo ? 'Major cargo' : 'Legacy carrier'}`
+    : currentEmployer && currentEmployer.id !== airline.id && currentEmployer.tier === 'regional' && airline.tier === 'regional'
+      ? 'Regional lateral offer'
+      : airline.tier === 'major'
+        ? airline.cargo ? 'Major cargo offer' : 'Legacy carrier offer'
+        : airline.tier === 'lcc'
+          ? 'Low-cost carrier offer'
+          : 'Regional offer';
   return {
     airlineId: airline.id,
     role: roleTitleFor(pilot),
@@ -265,6 +645,10 @@ export function buildOffer(pilot: Pilot, airline: Airline): Offer {
     eligible,
     blockers: requirements.filter((r) => !r.met).map((r) => r.detail),
     requirements,
+    offerLabel,
+    performance,
+    baseOptions: [...airline.hubs],
+    fastTrack: partnerFastTrack,
   };
 }
 
@@ -274,21 +658,47 @@ export function buildOffer(pilot: Pilot, airline: Airline): Offer {
  */
 export function getOffers(state: CareerState): Offer[] {
   const pilot = state.pilot;
+  const performance = pilotPerformance(pilot);
   const currentEmployer = getAirline(pilot.employerId);
   const currentTierValue = currentEmployer ? TIER_VALUE[currentEmployer.tier] : 0;
+  const allowLateralRegional = (airline: Airline) => lateralRegionalEligible(pilot, currentEmployer, airline, performance);
+  const applications = Array.isArray(pilot.applications) ? pilot.applications : null;
+  const acceptedApplication = (airlineId: string) =>
+    Boolean(applications?.some((entry) => entry.airlineId === airlineId && entry.status === 'offer'));
+  const regionAllowed = (airline: Airline) =>
+    acceptedApplication(airline.id) ||
+    !pilot.preferredRegions?.length ||
+    pilot.preferredRegions.includes(airline.region);
+  const sortOffers = (a: Offer, b: Offer) => {
+    if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
+    const tierDiff = TIER_VALUE[a.tier] - TIER_VALUE[b.tier];
+    if (tierDiff !== 0) return tierDiff;
+    return b.payMultiplier - a.payMultiplier;
+  };
+  if (!currentEmployer && applications) {
+    return AIRLINES.filter((airline) => airline.cargo === (pilot.focus === 'cargo'))
+      .filter((airline) => acceptedApplication(airline.id))
+      .map((airline) => buildOffer(pilot, airline, performance))
+      .sort(sortOffers);
+  }
   return AIRLINES.filter((airline) => airline.cargo === (pilot.focus === 'cargo'))
     .filter((airline) => airline.id !== pilot.employerId)
-    .filter((airline) => !currentEmployer || TIER_VALUE[airline.tier] > currentTierValue)
-    .map((airline) => buildOffer(pilot, airline))
-    .sort((a, b) => {
-      if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
-      const tierDiff = TIER_VALUE[a.tier] - TIER_VALUE[b.tier];
-      if (tierDiff !== 0) return tierDiff;
-      return b.payMultiplier - a.payMultiplier;
-    });
+    .filter(regionAllowed)
+    .filter(
+      (airline) =>
+        !currentEmployer ||
+        TIER_VALUE[airline.tier] > currentTierValue ||
+        allowLateralRegional(airline),
+    )
+    .map((airline) => buildOffer(pilot, airline, performance))
+    .sort(sortOffers);
 }
 
-export function acceptOffer(state: CareerState, airlineId: string): { state: CareerState; offer: Offer } {
+export function acceptOffer(
+  state: CareerState,
+  airlineId: string,
+  basePreferences?: string[],
+): { state: CareerState; offer: Offer; baseAward: BaseAward } {
   const next = structuredClone(state);
   const airline = getAirline(airlineId);
   if (!airline) throw new Error('That airline does not exist.');
@@ -296,12 +706,32 @@ export function acceptOffer(state: CareerState, airlineId: string): { state: Car
   if (next.pilot.employerId === airlineId) throw new Error('You already fly for this airline.');
   const offer = buildOffer(next.pilot, airline);
   if (!offer.eligible) throw new Error(offer.blockers.join(' ') || 'You do not meet the requirements yet.');
+  // An offer is a guaranteed contract. Accepting it never rolls for rejection.
+  const nowIso = new Date().toISOString();
+  const award = awardBase(airline, { ...next.pilot, hiredAt: nowIso }, basePreferences, Date.parse(nowIso));
   next.pilot.employerId = airlineId;
-  next.pilot.baseIata = offer.baseIata;
-  next.pilot.hiredAt = new Date().toISOString();
+  next.pilot.baseIata = award.baseIata;
+  next.pilot.hiredAt = nowIso;
+  if (Array.isArray(next.pilot.applications)) {
+    next.pilot.applications = next.pilot.applications.map((entry) =>
+      entry.airlineId === airlineId ? { ...entry, status: 'hired' as const } : entry,
+    );
+  }
+  next.pilot.baseHistory = [
+    ...(next.pilot.baseHistory ?? []),
+    {
+      baseIata: award.baseIata,
+      at: nowIso,
+      kind: 'hire',
+      preferenceRank: award.preferenceRank,
+      juniorAssignment: award.juniorAssignment,
+      demand: award.demand,
+    },
+  ];
+  offer.baseIata = award.baseIata;
   addLedger(next, 'signing', `Signing bonus — ${airline.name}`, offer.signingBonus);
   next.pilot.xp += 500;
-  return { state: next, offer };
+  return { state: next, offer, baseAward: award };
 }
 
 // ───────────────────────────── Academy ─────────────────────────────
@@ -309,6 +739,21 @@ export function acceptOffer(state: CareerState, airlineId: string): { state: Car
 export interface RatingEligibility {
   eligible: boolean;
   reasons: string[];
+}
+
+/** True when a widebody rating is needed for a major offer whose other requirements are already met. */
+function majorOfferReadyForRating(pilot: Pilot, ratingId: string): boolean {
+  const performance = pilotPerformance(pilot);
+  const regions = pilot.preferredRegions ?? [];
+  return AIRLINES.filter((airline) => airline.tier === 'major' && airline.cargo === (pilot.focus === 'cargo'))
+    .filter((airline) => regions.length === 0 || regions.includes(airline.region))
+    .filter((airline) => airlineRatingIds(airline).includes(ratingId))
+    .some((airline) => {
+      const offer = buildOffer(pilot, airline, performance);
+      return offer.requirements
+        .filter((requirement) => requirement.label !== 'Fleet type rating')
+        .every((requirement) => requirement.met);
+    });
 }
 
 export function ratingEligibility(state: CareerState, ratingId: string): RatingEligibility {
@@ -320,6 +765,17 @@ export function ratingEligibility(state: CareerState, ratingId: string): RatingE
   if (pilot.ratingIds.includes(ratingId)) reasons.push('Already on your licence.');
   if (pilot.rankIndex < rating.minRank) {
     reasons.push(`Requires ${RANKS[rating.minRank]?.name ?? 'a higher rank'} rank.`);
+  }
+  if (rating.widebody) {
+    const employer = pilot.employerId ? getAirline(pilot.employerId) : null;
+    const employerFliesType = Boolean(employer && airlineRatingIds(employer).includes(ratingId));
+    if (!employerFliesType && !majorOfferReadyForRating(pilot, ratingId)) {
+      reasons.push(
+        employer
+          ? `${rating.name} is a widebody type your airline does not fly. Unlock it at an airline that flies it, or meet every other requirement for a major offer that needs it.`
+          : `${rating.name} is a widebody type. Get hired by an airline that flies it, or meet every other requirement for a major offer that needs it.`,
+      );
+    }
   }
   if (pilot.balance < rating.cost) {
     reasons.push(`Insufficient funds — ${formatMoney(rating.cost - pilot.balance)} more needed.`);
@@ -675,6 +1131,23 @@ export function completeFlight(
     if (telemetry.origin !== active.origin || telemetry.destination !== active.destination) {
       throw new Error('Telemetry does not match the active sector route.');
     }
+    const aircraftTitle = typeof telemetry.aircraftTitle === 'string' ? telemetry.aircraftTitle.trim() : '';
+    if (!aircraftTitle || typeof telemetry.aircraftRatingId !== 'string' || !telemetry.aircraftRatingId.trim()) {
+      throw new Error('Verified telemetry is missing the MSFS aircraft check. Restart tracking and land again.');
+    }
+    const titleMatch = matchSimAircraftTitle(aircraftTitle);
+    if (!titleMatch) {
+      throw new Error(`MSFS reported "${aircraftTitle}", which is not a recognized aircraft. The verified PIREP is blocked.`);
+    }
+    if (titleMatch.ratingId !== telemetry.aircraftRatingId) {
+      throw new Error('The MSFS aircraft title does not match its verified type rating. The verified PIREP is blocked.');
+    }
+    if (telemetry.aircraftRatingId !== aircraft.ratingId) {
+      const expectedName = RATINGS_BY_ID[aircraft.ratingId]?.name ?? aircraft.ratingId;
+      throw new Error(
+        `This sector needs the ${expectedName}, but MSFS reported ${titleMatch.ratingName} ("${aircraftTitle}"). The verified PIREP is blocked.`,
+      );
+    }
   }
   const cleanMetrics: LandingMetrics = {
     fpm: Number(metrics.fpm),
@@ -723,7 +1196,7 @@ export function completeFlight(
     : null;
   const approach = telemetry?.approach ?? null;
   const landing = gradeLanding(cleanMetrics, aircraft, landingContext, approach);
-  let basePay = computePay(route, airline, aircraft, rankBefore, landing.overall);
+  let basePay = computePay(route, airline, aircraft, rankBefore, landing.overall, pathwayPayMultiplier(next.pilot));
   const diversion = active.diversion ?? null;
   if (diversion) {
     basePay = {
@@ -856,7 +1329,7 @@ export function claimMonthlySalary(state: CareerState, nowIso = new Date().toISO
     throw new Error(`Your next monthly salary is available on ${next.slice(0, 10)}.`);
   }
   const rank = getRank(state.pilot.rankIndex);
-  const amount = monthlySalaryFor(airline, rank);
+  const amount = monthlySalaryFor(airline, rank, pathwayPayMultiplier(state.pilot));
   const cloned = structuredClone(state);
   addLedger(cloned, 'salary', `Monthly salary — ${airline.name}`, amount, nowIso);
   return cloned;
@@ -869,6 +1342,11 @@ export interface OnboardingInput {
   focus: CareerFocus;
   path: CareerPath;
   starterAirlineId?: string;
+  starterAirlineIds?: string[];
+  /** Starting type rating chosen with the regional, low-cost or cargo start flow. */
+  starterRatingId?: string;
+  basePreferences?: string[];
+  preferredRegions?: string[];
 }
 
 export const CADET_FUNDS = 42000;
@@ -876,12 +1354,192 @@ export const REGIONAL_ADVANCE = 7500;
 export const REGIONAL_PRIOR_HOURS = 66.4;
 export const REGIONAL_PRIOR_FLIGHTS = 19;
 
-export function createCareer(input: OnboardingInput): CareerState {
+function cleanPreferredRegions(regions?: string[]): string[] {
+  const allowed = new Set<string>(FLYING_REGIONS);
+  return Array.from(new Set((regions ?? []).filter((region) => allowed.has(region))));
+}
+
+export function createCareer(input: OnboardingInput, options: { roll?: () => number } = {}): CareerState {
   const name = input.name.trim().slice(0, 36) || 'Captain';
   const now = new Date().toISOString();
+  const nowMs = Date.parse(now);
   const focus = input.focus === 'cargo' ? 'cargo' : 'passenger';
+  const preferredRegions = cleanPreferredRegions(input.preferredRegions);
+
+  const starterPath =
+    input.path === 'cargo' || input.path === 'lcc' || (input.path === 'regional' && input.starterRatingId)
+      ? (input.path as StartPath)
+      : null;
+  if (starterPath) {
+    const starterFocus = STARTER_PATH_FOCUS[starterPath];
+    const starterRatingId = input.starterRatingId ?? STARTER_DEFAULT_LICENSE[starterPath];
+    if (!starterRatingId || !RATINGS_BY_ID[starterRatingId]) throw new Error('Choose a starting licence.');
+    if (!STARTER_LICENSES[starterPath].includes(starterRatingId)) {
+      throw new Error('That starting licence is not available for this career path.');
+    }
+    const topChoices = Array.from(new Set((input.starterAirlineIds ?? []).map((id) => id.trim()).filter(Boolean))).slice(0, 3);
+    if (topChoices.length === 0) throw new Error('Choose at least one airline for your start.');
+    const choiceAirlines = topChoices.map((id) => {
+      const airline = getAirline(id);
+      if (!airline) throw new Error('Choose an airline from the list.');
+      if (!airlineMatchesStarter(starterPath, airline, starterRatingId)) {
+        throw new Error('Choose airlines that match your starting licence and career path.');
+      }
+      return airline;
+    });
+    const roll = options.roll ?? Math.random;
+    const bands = choiceAirlines.map((airline) => airlineAcceptanceBand(airline));
+    const weights = bands.map((band) => STARTER_ACCEPTANCE_WEIGHT[band]);
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const target = Math.min(Math.max(roll(), 0), 0.999999) * totalWeight;
+    let selectedIndex = 0;
+    let cursor = 0;
+    for (let index = 0; index < choiceAirlines.length; index += 1) {
+      cursor += weights[index];
+      if (target < cursor) {
+        selectedIndex = index;
+        break;
+      }
+    }
+    const hiredAirline = choiceAirlines[selectedIndex];
+    const applications: AirlineApplication[] = choiceAirlines.map((airline, index) => ({
+      airlineId: airline.id,
+      appliedAt: now,
+      band: bands[index],
+      status: index === selectedIndex ? 'hired' : 'denied',
+    }));
+    const starterCode = starterAircraftCodeFor(hiredAirline) ?? hiredAirline.fleet.find((code) => AIRCRAFT[code]?.ratingId === starterRatingId) ?? null;
+    if (!starterCode) throw new Error('No starter aircraft is available for the selected airline.');
+    const pilot: Pilot = {
+      name,
+      focus: starterFocus,
+      path: starterPath,
+      startPath: starterPath,
+      employerId: hiredAirline.id,
+      baseIata: '',
+      rankIndex: 2,
+      hours: REGIONAL_PRIOR_HOURS,
+      flights: REGIONAL_PRIOR_FLIGHTS,
+      priorHours: REGIONAL_PRIOR_HOURS,
+      priorFlights: REGIONAL_PRIOR_FLIGHTS,
+      balance: REGIONAL_ADVANCE,
+      xp: 4200,
+      ratingIds: [starterRatingId],
+      landingSum: 0,
+      landingCount: 0,
+      createdAt: now,
+      hiredAt: now,
+      preferredRegions,
+      applications,
+    };
+    const award = awardBase(hiredAirline, pilot, undefined, nowMs);
+    pilot.baseIata = award.baseIata;
+    pilot.baseHistory = [
+      {
+        baseIata: award.baseIata,
+        at: now,
+        kind: 'hire',
+        preferenceRank: award.preferenceRank,
+        juniorAssignment: award.juniorAssignment,
+        demand: award.demand,
+      },
+    ];
+    const ledger: LedgerEntry[] = [
+      {
+        id: uid('led'),
+        timestamp: now,
+        type: 'opening',
+        description: `First officer joining advance — ${hiredAirline.name}`,
+        amount: REGIONAL_ADVANCE,
+      },
+    ];
+    return { version: STATE_VERSION, pilot, log: [], ledger, activeFlight: null };
+  }
 
   if (input.path === 'regional') {
+    const topChoices = Array.from(new Set((input.starterAirlineIds ?? []).map((id) => id.trim()).filter(Boolean))).slice(0, 3);
+    if (topChoices.length > 0) {
+      const choiceAirlines = topChoices.map((id) => {
+        const airline = getAirline(id);
+        if (!airline) throw new Error('Choose an airline from the list.');
+        if (airline.cargo !== (focus === 'cargo')) throw new Error('Choose an airline that matches your career focus.');
+        if (airline.tier !== 'regional' && airline.tier !== 'lcc') {
+          throw new Error('Choose regional or low-cost airlines for your fast start.');
+        }
+        return airline;
+      });
+      const firstAirline = choiceAirlines[0];
+      const firstAircraftCode = starterAircraftCodeFor(firstAirline);
+      if (!firstAircraftCode) throw new Error('No starter aircraft is available for your first airline choice.');
+      const firstAircraft = AIRCRAFT[firstAircraftCode];
+      const pilot: Pilot = {
+        name,
+        focus,
+        path: 'regional',
+        employerId: null,
+        baseIata: '',
+        rankIndex: 2,
+        hours: REGIONAL_PRIOR_HOURS,
+        flights: REGIONAL_PRIOR_FLIGHTS,
+        priorHours: REGIONAL_PRIOR_HOURS,
+        priorFlights: REGIONAL_PRIOR_FLIGHTS,
+        balance: REGIONAL_ADVANCE,
+        xp: 4200,
+        ratingIds: [firstAircraft.ratingId],
+        landingSum: 0,
+        landingCount: 0,
+        createdAt: now,
+        hiredAt: null,
+        preferredRegions,
+        applications: [],
+      };
+      const roll = options.roll ?? Math.random;
+      const applications: AirlineApplication[] = [];
+      let hiredAirline: Airline | null = null;
+      for (const airline of choiceAirlines) {
+        const band = airlineAcceptanceBand(airline);
+        const chance = ACCEPTANCE_CHANCE[band];
+        const accepted = chance === 100 || (chance > 0 && roll() * 100 < chance);
+        if (accepted) {
+          hiredAirline = airline;
+          applications.push({ airlineId: airline.id, appliedAt: now, band, status: 'hired' });
+          break;
+        }
+        applications.push({ airlineId: airline.id, appliedAt: now, band, status: 'denied' });
+      }
+      if (hiredAirline) {
+        const starterCode = starterAircraftCodeFor(hiredAirline) ?? firstAircraftCode;
+        const aircraft = AIRCRAFT[starterCode];
+        pilot.ratingIds = [aircraft.ratingId];
+        pilot.employerId = hiredAirline.id;
+        pilot.hiredAt = now;
+        const award = awardBase(hiredAirline, pilot, undefined, nowMs);
+        pilot.baseIata = award.baseIata;
+        pilot.baseHistory = [
+          {
+            baseIata: award.baseIata,
+            at: now,
+            kind: 'hire',
+            preferenceRank: award.preferenceRank,
+            juniorAssignment: award.juniorAssignment,
+            demand: award.demand,
+          },
+        ];
+      }
+      pilot.applications = applications;
+      const openingAirline = hiredAirline ?? firstAirline;
+      const ledger: LedgerEntry[] = [
+        {
+          id: uid('led'),
+          timestamp: now,
+          type: 'opening',
+          description: `First officer joining advance — ${openingAirline.name}`,
+          amount: REGIONAL_ADVANCE,
+        },
+      ];
+      return { version: STATE_VERSION, pilot, log: [], ledger, activeFlight: null };
+    }
+
     const airline = getAirline(input.starterAirlineId);
     if (!airline || airline.tier !== 'regional' || !airline.starterAircraft) {
       throw new Error('Choose a regional partner airline to start your career.');
@@ -895,7 +1553,7 @@ export function createCareer(input: OnboardingInput): CareerState {
       focus,
       path: 'regional',
       employerId: airline.id,
-      baseIata: airline.hubs[0],
+      baseIata: '',
       rankIndex: 2,
       hours: REGIONAL_PRIOR_HOURS,
       flights: REGIONAL_PRIOR_FLIGHTS,
@@ -908,7 +1566,21 @@ export function createCareer(input: OnboardingInput): CareerState {
       landingCount: 0,
       createdAt: now,
       hiredAt: now,
+      preferredRegions,
+      applications: [],
     };
+    const award = awardBase(airline, pilot, input.basePreferences, nowMs);
+    pilot.baseIata = award.baseIata;
+    pilot.baseHistory = [
+      {
+        baseIata: award.baseIata,
+        at: now,
+        kind: 'hire',
+        preferenceRank: award.preferenceRank,
+        juniorAssignment: award.juniorAssignment,
+        demand: award.demand,
+      },
+    ];
     const ledger: LedgerEntry[] = [
       {
         id: uid('led'),
@@ -939,6 +1611,8 @@ export function createCareer(input: OnboardingInput): CareerState {
     landingCount: 0,
     createdAt: now,
     hiredAt: null,
+    preferredRegions,
+    applications: [],
   };
   const ledger: LedgerEntry[] = [
     {

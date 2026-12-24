@@ -93,6 +93,7 @@ export function armTelemetry(input: {
   origin: string;
   destination: string;
   startedAt: string;
+  aircraftCode: string;
   restart?: boolean;
   simulatorTimeUtc?: string | null;
 }): Promise<TelemetryStatus> {

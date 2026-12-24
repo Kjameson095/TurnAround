@@ -32,10 +32,11 @@ import type {
 } from '../types';
 import { getAirport } from '../data/airports';
 import { getAirline } from '../data/airlines';
-import { AIRCRAFT } from '../data/fleet';
+import { AIRCRAFT, TYPE_RATINGS, matchSimAircraftTitle } from '../data/fleet';
 import { getRoute } from '../data/networks';
 import {
   computePay,
+  pathwayPayMultiplier,
   formatAltitude,
   formatDate,
   formatDuration,
@@ -63,7 +64,14 @@ function simulatorTimeCallout(
     return { text: `Could not set MSFS time to ${localTime} local. ${reason}. Set it manually in MSFS.`, warn: true };
   }
   if (sync?.appliedAt) {
-    return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}).`, warn: false };
+    const clock = sync.simulatorClockUtc ? hmmZ(sync.simulatorClockUtc) : null;
+    if (sync.clockMatches === true && clock) {
+      return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}). The MSFS clock confirms it: ${clock}.`, warn: false };
+    }
+    if (sync.clockMatches === false && clock) {
+      return { text: `TurnAround set MSFS local time to ${localTime} at ${originCity} (${active.plannedDate}), but the MSFS clock reads ${clock}. Set it manually in MSFS if it is wrong.`, warn: true };
+    }
+    return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}). Waiting for the MSFS clock to confirm the new time.`, warn: false };
   }
   if (telemetry && !telemetry.supported) {
     return { text: `Automatic MSFS time setting is not available on this PC. Set MSFS to ${localTime} local manually.`, warn: true };
@@ -288,20 +296,23 @@ export function ActiveFlightView({
   const origin = getAirport(active.origin);
   const destination = getAirport(active.destination);
   const timeCallout = simulatorTimeCallout(active, telemetry, origin?.city ?? active.origin);
+  const simAircraftMatch = matchSimAircraftTitle(telemetry?.simAircraftTitle);
+  const ratingModels = TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.simModels ?? [];
   const alternate = getAirport(active.alternateIata);
-  const basePay = computePay(route, airline, aircraft, rank, 0).basePay;
+  const basePay = computePay(route, airline, aircraft, rank, 0, pathwayPayMultiplier(career.pilot)).basePay;
   // Prefer the OFP snapshot saved when the sector started. Older saves fall back to the live plan.
   const simPlan =
     active.simbriefPlan ??
     (active.simbriefUsed && planMatchesRoute(simbrief.plan, route) ? simbrief.plan : null);
   const preview = previewState.landing;
   const supported = telemetry?.supported ?? false;
-  const manualMode = !connected && manualOpen;
   const canDivert = !connected && !active.diversion && Boolean(active.alternateIata) && active.alternateIata !== active.destination;
   const windText = active.arrivalWind && active.arrivalWind.speedKt !== null
     ? `${active.arrivalWind.direction !== null ? `${String(active.arrivalWind.direction).padStart(3, '0')}° at ` : ''}${active.arrivalWind.speedKt} kt${active.arrivalWind.gustKt ? ` G ${active.arrivalWind.gustKt} kt` : ''}`
     : null;
   const session = telemetry?.session && telemetry.session.flightId === active.id ? telemetry.session : null;
+  // Manual entry stays unverified. It is also available when automatic verification fails.
+  const manualMode = (!connected || session?.state === 'failed') && manualOpen;
   const live = connected ? (telemetry?.live ?? null) : null;
   const telemetryTitle = !session
     ? 'Starting telemetry'
@@ -516,6 +527,26 @@ export function ActiveFlightView({
                   <span>{timeCallout.text}</span>
                 </div>
               )}
+              {ratingModels.length > 0 && (
+                <p className="telemetry-note active-addons">
+                  <Info size={13} /> Recognized MSFS add-ons for {aircraft.ratingId.toUpperCase()}:{' '}
+                  {ratingModels
+                    .map(
+                      (model) =>
+                        `${model.name} (${
+                          model.source === 'freeware'
+                            ? 'freeware'
+                            : model.source === 'payware'
+                              ? 'payware'
+                              : model.source === 'included'
+                                ? 'included'
+                                : 'MSFS add-on'
+                        })`,
+                    )
+                    .join(', ')}
+                  . Freeware aircraft are valid for this type rating.
+                </p>
+              )}
             </section>
 
             <section className="card card--pad active-card">
@@ -630,7 +661,7 @@ export function ActiveFlightView({
         </div>
 
         <aside className="active-side">
-          {connected && (
+          {connected && !manualMode && (
             <section className="card pirep-card telemetry-card" aria-live="polite">
               <div className="pirep-card__head">
                 <div>
@@ -661,7 +692,35 @@ export function ActiveFlightView({
                     </div>
                   )}
 
+                  {telemetry?.simAircraftTitle && (
+                    <p className="telemetry-note telemetry-aircraft">
+                      <Info size={13} /> MSFS aircraft: <strong>{telemetry.simAircraftTitle}</strong>
+                      {simAircraftMatch
+                        ? ` · recognized as ${simAircraftMatch.ratingName} (${simAircraftMatch.model.name}, ${
+                            simAircraftMatch.model.source === 'freeware'
+                              ? 'freeware'
+                              : simAircraftMatch.model.source === 'payware'
+                                ? 'payware'
+                                : simAircraftMatch.model.source === 'included'
+                                  ? 'included'
+                                  : 'MSFS add-on'
+                          }).`
+                        : ' · not in the recognized add-on list.'}
+                    </p>
+                  )}
+
                   <ul className="telemetry-checks">
+                    <li className={session?.aircraftTitle ? 'is-done' : 'is-current'}>
+                      {session?.aircraftTitle ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
+                      <span>
+                        <strong>Aircraft check at takeoff</strong>
+                        <small>
+                          {session?.aircraftTitle
+                            ? `${session.aircraftTitle} matches the ${TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId} rating.`
+                            : `MSFS must report a ${TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId} aircraft at takeoff.`}
+                        </small>
+                      </span>
+                    </li>
                     <li className={session?.takeoffAt ? 'is-done' : 'is-current'}>
                       {session?.takeoffAt ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
                       <span>
@@ -715,9 +774,19 @@ export function ActiveFlightView({
               )}
 
               {session?.state === 'failed' && (
-                <button type="button" className="btn btn--ink btn--block" onClick={() => void onRestartTelemetry()}>
-                  <RefreshCw size={15} /> Restart tracking
-                </button>
+                <>
+                  <button type="button" className="btn btn--ink btn--block" onClick={() => void onRestartTelemetry()}>
+                    <RefreshCw size={15} /> Restart tracking
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--block"
+                    style={{ marginTop: 8 }}
+                    onClick={() => setManualOpen(true)}
+                  >
+                    <Flag size={15} /> Enter PIREP manually (unverified)
+                  </button>
+                </>
               )}
             </section>
           )}
@@ -774,15 +843,16 @@ export function ActiveFlightView({
             </section>
           )}
 
-          {!connected && manualMode && (
+          {manualMode && (
           <form className="card pirep-card" onSubmit={handleSubmit} noValidate>
             <div className="pirep-card__head">
               <div>
                 <div className="eyebrow"><span className="eyebrow__tick" /> Manual landing report</div>
                 <h2 className="pirep-card__title">File manually</h2>
                 <p className="pirep-card__sub">
-                  MSFS telemetry is offline. Enter the numbers from your landing; every metric is weighted into one score
-                  out of 100.
+                  {connected
+                    ? 'Aircraft verification failed, so automatic filing is blocked. Enter the numbers from your landing; this PIREP is saved as unverified.'
+                    : 'MSFS telemetry is offline. Enter the numbers from your landing; every metric is weighted into one score out of 100.'}
                 </p>
               </div>
               <span className="pirep-card__vref">
@@ -794,8 +864,11 @@ export function ActiveFlightView({
             <div className="callout callout--warn" role="status">
               <AlertTriangle size={15} />
               <span>
-                MSFS telemetry is not connected. This PIREP is saved as <strong>unverified</strong>: base sector pay only, no
-                landing bonus, and the landing does not count toward your landing average or rank landing requirement.
+                {connected
+                  ? 'Aircraft verification failed. This PIREP is saved as '
+                  : 'MSFS telemetry is not connected. This PIREP is saved as '}
+                <strong>unverified</strong>: base sector pay only, no landing bonus, and the landing does not count toward
+                your landing average or rank landing requirement.
                 {windText && <> Arrival wind from dispatch: {windText}{active.flightCategory ? ` · ${active.flightCategory}` : ''}.</>}
               </span>
             </div>

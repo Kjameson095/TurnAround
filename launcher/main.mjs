@@ -1,7 +1,8 @@
 // TurnAround launcher and auto-updater.
 //
 // One executable has two roles:
-//   1. Launcher: installs releases from GitHub, starts the local server and applies updates.
+//   1. Launcher: installs releases from GitHub, installs itself locally with Desktop and
+//      Start Menu shortcuts, starts the local server and applies updates.
 //   2. Server: when started by the launcher with TURNAROUND_SERVER_MODE=1, it imports the
 //      installed app's server.mjs using the same bundled Node runtime.
 //
@@ -138,6 +139,7 @@ function createConfig() {
       ? Math.max(250, updateInterval)
       : DEFAULT_UPDATE_INTERVAL_MS,
     noBrowser: env.TURNAROUND_NO_BROWSER === '1',
+    noShortcut: env.TURNAROUND_NO_SHORTCUT === '1',
     noPause: env.TURNAROUND_NO_PAUSE === '1' || !process.stdin.isTTY,
     startedAt: new Date().toISOString(),
   };
@@ -420,8 +422,51 @@ function appUrl(ctx) {
   return `http://localhost:${ctx.port}`;
 }
 
+function findEdge() {
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const candidates = [
+    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    localAppData && path.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+  ].filter(Boolean);
+  return candidates.find((candidate) => {
+    try {
+      return fs.existsSync(candidate);
+    } catch {
+      return false;
+    }
+  }) || null;
+}
+
 function openBrowser(ctx, url) {
   if (ctx.cfg.noBrowser) return;
+  const warn = () => ctx.logger.warn(`Could not open the TurnAround window automatically. Open ${url} yourself.`);
+  if (IS_WINDOWS) {
+    // Prefer an Edge app window: no tabs or address bar, so TurnAround runs like a desktop app.
+    const edge = findEdge();
+    if (edge) {
+      try {
+        const child = spawn(edge, [`--app=${url}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,900'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+        });
+        child.on('error', () => {
+          try {
+            const fallback = spawn('cmd.exe', ['/d', '/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
+            fallback.on('error', warn);
+            fallback.unref();
+          } catch {
+            warn();
+          }
+        });
+        child.unref();
+        return;
+      } catch {
+        // Fall back to the default browser below.
+      }
+    }
+  }
   let command;
   let args;
   if (IS_WINDOWS) {
@@ -436,13 +481,165 @@ function openBrowser(ctx, url) {
   }
   try {
     const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
-    child.on('error', () => {
-      ctx.logger.warn(`Could not open your browser automatically. Open ${url} yourself.`);
-    });
+    child.on('error', warn);
     child.unref();
   } catch {
-    ctx.logger.warn(`Could not open your browser automatically. Open ${url} yourself.`);
+    warn();
   }
+}
+
+// ───────────────────────────── Local install and shortcuts ─────────────────────────────
+
+function quoteWindowsArg(value) {
+  return `"${String(value).replace(/"/g, '\\"')}"`;
+}
+
+function quoteDesktopArg(value) {
+  return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/`/g, '\\`').replace(/\$/g, '\\$')}"`;
+}
+
+/** Copy the launcher executable into the local install folder so shortcuts keep working. */
+function ensureLocalLauncher(ctx) {
+  if (!isSea()) {
+    return { target: process.execPath, args: [path.resolve(process.argv[1])], installed: false };
+  }
+  const target = path.join(ctx.cfg.home, IS_WINDOWS ? 'TurnAround.exe' : 'TurnAround');
+  const source = process.execPath;
+  if (path.resolve(source) === path.resolve(target)) {
+    return { target, args: [], installed: false };
+  }
+  try {
+    fs.mkdirSync(ctx.cfg.home, { recursive: true });
+    const temp = `${target}.installing-${process.pid}`;
+    fs.copyFileSync(source, temp);
+    if (!IS_WINDOWS) fs.chmodSync(temp, 0o755);
+    try {
+      fs.renameSync(temp, target);
+    } catch {
+      fs.rmSync(target, { force: true });
+      fs.renameSync(temp, target);
+    }
+    return { target, args: [], installed: true };
+  } catch (error) {
+    ctx.logger.warn(`Could not copy the launcher to ${target}: ${error?.message || 'unknown error'}`);
+    return { target: source, args: [], installed: false };
+  }
+}
+
+function createWindowsShortcuts(ctx, launcher) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$desktop = if ($env:TA_DESKTOP_DIR) { $env:TA_DESKTOP_DIR } else { [Environment]::GetFolderPath('Desktop') }",
+    "$programs = if ($env:TA_START_MENU_DIR) { $env:TA_START_MENU_DIR } else { [Environment]::GetFolderPath('Programs') }",
+    'New-Item -ItemType Directory -Force -Path $desktop, $programs | Out-Null',
+    '$ws = New-Object -ComObject WScript.Shell',
+    'function Save-TurnAroundShortcut($file) {',
+    '  $s = $ws.CreateShortcut($file)',
+    '  $s.TargetPath = $env:TA_LAUNCHER_TARGET',
+    '  $s.Arguments = $env:TA_LAUNCHER_ARGS',
+    '  $s.WorkingDirectory = $env:TA_LAUNCHER_WORKDIR',
+    '  $s.IconLocation = $env:TA_LAUNCHER_ICON + ",0"',
+    "  $s.Description = 'TurnAround - Airline Career Companion'",
+    '  $s.Save()',
+    '}',
+    "Save-TurnAroundShortcut (Join-Path $desktop 'TurnAround.lnk')",
+    "Save-TurnAroundShortcut (Join-Path $programs 'TurnAround.lnk')",
+    "Write-Output (Join-Path $desktop 'TurnAround.lnk')",
+    "Write-Output (Join-Path $programs 'TurnAround.lnk')",
+  ].join('\r\n');
+  const env = {
+    ...process.env,
+    TA_LAUNCHER_TARGET: launcher.target,
+    TA_LAUNCHER_ARGS: launcher.args.map(quoteWindowsArg).join(' '),
+    TA_LAUNCHER_WORKDIR: ctx.cfg.home,
+    TA_LAUNCHER_ICON: launcher.target,
+  };
+  delete env.TA_DESKTOP_DIR;
+  delete env.TA_START_MENU_DIR;
+  if (process.env.TURNAROUND_DESKTOP_DIR) env.TA_DESKTOP_DIR = process.env.TURNAROUND_DESKTOP_DIR;
+  if (process.env.TURNAROUND_START_MENU_DIR) env.TA_START_MENU_DIR = process.env.TURNAROUND_START_MENU_DIR;
+  const result = spawnSync(
+    'powershell.exe',
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { env, encoding: 'utf8', windowsHide: true, timeout: 20_000 },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error((result.stderr || result.stdout || 'PowerShell could not create the shortcuts.').trim());
+  }
+  return result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function localLinuxIcon(ctx) {
+  const source = ctx.appDir ? path.join(ctx.appDir, 'dist', 'logo.svg') : '';
+  if (!source || !fs.existsSync(source)) return '';
+  try {
+    // Keep the icon outside version folders so updates and pruning cannot remove it.
+    const target = path.join(ctx.cfg.home, 'turnaround.svg');
+    fs.mkdirSync(ctx.cfg.home, { recursive: true });
+    fs.copyFileSync(source, target);
+    return target;
+  } catch (error) {
+    ctx.logger.warn(`Could not copy the TurnAround icon: ${error?.message || 'unknown error'}`);
+    return '';
+  }
+}
+
+function createLinuxShortcuts(ctx, launcher) {
+  const homeDir = os.homedir();
+  const dataHome = process.env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share');
+  const appsDir = process.env.TURNAROUND_APPS_DIR || path.join(dataHome, 'applications');
+  const desktopOverride = process.env.TURNAROUND_DESKTOP_DIR;
+  const desktopDir = desktopOverride || path.join(homeDir, 'Desktop');
+  const icon = localLinuxIcon(ctx) || 'applications-games';
+  const exec = [launcher.target, ...launcher.args].map(quoteDesktopArg).join(' ');
+  const entry = [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Version=1.0',
+    'Name=TurnAround',
+    'Comment=Airline career companion for Microsoft Flight Simulator',
+    `Exec=${exec}`,
+    `Icon=${icon}`,
+    'Terminal=false',
+    'Categories=Game;Simulation;',
+    'StartupNotify=true',
+    '',
+  ].join('\n');
+  const created = [];
+  fs.mkdirSync(appsDir, { recursive: true });
+  const appFile = path.join(appsDir, 'turnaround.desktop');
+  fs.writeFileSync(appFile, entry, { mode: 0o644 });
+  fs.chmodSync(appFile, 0o644);
+  created.push(appFile);
+  if (desktopOverride || fs.existsSync(desktopDir)) {
+    fs.mkdirSync(desktopDir, { recursive: true });
+    const desktopFile = path.join(desktopDir, 'TurnAround.desktop');
+    fs.writeFileSync(desktopFile, entry, { mode: 0o755 });
+    fs.chmodSync(desktopFile, 0o755);
+    created.push(desktopFile);
+  }
+  return created;
+}
+
+/** Install the launcher locally once and add Desktop and app menu shortcuts. */
+function installLocalShortcuts(ctx, { force = false } = {}) {
+  const markerFile = path.join(ctx.cfg.home, 'shortcuts.json');
+  if (!force && ctx.cfg.noShortcut) return null;
+  if (!force && fs.existsSync(markerFile)) return null;
+  if (!IS_WINDOWS && process.platform !== 'linux') {
+    ctx.logger.warn('Desktop shortcuts are supported on Windows and Linux only.');
+    return null;
+  }
+  const launcher = ensureLocalLauncher(ctx);
+  const shortcuts = IS_WINDOWS ? createWindowsShortcuts(ctx, launcher) : createLinuxShortcuts(ctx, launcher);
+  if (launcher.installed) ctx.logger.info(`Installed TurnAround launcher at ${launcher.target}`);
+  ctx.logger.info(`Local install shortcuts: ${shortcuts.join(', ')}`);
+  writeJson(markerFile, { installedAt: new Date().toISOString(), launcher: launcher.target, shortcuts });
+  return { launcher, shortcuts };
 }
 
 // ───────────────────────────── GitHub releases ─────────────────────────────
@@ -1299,7 +1496,7 @@ async function cleanupStaleServer(ctx) {
 }
 
 async function attachToRunning(ctx) {
-  ctx.logger.info('TurnAround is already running. Opening it in your browser...');
+  ctx.logger.info('TurnAround is already running. Opening its app window...');
   const deadline = Date.now() + 30_000;
   let lastPort = null;
   while (Date.now() < deadline) {
@@ -1375,6 +1572,12 @@ async function runOwned(ctx) {
     started = true;
   }
 
+  try {
+    installLocalShortcuts(ctx);
+  } catch (error) {
+    ctx.logger.warn(`Could not add Desktop shortcuts: ${error?.message || 'unknown error'}`);
+  }
+
   ctx.logger.info(`TurnAround ${ctx.current.tag} is running at ${appUrl(ctx)}`);
   openBrowser(ctx, appUrl(ctx));
   ctx.logger.info('Keep this window open while you fly. Closing it stops TurnAround.');
@@ -1404,16 +1607,18 @@ function printHelp() {
       'Starts TurnAround, installs the latest GitHub release and applies updates automatically.',
       '',
       'Usage:',
-      '  TurnAround.exe            Start TurnAround and check for updates',
-      '  TurnAround.exe --version  Show the launcher version',
-      '  TurnAround.exe --help     Show this help',
+      '  TurnAround.exe                     Start TurnAround and check for updates',
+      '  TurnAround.exe --install-shortcut  Add Desktop and Start Menu shortcuts again',
+      '  TurnAround.exe --version           Show the launcher version',
+      '  TurnAround.exe --help              Show this help',
       '',
       'Environment:',
       `  TURNAROUND_REPO             GitHub repository (default: ${DEFAULT_REPO})`,
       '  TURNAROUND_HOME             Install folder (default: local app data folder)',
       '  TURNAROUND_PORT             Local port (default: 3000)',
       '  TURNAROUND_GITHUB_TOKEN     Token for a private repository',
-      '  TURNAROUND_NO_BROWSER=1     Do not open the browser',
+      '  TURNAROUND_NO_BROWSER=1     Do not open the TurnAround window',
+      '  TURNAROUND_NO_SHORTCUT=1    Do not add Desktop or Start Menu shortcuts',
       '  TURNAROUND_UPDATE_INTERVAL_MS  Update check interval in milliseconds',
       '',
       'App files are kept in TURNAROUND_HOME. Your career is saved in TURNAROUND_HOME\\data.',
@@ -1446,6 +1651,25 @@ async function main() {
   }
 
   const cfg = createConfig();
+  if (args.includes('--install-shortcut')) {
+    fs.mkdirSync(cfg.home, { recursive: true });
+    const logger = createLogger(cfg.home);
+    const ctx = createContext(cfg, logger);
+    const state = loadInstalledState(ctx);
+    ctx.current = state;
+    ctx.appDir = state ? path.resolve(cfg.home, state.dir) : null;
+    try {
+      const result = installLocalShortcuts(ctx, { force: true });
+      if (!result) {
+        logger.error('Desktop shortcuts are not supported on this platform.');
+        process.exitCode = 1;
+      }
+    } catch (error) {
+      logger.error(`Could not create shortcuts: ${error?.message || String(error)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
   fs.mkdirSync(cfg.home, { recursive: true });
   const logger = createLogger(cfg.home);
   const ctx = createContext(cfg, logger);

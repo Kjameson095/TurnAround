@@ -7,12 +7,15 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
   simbriefUserId: '',
   defaultWeatherSource: 'auto',
   preferredDepartureTime: '14:00',
+  reservationReminderMinutes: 30,
+  reservationReminderNotify: false,
   sayIntentionsApiKey: '',
   sayIntentionsDevKey: '',
   ivaoApiKey: '',
 };
 
 const WEATHER_SOURCES: WeatherSourceId[] = ['auto', 'sayintentions', 'beyondatc', 'vatsim', 'ivao'];
+export const REMINDER_MINUTES_OPTIONS = [0, 15, 30, 60];
 const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function storageAvailable(): boolean {
@@ -85,6 +88,11 @@ export function loadSettings(): IntegrationSettings {
         typeof parsed.preferredDepartureTime === 'string' && LOCAL_TIME_PATTERN.test(parsed.preferredDepartureTime)
           ? parsed.preferredDepartureTime
           : DEFAULT_SETTINGS.preferredDepartureTime,
+      reservationReminderMinutes:
+        typeof parsed.reservationReminderMinutes === 'number' && REMINDER_MINUTES_OPTIONS.includes(parsed.reservationReminderMinutes)
+          ? parsed.reservationReminderMinutes
+          : DEFAULT_SETTINGS.reservationReminderMinutes,
+      reservationReminderNotify: parsed.reservationReminderNotify === true,
       sayIntentionsApiKey: typeof parsed.sayIntentionsApiKey === 'string' ? parsed.sayIntentionsApiKey : '',
       sayIntentionsDevKey: typeof parsed.sayIntentionsDevKey === 'string' ? parsed.sayIntentionsDevKey : '',
       ivaoApiKey: typeof parsed.ivaoApiKey === 'string' ? parsed.ivaoApiKey : '',
@@ -150,6 +158,13 @@ export function parseCareerBackup(text: string): CareerBackupFile {
             ...(typeof settings.preferredDepartureTime === 'string' && LOCAL_TIME_PATTERN.test(settings.preferredDepartureTime)
               ? { preferredDepartureTime: settings.preferredDepartureTime }
               : {}),
+            ...(typeof settings.reservationReminderMinutes === 'number' &&
+            REMINDER_MINUTES_OPTIONS.includes(settings.reservationReminderMinutes)
+              ? { reservationReminderMinutes: settings.reservationReminderMinutes }
+              : {}),
+            ...(typeof settings.reservationReminderNotify === 'boolean'
+              ? { reservationReminderNotify: settings.reservationReminderNotify }
+              : {}),
             ...(typeof settings.note === 'string' ? { note: settings.note } : {}),
           },
         }
@@ -170,6 +185,8 @@ export function downloadCareerBackup(backup: CareerBackupFile, settings: Integra
       simbriefUserId: settings.simbriefUserId,
       defaultWeatherSource: settings.defaultWeatherSource,
       preferredDepartureTime: settings.preferredDepartureTime,
+      reservationReminderMinutes: settings.reservationReminderMinutes,
+      reservationReminderNotify: settings.reservationReminderNotify,
       note: 'API keys are not included in backups. The telemetry signing key is included so verified PIREPs validate on a new PC; keep this file private.',
     },
   };

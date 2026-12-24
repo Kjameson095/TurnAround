@@ -1,11 +1,11 @@
-import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST } from '../src/lib/career';
+import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds } from '../src/lib/career';
 import { ALL_ROUTES, AIRLINE_ROUTES, getRoute } from '../src/data/networks';
-import { AIRLINES, getAirline } from '../src/data/airlines';
+import { AIRLINES, airlineRatingIds, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
 import { RANKS } from '../src/data/ranks';
 import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents, logbookTotals } from '../src/lib/aviation';
 import { buildRoster, rosterWeekStart } from '../src/lib/roster';
-import { buildTimetable, localDateAt, localTimeAt, nextTimetableDeparture, plannedDepartureUtcFor, zonedDateTimeToUtc } from '../src/lib/timetable';
+import { buildTimetable, localDateAt, localTimeAt, nextTimetableDeparture, plannedDepartureUtcFor, reservationMinutesUntil, zonedDateTimeToUtc } from '../src/lib/timetable';
 import { getRank } from '../src/lib/career';
 import * as serverRules from '../server/career-rules.mjs';
 import type { TelemetryVerification } from '../src/types';
@@ -26,11 +26,295 @@ console.log('CADET', s.pilot.balance, s.pilot.rankIndex, s.pilot.ratingIds);
 console.log('elig before rating', ratingEligibility(s, 'a320'));
 s = completeTypeRating(s, 'a320').state;
 console.log('after a320', s.pilot.balance, s.pilot.ratingIds, s.pilot.rankIndex);
+const cadetChoices = getApplicationChoices(s);
+const easyjetChoice = cadetChoices.find((choice) => choice.airline.id === 'easyjet');
+if (!easyjetChoice || easyjetChoice.chance !== 25) {
+  throw new Error('A rated cadet should see easyJet at medium acceptance (25%).');
+}
+if (getOffers(s).length !== 0) throw new Error('A new free agent should not see offers before applying.');
+s = applyToAirlines(s, ['easyjet'], () => 0).state;
 const cadetOffers = getOffers(s);
 console.log('cadet offers', cadetOffers.length, cadetOffers.filter(o=>o.eligible).slice(0,5).map(o=>`${o.airlineId}:${o.tier}:${o.aircraftCode}`).join(', '));
 const accepted = acceptOffer(s, cadetOffers.find(o=>o.eligible)!.airlineId);
 s = accepted.state;
-console.log('hired at', s.pilot.employerId, 'balance', s.pilot.balance, 'bonus', accepted.offer.signingBonus);
+console.log('hired at', s.pilot.employerId, 'base', accepted.baseAward.baseIata, 'balance', s.pilot.balance, 'bonus', accepted.offer.signingBonus);
+if (!s.pilot.baseIata || s.pilot.baseHistory?.length !== 1 || s.pilot.baseHistory[0].kind !== 'hire') {
+  throw new Error('Accepting an offer did not record the hired base.');
+}
+
+// Base preferences: new hires get the lowest-demand choice, senior pilots hold a popular base.
+{
+  const jetblue = getAirline('jetblue')!;
+  if (baseDemandFor(jetblue, 'JFK') !== 'high' || baseSeniorityRequirement(jetblue, 'JFK') <= baseSeniorityRequirement(jetblue, 'FLL')) {
+    throw new Error('Popular base demand is not higher than a standard base.');
+  }
+  const now = Date.parse('2026-12-23T12:00:00.000Z');
+  const newHire = { ...s.pilot, hiredAt: '2026-12-23T12:00:00.000Z', hours: 0, rankIndex: 0 };
+  if (seniorityPoints(newHire, now) !== 0) throw new Error('A new hire should start with zero seniority points.');
+  const junior = awardBase(jetblue, newHire, ['JFK', 'BOS', 'FLL'], now);
+  if (junior.baseIata !== 'FLL' || junior.preferenceRank !== 3 || !junior.juniorAssignment) {
+    throw new Error(`New hire should get the least popular choice (FLL), got ${junior.baseIata}.`);
+  }
+  const senior = { ...newHire, hiredAt: '2024-01-01T00:00:00.000Z', hours: 500, rankIndex: 4 };
+  const firstChoice = awardBase(jetblue, senior, ['JFK', 'BOS', 'FLL'], now);
+  if (firstChoice.baseIata !== 'JFK' || firstChoice.preferenceRank !== 1 || firstChoice.juniorAssignment) {
+    throw new Error(`Senior pilot should hold JFK, got ${firstChoice.baseIata}.`);
+  }
+  try {
+    awardBase(jetblue, newHire, ['JFK', 'JFK', 'FLL'], now);
+    throw new Error('Duplicate base preferences were accepted.');
+  } catch (error) {
+    if (!/different base/i.test(String(error?.message))) throw error;
+  }
+  try {
+    awardBase(jetblue, newHire, ['LHR', 'BOS', 'FLL'], now);
+    throw new Error('A non-hub base was accepted.');
+  } catch (error) {
+    if (!/not a base/i.test(String(error?.message))) throw error;
+  }
+  const singleBaseAirline = getAirline('emirates')!;
+  const singleAward = awardBase(singleBaseAirline, newHire, [singleBaseAirline.hubs[0]], now);
+  if (singleAward.baseIata !== singleBaseAirline.hubs[0] || singleAward.juniorAssignment) {
+    throw new Error('A single-base airline should assign its only base without a junior assignment.');
+  }
+  if (/junior/i.test(singleAward.message)) throw new Error('Single-base award message mentions a junior assignment.');
+}
+
+// Base transfers need seniority for popular bases.
+{
+  let baseCareer = createCareer({ name: 'Base Transfer', focus: 'passenger', path: 'cadet' });
+  baseCareer = completeTypeRating(baseCareer, 'a320').state;
+  baseCareer = applyToAirlines(baseCareer, ['easyjet'], () => 0).state;
+  const offer = getOffers(baseCareer).find((item) => item.airlineId === 'easyjet' && item.eligible);
+  if (!offer) throw new Error('Expected an eligible easyJet offer after the A320 rating.');
+  const signed = acceptOffer(baseCareer, 'easyjet', ['LGW', 'MAN', 'BRS']);
+  baseCareer = signed.state;
+  if (baseCareer.pilot.baseIata !== 'MAN' || signed.baseAward.preferenceRank !== 2 || signed.baseAward.juniorAssignment) {
+    throw new Error(`Expected MAN as the second choice for a new hire, got ${baseCareer.pilot.baseIata}.`);
+  }
+  try {
+    requestBaseTransfer(baseCareer, 'LGW');
+    throw new Error('A new hire transferred to a high-demand base without seniority.');
+  } catch (error) {
+    if (!/seniority points/i.test(String(error?.message))) throw error;
+  }
+  const seniorCareer = structuredClone(baseCareer);
+  seniorCareer.pilot.hiredAt = '2024-01-01T00:00:00.000Z';
+  seniorCareer.pilot.hours = 500;
+  const transferred = requestBaseTransfer(seniorCareer, 'LGW', Date.parse('2026-12-23T12:00:00.000Z'));
+  if (transferred.state.pilot.baseIata !== 'LGW' || transferred.fromBaseIata !== 'MAN') {
+    throw new Error('Senior pilot base transfer did not move to LGW.');
+  }
+  if (transferred.state.pilot.baseHistory?.at(-1)?.kind !== 'transfer') {
+    throw new Error('Base transfer was not recorded in base history.');
+  }
+  console.log('base transfer', transferred.message, 'seniority', transferred.seniority);
+}
+
+// Performance-based offers: regionals, smaller carriers, and legacy fast-track.
+{
+  const regionalPoor = createCareer({ name: 'Regional Offers', focus: 'passenger', path: 'regional', starterAirlineId: 'skywest' });
+  const poorPerformance = pilotPerformance(regionalPoor.pilot);
+  if (poorPerformance.tier !== 'developing') throw new Error(`Expected developing performance for a new regional pilot, got ${poorPerformance.score}.`);
+  const regionalOffers = getOffers(regionalPoor);
+  if (!regionalOffers.some((item) => item.airlineId !== 'skywest' && item.tier === 'regional' && item.eligible)) {
+    throw new Error('A developing regional pilot should receive lateral regional offers.');
+  }
+  const poorCadet = createCareer({ name: 'Small Carrier', focus: 'passenger', path: 'cadet' });
+  const ratedCadet = completeTypeRating(poorCadet, 'a320').state;
+  const cadetChoices = getApplicationChoices(ratedCadet);
+  const jetblueChoice = cadetChoices.find((choice) => choice.airline.id === 'jetblue');
+  if (!jetblueChoice || jetblueChoice.band !== 'low' || jetblueChoice.chance !== 0) {
+    throw new Error('A low-performance pilot should see top LCC JetBlue at low acceptance (0%).');
+  }
+  const easyjetChoice = cadetChoices.find((choice) => choice.airline.id === 'easyjet');
+  if (!easyjetChoice || easyjetChoice.chance !== 25) {
+    throw new Error('A low-performance pilot should still see easyJet at medium acceptance (25%).');
+  }
+  const declined = applyToAirlines(ratedCadet, ['jetblue', 'easyjet'], () => 0.99);
+  if (declined.results.some((entry) => entry.accepted)) throw new Error('A 0% and 25% airline should both decline at roll 0.99.');
+  if (getOffers(declined.state).length !== 0) throw new Error('Declined applications should not create offers.');
+  const afterDenial = getApplicationChoices(declined.state);
+  if (afterDenial.some((choice) => choice.airline.id === 'jetblue' || choice.airline.id === 'easyjet')) {
+    throw new Error('Declined airlines should not be open for a second application.');
+  }
+  const euroOnly = updatePreferredRegions(ratedCadet, ['Europe']);
+  const euroChoices = getApplicationChoices(euroOnly);
+  if (euroChoices.length === 0 || !euroChoices.every((choice) => choice.airline.region === 'Europe')) {
+    throw new Error('Preferred region filter did not limit application choices to Europe.');
+  }
+  const outsideEurope = getApplicationChoices(euroOnly, { includeOutsideRegion: true });
+  if (!outsideEurope.some((choice) => choice.airline.region !== 'Europe')) {
+    throw new Error('Relocation choices should include airlines outside the preferred region.');
+  }
+  if (!euroChoices.some((choice) => choice.airline.id === 'easyjet')) {
+    throw new Error('Europe choices should include easyJet for an A320 pilot.');
+  }
+
+  const now = new Date().toISOString();
+  const regionalBase = createCareer({ name: 'Legacy Track', focus: 'passenger', path: 'cadet' });
+  const strongPilot = structuredClone(regionalBase);
+  strongPilot.pilot.employerId = 'skywest';
+  strongPilot.pilot.hiredAt = '2025-01-01T00:00:00.000Z';
+  strongPilot.pilot.rankIndex = 3;
+  strongPilot.pilot.hours = 150;
+  strongPilot.pilot.flights = 40;
+  strongPilot.pilot.ratingIds = ['a320', 'b737'];
+  strongPilot.pilot.landingCount = 10;
+  strongPilot.pilot.landingSum = 900;
+  const high = pilotPerformance(strongPilot.pilot);
+  if (high.tier !== 'elite') throw new Error(`Expected elite performance, got ${high.score} (${high.tier}).`);
+  if (majorOfferThresholds(high).rankIndex !== 3 || majorOfferThresholds(high).hours !== 110) {
+    throw new Error('Elite performance should lower the legacy carrier rank and hour thresholds.');
+  }
+  const legacyOffers = getOffers(strongPilot).filter((item) => item.tier === 'major');
+  if (!legacyOffers.some((item) => item.eligible)) {
+    throw new Error('A high-performing Senior First Officer should get an earlier legacy carrier offer.');
+  }
+  const partnerPilot = structuredClone(strongPilot);
+  partnerPilot.pilot.landingSum = 700;
+  const partnerPerformance = pilotPerformance(partnerPilot.pilot);
+  if (partnerPerformance.tier !== 'strong') throw new Error(`Expected strong performance for partner fast-track, got ${partnerPerformance.score} (${partnerPerformance.tier}).`);
+  const partnerOffers = getOffers(partnerPilot).filter((item) => item.tier === 'major');
+  const deltaOffer = partnerOffers.find((item) => item.airlineId === 'delta');
+  if (!deltaOffer || !deltaOffer.fastTrack) {
+    throw new Error('A strong SkyWest pilot should get a partner fast-track First Officer offer at Delta.');
+  }
+  if (deltaOffer.requirements[1].label !== 'First Officer rank (partner fast-track)' || deltaOffer.requirements[2].label !== '90+ flight hours') {
+    throw new Error(`Partner fast-track thresholds are wrong: ${deltaOffer.requirements.map((r) => r.label).join(' | ')}`);
+  }
+  if (!deltaOffer.eligible) throw new Error('Strong partner fast-track offer should be ready to sign.');
+  const lufthansaOffer = partnerOffers.find((item) => item.airlineId === 'lufthansa');
+  if (!lufthansaOffer || lufthansaOffer.fastTrack) {
+    throw new Error('A non-partner legacy carrier should not get the partner fast-track.');
+  }
+  const partnerThresholds = majorOfferThresholds(high, true);
+  if (partnerThresholds.rankIndex !== 2 || partnerThresholds.hours !== 66) {
+    throw new Error('Elite partner fast-track should be First Officer at 66 hours.');
+  }
+  const weakPilot = structuredClone(strongPilot);
+  weakPilot.pilot.rankIndex = 2;
+  weakPilot.pilot.hours = 120;
+  weakPilot.pilot.ratingIds = ['a320'];
+  weakPilot.pilot.landingCount = 10;
+  weakPilot.pilot.landingSum = 550;
+  const weak = pilotPerformance(weakPilot.pilot);
+  if (weak.tier !== 'developing') throw new Error(`Expected developing performance for a weak pilot, got ${weak.score} (${weak.tier}).`);
+  if (getOffers(weakPilot).some((item) => item.tier === 'major' && item.eligible)) {
+    throw new Error('A weak pilot should not get an early legacy carrier offer.');
+  }
+  console.log('performance offers', { high: high.score, highTier: high.tier, weak: weak.score, weakTier: weak.tier, regionalLateral: regionalOffers.filter((item) => item.tier === 'regional' && item.eligible && item.airlineId !== 'skywest').length });
+  void now;
+}
+
+// Regional fast-start: top choices, LCC chance and denied-all fallback.
+{
+  const hiredEnvoy = createCareer(
+    { name: 'Choice Hire', focus: 'passenger', path: 'regional', starterAirlineIds: ['skywest', 'republic', 'envoy'], preferredRegions: ['North America'] },
+    { roll: () => 0.99 },
+  );
+  if (hiredEnvoy.pilot.employerId !== 'envoy' || hiredEnvoy.pilot.rankIndex !== 2 || hiredEnvoy.pilot.applications?.[2]?.status !== 'hired') {
+    throw new Error(`Expected auto-placement at high-acceptance Envoy, got ${hiredEnvoy.pilot.employerId}.`);
+  }
+  if (hiredEnvoy.pilot.applications?.filter((entry) => entry.status === 'denied').length !== 2) {
+    throw new Error('Declined top choices were not recorded as denied.');
+  }
+  if (hiredEnvoy.pilot.preferredRegions?.[0] !== 'North America') throw new Error('Preferred region was not saved.');
+  serverRules.validateCareerEconomics(hiredEnvoy, (message: string) => {
+    throw new Error(`Fast-start hire failed server economics checks: ${message}`);
+  });
+
+  const lccHigh = createCareer(
+    { name: 'High LCC', focus: 'passenger', path: 'regional', starterAirlineIds: ['flydubai'], preferredRegions: ['Middle East'] },
+    { roll: () => 0.99 },
+  );
+  if (lccHigh.pilot.employerId !== 'flydubai' || getAirline(lccHigh.pilot.employerId)?.tier !== 'lcc') {
+    throw new Error('A high-acceptance low-cost choice should auto-place the pilot at the LCC.');
+  }
+  const firstChoiceHired = createCareer(
+    { name: 'First Choice', focus: 'passenger', path: 'regional', starterAirlineIds: ['breeze', 'jetblue'], preferredRegions: ['North America'] },
+    { roll: () => 0.99 },
+  );
+  if (firstChoiceHired.pilot.employerId !== 'breeze' || firstChoiceHired.pilot.applications?.length !== 1) {
+    throw new Error('Fast-start placement should stop after the first choice that hires the pilot.');
+  }
+  const lccMedium = createCareer(
+    { name: 'Medium LCC', focus: 'passenger', path: 'regional', starterAirlineIds: ['easyjet'], preferredRegions: ['Europe'] },
+    { roll: () => 0 },
+  );
+  if (lccMedium.pilot.employerId !== 'easyjet') throw new Error('A medium LCC choice should accept at roll 0.');
+  const lccDenied = createCareer(
+    { name: 'Denied LCC', focus: 'passenger', path: 'regional', starterAirlineIds: ['easyjet'], preferredRegions: ['Europe'] },
+    { roll: () => 0.99 },
+  );
+  if (lccDenied.pilot.employerId !== null) throw new Error('A medium LCC choice should decline at roll 0.99.');
+
+  const deniedStart = createCareer(
+    { name: 'Denied Start', focus: 'passenger', path: 'regional', starterAirlineIds: ['skywest', 'republic', 'horizon'], preferredRegions: ['North America'] },
+    { roll: () => 0.99 },
+  );
+  if (deniedStart.pilot.employerId !== null || deniedStart.pilot.baseIata !== '') {
+    throw new Error('A pilot declined by all top choices should start as a free agent.');
+  }
+  if (!deniedStart.pilot.applications || deniedStart.pilot.applications.length !== 3 || deniedStart.pilot.applications.some((entry) => entry.status !== 'denied')) {
+    throw new Error('All declined fast-start applications should be recorded as denied.');
+  }
+  if (!deniedStart.ledger[0]?.description.startsWith('First officer joining advance — ')) {
+    throw new Error('Denied fast-start pilot should keep the joining advance ledger entry.');
+  }
+  const fallbackChoices = getApplicationChoices(deniedStart);
+  if (fallbackChoices.some((choice) => ['skywest', 'republic', 'horizon'].includes(choice.airline.id))) {
+    throw new Error('Denied airlines should be excluded from the next application round.');
+  }
+  const envoyChoice = fallbackChoices.find((choice) => choice.airline.id === 'envoy');
+  if (!envoyChoice || envoyChoice.chance !== 100) throw new Error('Envoy should be open at 100% after all top choices decline.');
+  const fallbackApply = applyToAirlines(deniedStart, ['envoy']);
+  const fallbackOffers = getOffers(fallbackApply.state);
+  if (!fallbackOffers.some((offer) => offer.airlineId === 'envoy' && offer.eligible)) {
+    throw new Error('Accepted application should create an eligible Envoy offer.');
+  }
+  const savedRandom = Math.random;
+  Math.random = () => 0.999999;
+  const fallbackHire = acceptOffer(fallbackApply.state, 'envoy').state;
+  Math.random = savedRandom;
+  if (fallbackHire.pilot.employerId !== 'envoy' || fallbackHire.pilot.applications?.find((entry) => entry.airlineId === 'envoy')?.status !== 'hired') {
+    throw new Error('Accepting an application offer should always hire the pilot and mark the application hired.');
+  }
+  serverRules.validateCareerEconomics(fallbackHire, (message: string) => {
+    throw new Error(`Fallback hire failed server economics checks: ${message}`);
+  });
+
+  // Every entry rating has a sure next choice, so a free agent cannot run out of airlines.
+  for (const focus of ['passenger', 'cargo'] as const) {
+    const ratings = new Set(
+      AIRLINES.filter((airline) => airline.cargo === (focus === 'cargo') && (airline.tier === 'regional' || airline.tier === 'lcc'))
+        .flatMap((airline) => airlineRatingIds(airline)),
+    );
+    for (const ratingId of ratings) {
+      const freeAgent = createCareer({ name: 'Recovery', focus, path: 'cadet' });
+      freeAgent.pilot.ratingIds = [ratingId];
+      const choices = getApplicationChoices(freeAgent, { includeOutsideRegion: true });
+      if (!choices.some((choice) => choice.band === 'high')) {
+        throw new Error(`No high-acceptance entry airline is open for ${focus} rating ${ratingId}.`);
+      }
+    }
+  }
+  const a220FreeAgent = createCareer({ name: 'A220 Recovery', focus: 'passenger', path: 'cadet' });
+  a220FreeAgent.pilot.ratingIds = ['a220'];
+  const a220Denied = applyToAirlines(a220FreeAgent, ['jetblue'], () => 0.99).state;
+  const a220Choices = getApplicationChoices(a220Denied, { includeOutsideRegion: true });
+  if (!a220Choices.some((choice) => choice.airline.id === 'breeze' && choice.band === 'high')) {
+    throw new Error('An A220 pilot denied by JetBlue should still have high-acceptance Breeze open.');
+  }
+  const a320FreeAgent = createCareer({ name: 'A320 Recovery', focus: 'passenger', path: 'cadet' });
+  a320FreeAgent.pilot.ratingIds = ['a320'];
+  const a320Denied = applyToAirlines(a320FreeAgent, ['easyjet', 'indigo'], () => 0.99).state;
+  const a320Choices = getApplicationChoices(a320Denied, { includeOutsideRegion: true });
+  if (!a320Choices.some((choice) => choice.airline.id === 'airasia' && choice.band === 'high')) {
+    throw new Error('An A320 pilot denied by easyJet and IndiGo should still have high-acceptance AirAsia open.');
+  }
+  console.log('fast-start', { envoy: hiredEnvoy.pilot.employerId, lccHigh: lccHigh.pilot.employerId, lccMedium: lccMedium.pilot.employerId, deniedChoices: fallbackChoices.length, fallback: fallbackHire.pilot.employerId });
+}
 const routes = AIRLINE_ROUTES[s.pilot.employerId!];
 const flyable = routes.find(r => s.pilot.ratingIds.includes(AIRCRAFT[r.aircraftCode].ratingId) && r.distanceNm > 300)!;
 console.log('route', flyable.flightNo, flyable.origin, flyable.destination, flyable.aircraftCode, flyable.distanceNm, flyable.blockMinutes, flyable.cruiseAltFt);
@@ -88,6 +372,8 @@ const telemetry: TelemetryVerification = {
   destination: rr.destination,
   originIcao: 'ORIG',
   destinationIcao: 'DEST',
+  aircraftTitle: 'PMDG 737-800',
+  aircraftRatingId: 'b737',
   runway: { airport: rr.destination, icao: 'DEST', ident: '27L', heading: 270, lengthFt: 12000 },
   pathNm: rr.distanceNm + 5,
   directNm: rr.distanceNm,
@@ -145,6 +431,22 @@ try {
   metricMismatchThrew = true;
 }
 if (!metricMismatchThrew) throw new Error('Telemetry with edited landing metrics was not rejected.');
+let aircraftMismatchThrew = false;
+try {
+  const tf6 = startFlight(r, rr.id);
+  completeFlight(tf6, verifiedMetrics, '', { ...telemetry, aircraftTitle: 'FlyByWire A32NX', aircraftRatingId: 'a320' });
+} catch {
+  aircraftMismatchThrew = true;
+}
+if (!aircraftMismatchThrew) throw new Error('Verified telemetry for a different aircraft type was not rejected.');
+let unknownAircraftThrew = false;
+try {
+  const tf7 = startFlight(r, rr.id);
+  completeFlight(tf7, verifiedMetrics, '', { ...telemetry, aircraftTitle: 'Unknown Plane 123', aircraftRatingId: 'b737' });
+} catch {
+  unknownAircraftThrew = true;
+}
+if (!unknownAircraftThrew) throw new Error('Verified telemetry for an unknown aircraft was not rejected.');
 console.log('telemetry verification checks passed');
 
 // Verified PIREPs use the wind signed in the telemetry receipt, not the briefing wind.
@@ -305,6 +607,15 @@ console.log('telemetry verification checks passed');
   if (planned.reservation?.routeId !== rr.id || planned.reservation.plannedDepartureLocal !== '14:30') {
     throw new Error('Reservation was not stored.');
   }
+  const reminderNow = Date.parse('2026-12-25T12:00:00.000Z');
+  const minutesUntil = reservationMinutesUntil(rr, planned.reservation, reminderNow);
+  const minutesUntilLater = reservationMinutesUntil(rr, planned.reservation, reminderNow + 30 * 60000);
+  if (minutesUntil === null || minutesUntilLater === null || minutesUntil - minutesUntilLater !== 30) {
+    throw new Error('Reservation reminder countdown did not follow the planned departure time.');
+  }
+  if (reservationMinutesUntil(rr, { plannedDate: '2026-02-30', plannedDepartureLocal: '14:30' }, reminderNow) !== null) {
+    throw new Error('Reservation reminder accepted an invalid planned date.');
+  }
   // The reservation never blocks another date or time.
   let plannedFlight = startFlight(planned, rr.id, { plannedDate: '2026-12-23', plannedDepartureLocal: '09:15' });
   if (plannedFlight.activeFlight?.plannedDepartureLocal !== '09:15' || plannedFlight.activeFlight.plannedDate !== '2026-12-23') {
@@ -355,8 +666,14 @@ for (const rank of RANKS) {
 }
 for (const rating of TYPE_RATINGS) {
   const mirror = serverData.ratings.find((item: { id: string }) => item.id === rating.id);
-  if (!mirror || mirror.name !== rating.name || mirror.cost !== rating.cost) {
+  if (!mirror || mirror.name !== rating.name || mirror.cost !== rating.cost || JSON.stringify(mirror.simModels) !== JSON.stringify(rating.simModels)) {
     throw new Error(`Server rating data does not match ${rating.name}. Run npm run build:career-data.`);
+  }
+}
+for (const aircraft of Object.values(AIRCRAFT)) {
+  const mirror = serverData.aircraft[aircraft.code];
+  if (!mirror || mirror.ratingId !== aircraft.ratingId) {
+    throw new Error(`Server aircraft data does not match ${aircraft.code}. Run npm run build:career-data.`);
   }
 }
 for (const airline of AIRLINES) {

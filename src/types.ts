@@ -1,5 +1,6 @@
 export type CareerFocus = 'passenger' | 'cargo';
-export type CareerPath = 'cadet' | 'regional';
+export type CareerPath = 'cadet' | 'regional' | 'lcc' | 'cargo';
+export type StartPath = 'regional' | 'lcc' | 'cargo';
 export type AirlineTier = 'regional' | 'lcc' | 'major';
 export type WeatherSourceId = 'auto' | 'sayintentions' | 'beyondatc' | 'vatsim' | 'ivao';
 export type ViewId =
@@ -12,17 +13,30 @@ export type ViewId =
   | 'integrations'
   | 'active';
 
+export type SimAircraftSource = 'freeware' | 'payware' | 'included' | 'any';
+
+export interface SimAircraftModel {
+  name: string;
+  source: SimAircraftSource;
+  /** Lower-case phrases matched against the MSFS aircraft title. */
+  match: string[];
+}
+
 export interface TypeRating {
   id: string;
   name: string;
   short: string;
   cost: number;
   minRank: number;
+  /** Widebody types are not flown at regional airlines. */
+  widebody?: boolean;
   uses: CareerFocus[];
   covers: string[];
   description: string;
   durationWeeks: number;
   aircraftNote: string;
+  /** Payware, included and freeware MSFS aircraft recognised for this rating. */
+  simModels: SimAircraftModel[];
 }
 
 export interface Aircraft {
@@ -59,6 +73,29 @@ export interface Airline {
   tagline: string;
   description: string;
   payMultiplier: number;
+  /** Hiring acceptance band for entry-level applications. */
+  acceptance?: AcceptanceBand;
+  /** Legacy or major carriers that give this regional's strong performers a fast-track offer. */
+  fastTrack?: string[];
+}
+
+export type AcceptanceBand = 'high' | 'medium' | 'low';
+
+export interface AirlineApplication {
+  airlineId: string;
+  appliedAt: string;
+  band: AcceptanceBand;
+  status: 'offer' | 'denied' | 'hired';
+}
+
+export interface BaseAssignment {
+  baseIata: string;
+  at: string;
+  kind: 'hire' | 'transfer';
+  fromBaseIata?: string | null;
+  preferenceRank?: number;
+  juniorAssignment?: boolean;
+  demand?: BaseDemandLevel;
 }
 
 export interface RouteDef {
@@ -93,6 +130,8 @@ export interface Pilot {
   name: string;
   focus: CareerFocus;
   path: CareerPath;
+  /** Starting pathway for careers created with the regional, low-cost or cargo start flow. */
+  startPath?: StartPath;
   employerId: string | null;
   baseIata: string;
   rankIndex: number;
@@ -107,6 +146,9 @@ export interface Pilot {
   landingCount: number;
   createdAt: string;
   hiredAt: string | null;
+  baseHistory?: BaseAssignment[];
+  preferredRegions?: string[];
+  applications?: AirlineApplication[];
 }
 
 export type LedgerType =
@@ -322,6 +364,17 @@ export interface ActiveFlight {
   plannedDepartureLocal?: string | null;
 }
 
+export type BaseDemandLevel = 'high' | 'medium' | 'low';
+
+export type PerformanceTier = 'elite' | 'strong' | 'steady' | 'developing';
+
+export interface PilotPerformance {
+  score: number;
+  tier: PerformanceTier;
+  label: string;
+  note: string;
+}
+
 export interface CareerState {
   version: number;
   pilot: Pilot;
@@ -336,6 +389,8 @@ export interface IntegrationSettings {
   simbriefUserId: string;
   defaultWeatherSource: WeatherSourceId;
   preferredDepartureTime: string;
+  reservationReminderMinutes: number;
+  reservationReminderNotify: boolean;
   sayIntentionsApiKey: string;
   sayIntentionsDevKey: string;
   ivaoApiKey: string;
@@ -352,6 +407,8 @@ export interface CareerBackupFile {
     simbriefUserId?: string;
     defaultWeatherSource?: WeatherSourceId;
     preferredDepartureTime?: string;
+    reservationReminderMinutes?: number;
+    reservationReminderNotify?: boolean;
     note?: string;
   };
 }
@@ -515,6 +572,10 @@ export interface Offer {
   eligible: boolean;
   blockers: string[];
   requirements: { label: string; met: boolean; detail: string }[];
+  offerLabel?: string;
+  performance?: PilotPerformance;
+  baseOptions?: string[];
+  fastTrack?: boolean;
 }
 
 export interface TelemetryLive {
@@ -566,6 +627,10 @@ export interface TelemetryVerification {
   destination: string;
   originIcao: string;
   destinationIcao: string;
+  /** MSFS aircraft title captured at takeoff (signed in new receipts; absent on legacy receipts). */
+  aircraftTitle?: string;
+  /** Type rating matched from the takeoff aircraft title (signed in new receipts; absent on legacy receipts). */
+  aircraftRatingId?: string;
   runway: TelemetryRunway;
   pathNm: number;
   directNm: number;
@@ -586,6 +651,9 @@ export interface TelemetrySession {
   destination: string;
   startedAt: string;
   armedAt: string;
+  expectedRatingId?: string | null;
+  aircraftTitle?: string | null;
+  aircraftRatingId?: string | null;
   state: TelemetrySessionState;
   originSeen: boolean;
   takeoffAt: string | null;
@@ -610,6 +678,11 @@ export interface TelemetryTimeSync {
   simulatorTimeUtc: string;
   appliedAt: string | null;
   error: string | null;
+  /** Simulator UTC clock read back from SimConnect, if available. */
+  simulatorClockUtc?: string | null;
+  clockCheckedAt?: string | null;
+  /** True when the read-back clock matches the assigned time; false after the grace window. */
+  clockMatches?: boolean | null;
 }
 
 export interface TelemetryStatus {
@@ -623,6 +696,8 @@ export interface TelemetryStatus {
   live: TelemetryLive | null;
   session: TelemetrySession | null;
   timeSync?: TelemetryTimeSync | null;
+  /** Aircraft title reported by MSFS through SimConnect. */
+  simAircraftTitle?: string | null;
 }
 
 export interface TelemetryClaimResult {

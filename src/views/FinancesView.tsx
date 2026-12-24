@@ -12,7 +12,7 @@ import {
 import type { CareerState, LedgerEntry, LedgerType } from '../types';
 import { getAirline } from '../data/airlines';
 import { RANKS } from '../data/ranks';
-import { formatDate, formatMoney, formatSignedMoney } from '../lib/aviation';
+import { REGIONAL_PATHWAY_BONUS, formatDate, formatMoney, formatSignedMoney, pathwayPayMultiplier } from '../lib/aviation';
 import { claimMonthlySalary, getRank, nextSalaryAvailableAt } from '../lib/career';
 import { monthlySalaryFor } from '../lib/aviation';
 import { PageHeader } from '../components/ui';
@@ -55,7 +55,8 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
   const [salaryError, setSalaryError] = useState<string | null>(null);
   const nextSalaryAt = nextSalaryAvailableAt(career);
   const canClaimSalary = Boolean(airline) && (!nextSalaryAt || Date.now() >= Date.parse(nextSalaryAt) - 1000);
-  const salaryAmount = airline ? monthlySalaryFor(airline, rank) : 0;
+  const pathwayMultiplier = pathwayPayMultiplier(pilot);
+  const salaryAmount = airline ? monthlySalaryFor(airline, rank, pathwayMultiplier) : 0;
 
   function handleClaimSalary() {
     try {
@@ -144,6 +145,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
           <p className="fin-balance__sub">
             {rank.name}{airline ? ` · ${airline.name}` : ' · Free agent'} · x{rank.payMultiplier.toFixed(2)} rank multiplier
             {airline ? ` · x${airline.payMultiplier.toFixed(2)} airline multiplier` : ''}
+            {pathwayMultiplier > 1 ? ` · x${pathwayMultiplier.toFixed(2)} regional pathway bonus` : ''}
           </p>
           <div className="fin-balance__foot">
             <div>
@@ -293,7 +295,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
               <span className="rule-list__icon"><Wallet size={15} /></span>
               <div>
                 <strong>Per diem, payload &amp; salary</strong>
-                <p>Trip per diem pays $65/h at regionals, $85/h at low-cost carriers and $110/h at majors (cargo adds 10%). Carrying a fuller SimBrief load adds up to 8% of base pay. Claim a monthly salary once every 30 days while employed.</p>
+                <p>Trip per diem pays $65/h at regionals, $85/h at low-cost carriers and $110/h at majors (cargo adds 10%). Carrying a fuller SimBrief load adds up to 8% of base pay. Claim a monthly salary once every 30 days while employed. Pilots who started at a regional keep a +{Math.round(REGIONAL_PATHWAY_BONUS * 100)}% pathway bonus on sector pay and salary.</p>
               </div>
             </li>
             <li>
@@ -318,6 +320,13 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
               <strong>{airline ? `x${airline.payMultiplier.toFixed(2)}` : '—'}</strong>
               <small>{airline?.name ?? 'No employer yet'}</small>
             </div>
+            {pathwayMultiplier > 1 && (
+              <div>
+                <span>Regional pathway bonus</span>
+                <strong>x{pathwayMultiplier.toFixed(2)}</strong>
+                <small>+{Math.round(REGIONAL_PATHWAY_BONUS * 100)}% sector pay and salary</small>
+              </div>
+            )}
           </div>
           {averageSector ? (
             <div className="fin-averages">

@@ -1,7 +1,8 @@
-import type { Airline, CareerFocus } from '../types';
+import type { AcceptanceBand, Airline, CareerFocus } from '../types';
 import { AIRCRAFT, RATINGS_BY_ID } from './fleet';
+import { EXTRA_AIRLINES } from './airlines-extra';
 
-const airlineList: Airline[] = [
+const baseAirlineList: Airline[] = [
   // ───────────────────────────── Regional passenger ─────────────────────────────
   {
     id: 'skywest',
@@ -53,7 +54,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['SEA', 'PDX'],
-    fleet: ['E75L'],
+    fleet: ['E75L', 'DH8D'],
     starterAircraft: 'E75L',
     brand: '#007c89',
     accent: '#9be7df',
@@ -73,7 +74,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'CA',
     hubs: ['YYZ', 'YUL', 'YVR'],
-    fleet: ['CRJ9'],
+    fleet: ['CRJ9', 'DH8D'],
     starterAircraft: 'CRJ9',
     brand: '#c8102e',
     accent: '#f7d117',
@@ -93,7 +94,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'GB',
     hubs: ['GLA', 'EDI', 'ABZ', 'INV', 'SOU'],
-    fleet: ['AT72'],
+    fleet: ['AT42', 'AT72'],
     starterAircraft: 'AT72',
     brand: '#0f3d5c',
     accent: '#f4a261',
@@ -154,14 +155,14 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['BOI', 'GEG', 'PDX', 'COE'],
-    fleet: ['AT7F'],
+    fleet: ['AT4F', 'AT7F', 'C208', 'C408'],
     starterAircraft: 'AT7F',
     brand: '#a51c30',
     accent: '#f4a261',
     brandInk: '#ffffff',
     tagline: 'Feeder freight across the Pacific Northwest.',
     description:
-      'Idaho-based Empire Airlines flies ATR freighters on express feeder routes, keeping overnight parcels moving between mountain-west communities and major sorting hubs.',
+      'Idaho-based Empire Airlines flies ATR 42/72, Cessna 208 and Cessna 408 freighters on express feeder routes, keeping overnight parcels moving between mountain-west communities and major sorting hubs.',
     payMultiplier: 0.82,
   },
   {
@@ -214,14 +215,33 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['JFK', 'BOS', 'FLL', 'MCO'],
-    fleet: ['A320', 'A21N'],
+    fleet: ['A223', 'A320', 'A21N'],
     brand: '#003876',
     accent: '#f9b612',
     brandInk: '#ffffff',
     tagline: 'New York’s Hometown Airline, with legs across the Atlantic.',
     description:
-      'JetBlue combines low fares with a customer-friendly product from its New York and Boston focus cities, operating Airbus narrowbodies across the U.S., Caribbean and transatlantic routes.',
+      'JetBlue combines low fares with a customer-friendly product from its New York and Boston focus cities, operating Airbus A220 and A320 family narrowbodies across the U.S., Caribbean and transatlantic routes.',
     payMultiplier: 0.98,
+  },
+  {
+    id: 'breeze',
+    name: 'Breeze Airways',
+    iata: 'MX',
+    icao: 'MXY',
+    cargo: false,
+    tier: 'lcc',
+    region: 'North America',
+    country: 'US',
+    hubs: ['BOS', 'MCO', 'FLL'],
+    fleet: ['A221', 'A223'],
+    brand: '#0086ce',
+    accent: '#f7d117',
+    brandInk: '#ffffff',
+    tagline: 'Nice, easy, breezy point-to-point flying.',
+    description:
+      'Breeze Airways connects cities that have few or no nonstop options, flying an all-Airbus A220 fleet on point-to-point routes across the United States.',
+    payMultiplier: 0.92,
   },
   {
     id: 'easyjet',
@@ -233,7 +253,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'GB',
     hubs: ['LGW', 'LTN', 'BRS', 'MAN', 'EDI', 'BFS'],
-    fleet: ['A20N', 'A21N'],
+    fleet: ['A319', 'A20N', 'A21N'],
     brand: '#ff6600',
     accent: '#ffffff',
     brandInk: '#1c1c1c',
@@ -309,7 +329,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'CA',
     hubs: ['YYC', 'YVR', 'YYZ', 'YEG'],
-    fleet: ['B738', 'B38M'],
+    fleet: ['B737', 'B738', 'B38M'],
     brand: '#0f6d8c',
     accent: '#f2b705',
     brandInk: '#ffffff',
@@ -328,7 +348,7 @@ const airlineList: Airline[] = [
     region: 'South America',
     country: 'BR',
     hubs: ['GRU', 'GIG', 'BSB'],
-    fleet: ['B738', 'B38M'],
+    fleet: ['B737', 'B738', 'B38M'],
     brand: '#f37021',
     accent: '#0b3d91',
     brandInk: '#1a1a1a',
@@ -348,7 +368,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['ATL', 'DTW', 'MSP', 'SLC', 'JFK', 'LAX', 'SEA', 'BOS'],
-    fleet: ['A320', 'A21N', 'B738', 'A333', 'A359'],
+    fleet: ['A223', 'A320', 'A21N', 'B738', 'B739', 'B752', 'B763', 'A333', 'A339', 'A359'],
     brand: '#0b2265',
     accent: '#c01933',
     brandInk: '#ffffff',
@@ -367,7 +387,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['DFW', 'CLT', 'ORD', 'MIA', 'JFK', 'LAX', 'PHL', 'DCA', 'PHX'],
-    fleet: ['A320', 'A321', 'A21N', 'B738', 'B38M', 'B789', 'B77W'],
+    fleet: ['A320', 'A321', 'A21N', 'B738', 'B38M', 'B789', 'B77W', 'A332'],
     brand: '#0078d2',
     accent: '#c30019',
     brandInk: '#ffffff',
@@ -386,7 +406,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['ORD', 'DEN', 'IAH', 'EWR', 'SFO', 'LAX', 'IAD'],
-    fleet: ['A320', 'A321', 'A21N', 'B738', 'B38M', 'B789', 'B77W'],
+    fleet: ['A320', 'A321', 'A21N', 'B738', 'B38M', 'B753', 'B772', 'B78X', 'B789', 'B77W'],
     brand: '#0033a0',
     accent: '#00a3e0',
     brandInk: '#ffffff',
@@ -405,7 +425,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'GB',
     hubs: ['LHR', 'LGW'],
-    fleet: ['A320', 'A321', 'B789', 'B77W', 'A359', 'A388'],
+    fleet: ['A320', 'A321', 'B788', 'B789', 'B77W', 'A359', 'A35K', 'A388'],
     brand: '#075aaa',
     accent: '#eb2226',
     brandInk: '#ffffff',
@@ -424,7 +444,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'DE',
     hubs: ['FRA', 'MUC'],
-    fleet: ['A320', 'A321', 'A20N', 'A21N', 'B789', 'A359', 'B748', 'A388'],
+    fleet: ['A320', 'A321', 'A20N', 'A21N', 'A343', 'B789', 'A359', 'B748', 'A388'],
     brand: '#05164d',
     accent: '#f9ba00',
     brandInk: '#ffffff',
@@ -443,7 +463,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'FR',
     hubs: ['CDG', 'ORY'],
-    fleet: ['A320', 'A321', 'A333', 'A359', 'B77W', 'A388'],
+    fleet: ['A223', 'A320', 'A321', 'A333', 'A359', 'B77W', 'A388'],
     brand: '#002157',
     accent: '#e1000f',
     brandInk: '#ffffff',
@@ -500,7 +520,7 @@ const airlineList: Airline[] = [
     region: 'Middle East',
     country: 'QA',
     hubs: ['DOH'],
-    fleet: ['A320', 'A321', 'A359', 'B789', 'B77W', 'A388'],
+    fleet: ['A320', 'A321', 'A359', 'A35K', 'B77L', 'B789', 'B77W', 'A388'],
     brand: '#5c0632',
     accent: '#c7a26b',
     brandInk: '#ffffff',
@@ -557,7 +577,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'CA',
     hubs: ['YYZ', 'YVR', 'YUL', 'YYC'],
-    fleet: ['A320', 'A321', 'B38M', 'A333', 'B789', 'B77W'],
+    fleet: ['A223', 'A320', 'A321', 'B38M', 'A333', 'B789', 'B77W'],
     brand: '#d0021b',
     accent: '#1c1c1c',
     brandInk: '#ffffff',
@@ -634,7 +654,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['MEM', 'IND', 'ANC', 'OAK', 'ONT'],
-    fleet: ['B76F', 'B77F'],
+    fleet: ['B76F', 'B77F', 'A30F', 'A31F', 'B75F', 'M11F'],
     brand: '#4d148c',
     accent: '#ff6600',
     brandInk: '#ffffff',
@@ -653,7 +673,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['SDF', 'ANC', 'ONT', 'RFD'],
-    fleet: ['B748F', 'B76F'],
+    fleet: ['B748F', 'B76F', 'A30F', 'B75F'],
     brand: '#351c15',
     accent: '#ffb500',
     brandInk: '#ffffff',
@@ -672,7 +692,7 @@ const airlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['CVG', 'ANC', 'MIA', 'JFK'],
-    fleet: ['B76F', 'B77F', 'B748F'],
+    fleet: ['B76F', 'B77F', 'B748F', 'B744F'],
     brand: '#0c2340',
     accent: '#00a3e0',
     brandInk: '#ffffff',
@@ -691,7 +711,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'LU',
     hubs: ['LUX'],
-    fleet: ['B748F', 'B77F'],
+    fleet: ['B748F', 'B77F', 'B744F'],
     brand: '#003da5',
     accent: '#e4002b',
     brandInk: '#ffffff',
@@ -748,7 +768,7 @@ const airlineList: Airline[] = [
     region: 'Europe',
     country: 'DE',
     hubs: ['FRA'],
-    fleet: ['B77F'],
+    fleet: ['B77F', 'A34F'],
     brand: '#05164d',
     accent: '#f9ba00',
     brandInk: '#ffffff',
@@ -816,6 +836,8 @@ const airlineList: Airline[] = [
   },
 ];
 
+const airlineList: Airline[] = [...baseAirlineList, ...EXTRA_AIRLINES];
+
 export const AIRLINES: Airline[] = airlineList;
 export const AIRLINES_BY_ID: Record<string, Airline> = Object.fromEntries(
   airlineList.map((airline) => [airline.id, airline]),
@@ -839,8 +861,83 @@ export function airlineLogoPath(airline: Pick<Airline, 'icao'>): string {
   return `/airlines/${airlineLogoFile(airline)}`;
 }
 
-export function starterAirlines(focus: CareerFocus): Airline[] {
-  return REGIONAL_AIRLINES.filter((a) => a.cargo === (focus === 'cargo'));
+export const FLYING_REGIONS = ['North America', 'Europe', 'Asia-Pacific', 'Middle East', 'South America', 'Africa'] as const;
+
+export const ACCEPTANCE_CHANCE: Record<AcceptanceBand, number> = { high: 100, medium: 25, low: 0 };
+export const ACCEPTANCE_LABEL: Record<AcceptanceBand, string> = {
+  high: 'High acceptance',
+  medium: 'Medium acceptance',
+  low: 'Low acceptance',
+};
+
+// Every entry-aircraft rating needs at least one high-acceptance airline, so a free
+// agent who is denied by every other airline always has a sure next application.
+const LEGACY_ACCEPTANCE: Record<string, AcceptanceBand> = {
+  skywest: 'medium',
+  republic: 'medium',
+  horizon: 'low',
+  jazz: 'high',
+  loganair: 'high',
+  airnostrum: 'high',
+  airlink: 'medium',
+  empire: 'high',
+  swiftair: 'high',
+  southwest: 'low',
+  jetblue: 'low',
+  breeze: 'high',
+  easyjet: 'medium',
+  ryanair: 'low',
+  airasia: 'high',
+  indigo: 'medium',
+  westjet: 'medium',
+  gol: 'high',
+};
+
+const LEGACY_FAST_TRACK: Record<string, string[]> = {
+  skywest: ['delta', 'united', 'american'],
+  republic: ['american', 'delta', 'united'],
+  jazz: ['aircanada'],
+  loganair: ['britishairways'],
+  airlink: ['britishairways'],
+  empire: ['fedex', 'ups'],
+  swiftair: ['fedex', 'ups', 'atlasair'],
+};
+
+/** Legacy or major carriers that fast-track strong performers from this airline. */
+export function fastTrackPartners(airline: Airline | null | undefined): string[] {
+  if (!airline) return [];
+  return airline.fastTrack ?? LEGACY_FAST_TRACK[airline.id] ?? [];
+}
+
+/** Hiring acceptance band for an airline's initial application. */
+export function airlineAcceptanceBand(airline: Airline): AcceptanceBand {
+  if (airline.acceptance) return airline.acceptance;
+  return LEGACY_ACCEPTANCE[airline.id] ?? (airline.tier === 'regional' ? 'medium' : 'low');
+}
+
+export function acceptanceLabel(airline: Airline): string {
+  return ACCEPTANCE_LABEL[airlineAcceptanceBand(airline)];
+}
+
+/** Regional and low-cost airlines open to entry-level applications. */
+export function entryAirlines(focus: CareerFocus, region?: string): Airline[] {
+  return AIRLINES.filter(
+    (airline) =>
+      airline.cargo === (focus === 'cargo') &&
+      (airline.tier === 'regional' || airline.tier === 'lcc') &&
+      (!region || airline.region === region),
+  );
+}
+
+/** Aircraft and type rating given on a fast-start or application hire. */
+export function starterAircraftCodeFor(airline: Airline): string | null {
+  if (airline.starterAircraft && AIRCRAFT[airline.starterAircraft]) return airline.starterAircraft;
+  const entry = airline.fleet.find((code) => {
+    const aircraft = AIRCRAFT[code];
+    const rating = aircraft ? RATINGS_BY_ID[aircraft.ratingId] : null;
+    return Boolean(aircraft && rating && rating.minRank === 0);
+  });
+  return entry ?? airline.fleet[0] ?? null;
 }
 
 export function airlineRatingIds(airline: Airline): string[] {

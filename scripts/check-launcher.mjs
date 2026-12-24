@@ -287,6 +287,9 @@ async function main() {
     TURNAROUND_NO_BROWSER: '1',
     TURNAROUND_NO_PAUSE: '1',
     TURNAROUND_UPDATE_INTERVAL_MS: '500',
+    TURNAROUND_DESKTOP_DIR: path.join(tempRoot, 'desktop'),
+    TURNAROUND_APPS_DIR: path.join(tempRoot, 'applications'),
+    TURNAROUND_START_MENU_DIR: path.join(tempRoot, 'start-menu'),
   };
   delete env.TURNAROUND_GITHUB_TOKEN;
   delete env.TURNAROUND_REPO;
@@ -356,6 +359,51 @@ async function main() {
   assert((await indexResponse.text()).includes('id="root"'), 'web app index has the app root');
   console.log('  ok  first install');
 
+  // 1b. Local install and Desktop / Start Menu shortcuts.
+  const desktopShortcut = isWindows
+    ? path.join(tempRoot, 'desktop', 'TurnAround.lnk')
+    : path.join(tempRoot, 'desktop', 'TurnAround.desktop');
+  const menuShortcut = isWindows
+    ? path.join(tempRoot, 'start-menu', 'TurnAround.lnk')
+    : path.join(tempRoot, 'applications', 'turnaround.desktop');
+  await waitFor(() => fs.existsSync(desktopShortcut), 'desktop shortcut', 10_000);
+  assert(fs.existsSync(menuShortcut), 'app menu shortcut exists');
+  const shortcutMeta = readJsonFile(path.join(home, 'shortcuts.json'));
+  assert(shortcutMeta && shortcutMeta.shortcuts.includes(desktopShortcut), 'shortcuts.json records the desktop shortcut');
+  if (useBinary) {
+    const localLauncher = path.join(home, isWindows ? 'TurnAround.exe' : 'TurnAround');
+    assert(fs.existsSync(localLauncher), 'launcher is copied into the local install folder');
+    assert(shortcutMeta.launcher === localLauncher, 'shortcut target is the local launcher copy');
+  } else {
+    assert(shortcutMeta.launcher === process.execPath, 'source launcher shortcut target is Node');
+  }
+  let linuxIconPath = '';
+  if (!isWindows) {
+    const entryText = fs.readFileSync(desktopShortcut, 'utf8');
+    assert(
+      entryText.includes('[Desktop Entry]') && entryText.includes('Exec=') && entryText.includes('Name=TurnAround'),
+      'Linux desktop entry is valid',
+    );
+    const iconLine = entryText.split(/\r?\n/).find((line) => line.startsWith('Icon='));
+    assert(iconLine && iconLine !== 'Icon=applications-games', 'Linux desktop entry uses the TurnAround icon');
+    linuxIconPath = iconLine.slice('Icon='.length);
+    assert(
+      path.isAbsolute(linuxIconPath) && linuxIconPath.startsWith(`${path.resolve(home)}${path.sep}`) && fs.existsSync(linuxIconPath),
+      'Linux icon is copied to the stable install folder',
+    );
+  }
+  fs.rmSync(desktopShortcut, { force: true });
+  const shortcutRun = spawnSync(command, [...commandArgs, '--install-shortcut'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30_000,
+  });
+  assert(shortcutRun.status === 0, `--install-shortcut exits with code 0 (got ${shortcutRun.status}): ${shortcutRun.stderr || shortcutRun.stdout}`);
+  assert(fs.existsSync(desktopShortcut), '--install-shortcut recreates the desktop shortcut');
+  console.log('  ok  local install and desktop shortcuts');
+
   // 2. Normal automatic update.
   publish({ id: 2, tag: 'v1.0.2', assetId: 102, variant: variants.two });
   await waitFor(async () => (await currentHealth(port))?.version === 'v1.0.2', 'automatic update to v1.0.2');
@@ -405,6 +453,7 @@ async function main() {
   const versionDirs = listVersionDirs();
   assert(versionDirs.length <= 2, `at most two installed versions are kept (found ${versionDirs.length})`);
   assert(versionDirs.every((name) => !name.startsWith('.staging-')), 'no staging folders remain');
+  if (!isWindows) assert(fs.existsSync(linuxIconPath), 'Linux icon survives version pruning');
   console.log('  ok  later release installed');
 
   // 5b. A second launcher window must hand off to the running one and leave its files alone.

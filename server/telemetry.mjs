@@ -7,6 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { FILING_TOKEN_TTL_MS, FlightTracker } from './flight-tracker.mjs';
 import { METRIC_KEYS } from './receipts.mjs';
+import { ratingIdForAircraftCode } from './aircraft-match.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = path.join(__dirname, 'telemetry-data.json');
@@ -56,7 +57,16 @@ const SIM_VARIABLES = [
   ['LIGHT LANDING', 'Bool', 'INT32'],
   ['AMBIENT WIND DIRECTION', 'degrees', 'FLOAT64'],
   ['AMBIENT WIND VELOCITY', 'knots', 'FLOAT64'],
+  // Simulator UTC clock, read back to confirm the assigned departure time took effect.
+  ['ZULU YEAR', 'number', 'INT32'],
+  ['ZULU MONTH OF YEAR', 'number', 'INT32'],
+  ['ZULU DAY OF MONTH', 'number', 'INT32'],
+  ['ZULU TIME', 'seconds', 'FLOAT64'],
+  // Aircraft title, used to recognise payware and freeware add-ons.
+  ['TITLE', null, 'STRING256'],
 ];
+
+const TIME_MATCH_TOLERANCE_MS = 120000;
 
 function errorMessage(error) {
   const message = typeof error?.message === 'string' && error.message.trim() ? error.message.trim() : String(error || '');
@@ -64,6 +74,26 @@ function errorMessage(error) {
 }
 
 const radToDeg = (rad) => (rad * 180) / Math.PI;
+
+function simulatorClockUtcFromZulu(year, month, day, seconds) {
+  if (![year, month, day, seconds].every(Number.isFinite)) return null;
+  if (year < 2000 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 || seconds < 0 || seconds >= 86400) return null;
+  const date = new Date(Date.UTC(year, month - 1, day) + Math.round(seconds * 1000));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.toISOString();
+}
+
+function newTimeSync(flightId, simulatorTimeUtc) {
+  return {
+    flightId,
+    simulatorTimeUtc,
+    appliedAt: null,
+    error: null,
+    simulatorClockUtc: null,
+    clockCheckedAt: null,
+    clockMatches: null,
+  };
+}
 
 function sameToken(a, b) {
   const left = createHash('sha256').update(String(a)).digest();
@@ -80,6 +110,7 @@ export class TelemetryManager {
     retryMs = DEFAULT_RETRY_MS,
     receipts = null,
     tokenTtlMs = FILING_TOKEN_TTL_MS,
+    timeReadbackGraceMs = 5000,
   } = {}) {
     this.supported = supported;
     this.openSimConnect = openSimConnect;
@@ -88,10 +119,12 @@ export class TelemetryManager {
     this.retryMs = retryMs;
     this.receipts = receipts;
     this.tokenTtlMs = tokenTtlMs;
+    this.timeReadbackGraceMs = timeReadbackGraceMs;
     this.tracker = new FlightTracker({ airports: this.airports, now });
     this.phase = supported ? 'disconnected' : 'unsupported';
     this.connected = false;
     this.sim = null;
+    this.simAircraftTitle = null;
     this.error = supported ? null : 'MSFS telemetry is available only on Windows, where Microsoft Flight Simulator runs.';
     this.lastConnectedAt = null;
     this.handle = null;
@@ -126,23 +159,26 @@ export class TelemetryManager {
     this.handle = null;
     this.connected = false;
     this.sim = null;
+    this.simAircraftTitle = null;
     this.phase = this.supported ? 'disconnected' : 'unsupported';
     this._simconnect = null;
   }
 
-  arm({ flightId, origin, destination, startedAt, restart = false, simulatorTimeUtc = null } = {}) {
+  arm({ flightId, origin, destination, startedAt, restart = false, simulatorTimeUtc = null, aircraftCode = null } = {}) {
+    const expectedRatingId = ratingIdForAircraftCode(aircraftCode);
+    if (!expectedRatingId) throw new Error('A valid aircraft type is required to arm telemetry.');
     let requestedTime = null;
     if (simulatorTimeUtc !== null && simulatorTimeUtc !== undefined && simulatorTimeUtc !== '') {
       const parsed = typeof simulatorTimeUtc === 'string' ? Date.parse(simulatorTimeUtc) : NaN;
       if (!Number.isFinite(parsed)) throw new Error('A valid simulator time is required.');
       requestedTime = new Date(parsed).toISOString();
     }
-    const session = this.tracker.arm({ flightId, origin, destination, startedAt, restart });
+    const session = this.tracker.arm({ flightId, origin, destination, startedAt, restart, expectedRatingId });
     if (requestedTime) {
       const existing = this.timeSync;
       const sameRequest = existing && existing.flightId === session.flightId && existing.simulatorTimeUtc === requestedTime;
       if (!sameRequest || restart) {
-        this.timeSync = { flightId: session.flightId, simulatorTimeUtc: requestedTime, appliedAt: null, error: null };
+        this.timeSync = newTimeSync(session.flightId, requestedTime);
       }
       if (this.connected) this._applyScheduledTime();
     } else if (this.timeSync && this.timeSync.flightId !== session.flightId) {
@@ -248,6 +284,7 @@ export class TelemetryManager {
       phase: this.phase,
       connected: this.connected,
       sim: this.sim,
+      simAircraftTitle: this.simAircraftTitle,
       error: this.error,
       lastSampleAt: this.tracker.lastSampleAt ? new Date(this.tracker.lastSampleAt).toISOString() : null,
       live: this.tracker.getLive(),
@@ -288,6 +325,28 @@ export class TelemetryManager {
     } catch (error) {
       this.timeSync = { ...pending, error: errorMessage(error) };
     }
+  }
+
+  _recordSimulatorClock(clockUtc) {
+    const pending = this.timeSync;
+    if (!pending || !clockUtc) return;
+    const nowMs = this.now();
+    const clockMs = Date.parse(clockUtc);
+    const targetMs = Date.parse(pending.simulatorTimeUtc);
+    let clockMatches = pending.clockMatches;
+    if (pending.appliedAt && clockMatches !== true) {
+      if (Number.isFinite(clockMs) && Number.isFinite(targetMs) && Math.abs(clockMs - targetMs) <= TIME_MATCH_TOLERANCE_MS) {
+        clockMatches = true;
+      } else if (nowMs - Date.parse(pending.appliedAt) >= this.timeReadbackGraceMs) {
+        clockMatches = false;
+      }
+    }
+    this.timeSync = {
+      ...pending,
+      simulatorClockUtc: clockUtc,
+      clockCheckedAt: new Date(nowMs).toISOString(),
+      clockMatches,
+    };
   }
 
   _scheduleRetry() {
@@ -362,6 +421,7 @@ export class TelemetryManager {
     this.handle = handle;
     this.connected = true;
     this.phase = 'connected';
+    this.simAircraftTitle = null;
     this.sim = session.recvOpen?.applicationName || 'Microsoft Flight Simulator';
     this.error = null;
     this.lastConnectedAt = new Date(this.now()).toISOString();
@@ -374,6 +434,7 @@ export class TelemetryManager {
       this.handle = null;
       this.connected = false;
       this.sim = null;
+      this.simAircraftTitle = null;
       this.phase = 'disconnected';
       this.error = message;
       this._simconnect = null;
@@ -410,6 +471,14 @@ export class TelemetryManager {
         const landingLights = data.readInt32() !== 0;
         const windDirection = data.readFloat64();
         const windSpeedKt = data.readFloat64();
+        const zuluYear = data.readInt32();
+        const zuluMonth = data.readInt32();
+        const zuluDay = data.readInt32();
+        const zuluSeconds = data.readFloat64();
+        const rawTitle = typeof data.readString256 === 'function' ? data.readString256() : '';
+        const simAircraftTitle = typeof rawTitle === 'string' ? rawTitle.replace(/\0/g, '').trim().slice(0, 160) : '';
+        if (simAircraftTitle) this.simAircraftTitle = simAircraftTitle;
+        this._recordSimulatorClock(simulatorClockUtcFromZulu(zuluYear, zuluMonth, zuluDay, zuluSeconds));
         this.tracker.sample({
           t: this.now(),
           lat,
@@ -432,6 +501,7 @@ export class TelemetryManager {
           landingLights,
           windDirection: Number.isFinite(windDirection) ? windDirection : null,
           windSpeedKt: Number.isFinite(windSpeedKt) ? windSpeedKt : null,
+          aircraftTitle: simAircraftTitle || null,
         });
       } catch (error) {
         this.error = `Telemetry data could not be read: ${errorMessage(error)}`;

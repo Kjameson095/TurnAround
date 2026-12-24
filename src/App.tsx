@@ -4,6 +4,7 @@ import {
   BookOpen,
   Briefcase,
   CheckCircle,
+  Clock,
   GraduationCap,
   Info,
   LayoutDashboard,
@@ -27,8 +28,10 @@ import type {
   TelemetryVerification,
   ViewId,
 } from './types';
+import { getAirport } from './data/airports';
 import { getAirline } from './data/airlines';
 import { AIRCRAFT } from './data/fleet';
+import { getRoute } from './data/networks';
 import {
   formatMoney,
   formatUtcClock,
@@ -43,6 +46,7 @@ import {
   getRank,
   prepareCareerForStorage,
   roleTitleFor,
+  startFlight,
   type CompleteFlightResult,
   type OnboardingInput,
 } from './lib/career';
@@ -51,10 +55,12 @@ import {
   downloadCareerBackup,
   loadCareer,
   loadSettings,
+  REMINDER_MINUTES_OPTIONS,
   saveCareer,
   saveSettings,
 } from './lib/storage';
-import { plannedDepartureUtcFor } from './lib/timetable';
+import { plannedDepartureUtcFor, reservationMinutesUntil } from './lib/timetable';
+import { planMatchesRoute } from './lib/weather';
 import {
   ackTelemetry,
   armTelemetry,
@@ -122,6 +128,8 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [simbrief, setSimbrief] = useState<SimBriefUiState>({ plan: null, loading: false, error: null });
   const [now, setNow] = useState(() => new Date());
+  const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
+  const notifiedReminderRef = useRef<string | null>(null);
   const [serverVersion, setServerVersion] = useState('');
   const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null);
   const simbriefTicket = useRef(0);
@@ -317,6 +325,7 @@ export default function App() {
               origin: active.origin,
               destination: active.destination,
               startedAt: active.startedAt,
+              aircraftCode: active.aircraftCode,
               simulatorTimeUtc: simulatorTimeForActive(active),
             });
           } catch {
@@ -494,7 +503,19 @@ export default function App() {
         ) {
           nextSettings.preferredDepartureTime = imported.preferredDepartureTime;
         }
+        if (
+          imported &&
+          typeof imported.reservationReminderMinutes === 'number' &&
+          REMINDER_MINUTES_OPTIONS.includes(imported.reservationReminderMinutes)
+        ) {
+          nextSettings.reservationReminderMinutes = imported.reservationReminderMinutes;
+        }
+        if (imported && typeof imported.reservationReminderNotify === 'boolean') {
+          nextSettings.reservationReminderNotify = imported.reservationReminderNotify;
+        }
         setSettings(nextSettings);
+        setDismissedReminderKey(null);
+        notifiedReminderRef.current = null;
         if (nextSettings.simbriefUserId && nextSettings.simbriefUserId !== settings.simbriefUserId) {
           void fetchSimBriefFor(nextSettings.simbriefUserId);
         }
@@ -546,11 +567,19 @@ export default function App() {
       setPendingRouteId(null);
       setCareerTab('offers');
       const employer = getAirline(state.pilot.employerId);
+      const applications = state.pilot.applications ?? [];
+      const allDeclined =
+        input.path === 'regional' &&
+        !employer &&
+        applications.length > 0 &&
+        applications.every((entry) => entry.status === 'denied');
       toast(
         employer
-          ? `Welcome aboard, ${state.pilot.name}. You start as a First Officer at ${employer.name}.`
-          : `Career started. Welcome, ${state.pilot.name}. Earn your first type rating in the Academy.`,
-        'success',
+          ? `Welcome aboard, ${state.pilot.name}. You start as a First Officer at ${employer.name}, based at ${state.pilot.baseIata}.`
+          : allDeclined
+            ? `All ${applications.length} fast-start application${applications.length === 1 ? '' : 's'} were declined, ${state.pilot.name}. You keep your joining advance and can apply to other airlines in the Airline office.`
+            : `Career started. Welcome, ${state.pilot.name}. Earn your first type rating in the Academy.`,
+        employer ? 'success' : allDeclined ? 'info' : 'success',
       );
     },
     [toast],
@@ -575,11 +604,46 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
       const active = nextState.activeFlight;
       if (active) {
-        toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}. Telemetry tracks the flight and files the PIREP after landing.`, 'success');
+        const planned = active.plannedDepartureLocal ? ` Planned departure ${active.plannedDepartureLocal} local.` : '';
+        toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}.${planned} Telemetry tracks the flight and files the PIREP after landing.`, 'success');
       }
     },
     [toast],
   );
+
+  // Start the saved reservation directly from Overview or the reminder banner.
+  // Weather is not fetched here; the active sector keeps the planned date and time.
+  const startReservedFlight = useCallback(() => {
+    const current = careerRef.current;
+    if (!current) return;
+    if (current.activeFlight) {
+      toast('Finish or abort your active sector before starting another.', 'info');
+      return;
+    }
+    const reservation = current.reservation;
+    if (!reservation) {
+      toast('There is no reserved flight to start.', 'info');
+      return;
+    }
+    const route = getRoute(reservation.routeId);
+    if (!route || route.airlineId !== current.pilot.employerId) {
+      toast('Your reservation is not in your current airline schedule.', 'error');
+      return;
+    }
+    try {
+      const simMatch = planMatchesRoute(simbrief.plan, route);
+      const next = startFlight(current, route.id, {
+        plannedDate: reservation.plannedDate,
+        plannedDepartureLocal: reservation.plannedDepartureLocal,
+        simbriefUsed: simMatch,
+        simbriefPlan: simMatch && simbrief.plan ? simbrief.plan : null,
+      });
+      setDismissedReminderKey(null);
+      handleStartFlight(next);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not start the reserved sector.', 'error');
+    }
+  }, [handleStartFlight, simbrief.plan, toast]);
 
   const handleCompleteFlight = useCallback(
     (metrics: LandingMetrics, remarks: string, verification?: TelemetryVerification | null): CompleteFlightResult => {
@@ -623,6 +687,7 @@ export default function App() {
         origin: active.origin,
         destination: active.destination,
         startedAt: active.startedAt,
+        aircraftCode: active.aircraftCode,
         restart: true,
         simulatorTimeUtc: simulatorTimeForActive(active),
       });
@@ -664,6 +729,8 @@ export default function App() {
     setPendingRouteId(null);
     setCareerTab('offers');
     setMobileOpen(false);
+    setDismissedReminderKey(null);
+    notifiedReminderRef.current = null;
     simbriefTicket.current += 1;
     autoFiledRef.current = null;
     pendingSaveRef.current = { state: null, serialized: 'null' };
@@ -681,6 +748,40 @@ export default function App() {
     return view;
   }, [career, view, result]);
 
+  const reservationReminder = useMemo(() => {
+    if (!career || career.activeFlight || settings.reservationReminderMinutes <= 0) return null;
+    const reservation = career.reservation;
+    if (!reservation) return null;
+    const route = getRoute(reservation.routeId);
+    if (!route || route.airlineId !== career.pilot.employerId) return null;
+    const minutesUntil = reservationMinutesUntil(route, reservation, now.getTime());
+    if (minutesUntil === null || minutesUntil < 0 || minutesUntil > settings.reservationReminderMinutes) return null;
+    return {
+      key: `${reservation.routeId}|${reservation.plannedDate}|${reservation.plannedDepartureLocal}`,
+      route,
+      reservation,
+      minutesUntil,
+    };
+  }, [career, now, settings.reservationReminderMinutes]);
+
+  useEffect(() => {
+    const reminder = reservationReminder;
+    if (!reminder || !settings.reservationReminderNotify) return;
+    if (notifiedReminderRef.current === reminder.key) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    notifiedReminderRef.current = reminder.key;
+    const origin = getAirport(reminder.route.origin);
+    const minutesLeft = Math.max(1, Math.ceil(reminder.minutesUntil));
+    try {
+      new Notification('TurnAround flight reminder', {
+        body: `${reminder.route.flightNo} ${reminder.route.origin} → ${reminder.route.destination} departs in ${minutesLeft} min (${reminder.reservation.plannedDepartureLocal} local${origin ? `, ${origin.city}` : ''}).`,
+        tag: reminder.key,
+      });
+    } catch {
+      // The in-app reminder still shows if the browser blocks the notification.
+    }
+  }, [reservationReminder, settings.reservationReminderNotify]);
+
   if (!careerReady) {
     return (
       <div className="boot-gate" role="status" aria-live="polite">
@@ -696,7 +797,10 @@ export default function App() {
   if (!career) {
     return (
       <>
-        <Onboarding onStart={handleCreateCareer} onDemo={handleDemoCareer} />
+        <Onboarding
+          onStart={handleCreateCareer}
+          onDemo={handleDemoCareer}
+        />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -740,6 +844,21 @@ export default function App() {
       : simbrief.error
         ? { dot: 'err', label: 'SimBrief issue' }
         : { dot: '', label: 'Connect SimBrief' };
+
+  const msfsChip = !telemetry
+    ? { dot: 'wait', label: 'MSFS checking' }
+    : telemetry.connected
+      ? { dot: 'on', label: `MSFS connected${telemetry.sim ? ` · ${telemetry.sim}` : ''}` }
+      : !telemetry.supported
+        ? { dot: 'err', label: 'MSFS not connected' }
+        : telemetry.phase === 'connecting'
+          ? { dot: 'wait', label: 'MSFS connecting' }
+          : { dot: 'err', label: 'MSFS not connected' };
+  const msfsTitle = telemetry?.connected
+    ? `Connected to ${telemetry.sim ?? 'Microsoft Flight Simulator'}${telemetry.simAircraftTitle ? ` · ${telemetry.simAircraftTitle}` : ''}. Open Integrations.`
+    : telemetry && !telemetry.supported
+      ? 'MSFS telemetry is available only on Windows, where Microsoft Flight Simulator runs.'
+      : telemetry?.error || 'Start MSFS 2024 to connect telemetry. Open Integrations.';
 
   return (
     <div className="app-shell">
@@ -840,6 +959,16 @@ export default function App() {
           )}
           <button
             type="button"
+            className="topbar__chip topbar__chip--msfs"
+            onClick={() => navigate('integrations')}
+            title={msfsTitle}
+            aria-label={`MSFS status: ${msfsChip.label}`}
+          >
+            <span className={`topbar__chip-dot topbar__chip-dot--${msfsChip.dot}`} />
+            <span className="topbar__chip-label">{msfsChip.label}</span>
+          </button>
+          <button
+            type="button"
             className="topbar__chip"
             onClick={() => navigate('integrations')}
             title={simbrief.plan ? `SimBrief linked · latest OFP ${simbrief.plan.origin.iata} → ${simbrief.plan.destination.iata}` : 'Open Integrations'}
@@ -850,12 +979,46 @@ export default function App() {
         </header>
 
         <main className="app-content" id="main-content">
+          {reservationReminder && dismissedReminderKey !== reservationReminder.key && (
+            <div className="reservation-reminder" role="status">
+              <span className="reservation-reminder__icon"><Clock size={18} /></span>
+              <div className="reservation-reminder__copy">
+                <span className="reservation-reminder__kicker mono">Flight reminder · {reservationReminder.reservation.plannedDate}</span>
+                <strong>
+                  {reservationReminder.route.flightNo} · {reservationReminder.route.origin} → {reservationReminder.route.destination} departs in{' '}
+                  {Math.max(1, Math.ceil(reservationReminder.minutesUntil))} min
+                </strong>
+                <small>
+                  Departs {reservationReminder.reservation.plannedDepartureLocal} local (
+                  {getAirport(reservationReminder.route.origin)?.city ?? reservationReminder.route.origin}). This is only a plan;
+                  start whenever you like.
+                </small>
+              </div>
+              <div className="reservation-reminder__actions">
+                <button type="button" className="btn btn--sm btn--primary" onClick={startReservedFlight}>
+                  <PlaneTakeoff size={14} /> Start sector
+                </button>
+                <button type="button" className="btn btn--sm btn--outline" onClick={() => briefRoute(reservationReminder.route.id)}>
+                  Open briefing
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setDismissedReminderKey(reservationReminder.key)}
+                  aria-label="Dismiss flight reminder"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+          )}
           {effectiveView === 'overview' && (
             <Overview
               career={career}
               simbrief={simbrief}
               onNavigate={navigate}
               onBriefRoute={briefRoute}
+              onStartReserved={startReservedFlight}
               onOpenCareerTab={openCareerTab}
             />
           )}

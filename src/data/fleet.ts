@@ -1,18 +1,22 @@
-import type { Aircraft, TypeRating } from '../types';
+import type { Aircraft, SimAircraftModel, TypeRating } from '../types';
+import { EXTRA_AIRCRAFT, EXTRA_TYPE_RATINGS } from './fleet-extra';
 
-export const TYPE_RATINGS: TypeRating[] = [
+const BASE_TYPE_RATINGS: TypeRating[] = [
   {
     id: 'atr72',
-    name: 'ATR 72',
-    short: 'AT72',
+    name: 'ATR 42/72',
+    short: 'AT4/7',
     cost: 9500,
     minRank: 0,
     uses: ['passenger', 'cargo'],
-    covers: ['AT72', 'AT7F'],
+    covers: ['AT42', 'AT4F', 'AT72', 'AT7F'],
     description:
-      'Twin-turboprop regional workhorse. The most affordable first type rating and a strong entry into regional passenger or feeder cargo flying.',
+      'Twin-turboprop regional workhorse covering the ATR 42 and ATR 72. The most affordable first type rating and a strong entry into regional passenger or feeder cargo flying.',
     durationWeeks: 5,
-    aircraftNote: 'ATR 72-600 & ATR 72-600F',
+    aircraftNote: 'ATR 42-600, 42-600F, 72-600 & 72-600F',
+    simModels: [
+      { name: 'Microsoft/S&H ATR 42/72', source: 'payware', match: ['microsoft atr', 'asobo atr', 'atr 42 600', 'atr 72 600'] },
+    ],
   },
   {
     id: 'crj',
@@ -21,11 +25,14 @@ export const TYPE_RATINGS: TypeRating[] = [
     cost: 13500,
     minRank: 0,
     uses: ['passenger'],
-    covers: ['CRJ9'],
+    covers: ['CRJ7', 'CRJ9'],
     description:
-      'Fast, slick regional jet with firm landing characteristics. Opens the door to North American regional networks.',
+      'Fast, slick regional jet family with firm landing characteristics. Opens the door to North American regional networks.',
     durationWeeks: 6,
-    aircraftNote: 'CRJ-900',
+    aircraftNote: 'CRJ-700/550 & CRJ-900',
+    simModels: [
+      { name: 'Aerosoft CRJ 550/700/900/1000', source: 'payware', match: ['aerosoft crj', 'crj 550', 'crj 700', 'crj 900', 'crj 1000'] },
+    ],
   },
   {
     id: 'e175',
@@ -33,12 +40,17 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'E-JET',
     cost: 14500,
     minRank: 0,
-    uses: ['passenger'],
-    covers: ['E75L', 'E190'],
+    uses: ['passenger', 'cargo'],
+    covers: ['E75L', 'E190', 'E19F'],
     description:
-      'Comfortable 76 to 100 seat regional jet family. A favourite first jet rating for pilots aiming at legacy carriers.',
+      'Comfortable 70 to 100 seat regional jet family, including the E190/E195 freighter. A favourite first jet rating for pilots aiming at legacy carriers.',
     durationWeeks: 6,
-    aircraftNote: 'E175 & E190',
+    aircraftNote: 'E175, E190 & E190F/E195F',
+    simModels: [
+      { name: 'FlightSim Studio E-Jets 190/195 Freighter', source: 'payware', match: ['fss e190 freighter', 'fss e195 freighter', 'fss e190f', 'fss e195f', 'flightsim studio e jets freighter', 'flightsim studio e190 freighter', 'flightsim studio e195 freighter'] },
+      { name: 'FlightSim Studio E-Jets 170/175/190/195', source: 'payware', match: ['flightsim studio e jets', 'flightsim studio e170', 'flightsim studio e175', 'flightsim studio e190', 'flightsim studio e195', 'fss e170', 'fss e175', 'fss e190', 'fss e195'] },
+      { name: 'Embraer E-Jet add-ons', source: 'any', match: ['e170', 'e175', 'e190', 'e195', 'e75l', 'e19f'] },
+    ],
   },
   {
     id: 'b737',
@@ -47,11 +59,16 @@ export const TYPE_RATINGS: TypeRating[] = [
     cost: 19500,
     minRank: 0,
     uses: ['passenger', 'cargo'],
-    covers: ['B738', 'B38M', 'B38F'],
+    covers: ['B737', 'B738', 'B739', 'B38M', 'B73F', 'B38F'],
     description:
-      'The world’s most-flown airliner family. Covers the 737-800, 737 MAX 8 and the 737-800BCF freighter.',
+      'The world’s most-flown airliner family. Covers the 737-700, -800, -900, 737 MAX 8 and the 737-700BDSF and 737-800BCF freighters.',
     durationWeeks: 8,
-    aircraftNote: '737-800, 737 MAX 8 & 737-800BCF',
+    aircraftNote: '737-700/-800/-900, MAX 8, 737-700BDSF & 737-800BCF',
+    simModels: [
+      { name: 'PMDG 737', source: 'payware', match: ['pmdg 737'] },
+      { name: 'iFly 737 MAX 8', source: 'payware', match: ['ifly 737'] },
+      { name: 'Microsoft/Asobo 737 MAX 8', source: 'included', match: ['asobo 737', 'microsoft 737'] },
+    ],
   },
   {
     id: 'a320',
@@ -60,24 +77,51 @@ export const TYPE_RATINGS: TypeRating[] = [
     cost: 19500,
     minRank: 0,
     uses: ['passenger'],
-    covers: ['A320', 'A321', 'A20N', 'A21N'],
+    covers: ['A319', 'A320', 'A321', 'A20N', 'A21N'],
     description:
-      'Fly-by-wire narrowbody family spanning the A320, A321, A320neo and A321neo. Unlocks low-cost and legacy short-haul fleets.',
+      'Fly-by-wire narrowbody family spanning the A319, A320, A321, A320neo and A321neo. Unlocks low-cost and legacy short-haul fleets.',
     durationWeeks: 8,
-    aircraftNote: 'A320, A321, A320neo & A321neo',
+    aircraftNote: 'A319, A320, A321, A320neo & A321neo',
+    simModels: [
+      { name: 'FlyByWire A32NX', source: 'freeware', match: ['flybywire a32nx', 'fbw a32nx', 'a32nx'] },
+      { name: 'Fenix A319/A320/A321', source: 'payware', match: ['fenix a319', 'fenix a320', 'fenix a321'] },
+      { name: 'Microsoft/iniBuilds A320neo', source: 'included', match: ['inibuilds a320', 'asobo a320', 'microsoft a320'] },
+    ],
+  },
+  {
+    id: 'a220',
+    name: 'Airbus A220',
+    short: 'A220',
+    cost: 20500,
+    minRank: 0,
+    uses: ['passenger'],
+    covers: ['A221', 'A223'],
+    description:
+      'Modern narrowbody regional jet with a spacious cabin and long range. Flies with JetBlue, Delta, Air Canada, Air France and Breeze on short and medium-haul routes.',
+    durationWeeks: 8,
+    aircraftNote: 'A220-100 & A220-300',
+    simModels: [
+      { name: 'Synaptic A220-300', source: 'payware', match: ['synaptic a220', 'synaptic simulations a220'] },
+      { name: 'FlyByWire A220 (in development)', source: 'freeware', match: ['flybywire a220', 'fbw a220'] },
+      { name: 'Airbus A220 add-ons', source: 'any', match: ['a220'] },
+    ],
   },
   {
     id: 'b767f',
-    name: 'Boeing 767F',
-    short: 'B767F',
+    name: 'Boeing 767',
+    short: 'B767',
     cost: 24000,
     minRank: 2,
-    uses: ['cargo'],
-    covers: ['B76F'],
+    widebody: true,
+    uses: ['passenger', 'cargo'],
+    covers: ['B763', 'B76F'],
     description:
-      'Medium-widebody freighter for express networks. A practical step up from narrowbody cargo into long-haul parcel flying.',
+      'Medium-widebody twin for transatlantic passenger routes and express freight. Covers the 767-300ER and 767-300F.',
     durationWeeks: 9,
-    aircraftNote: '767-300F',
+    aircraftNote: '767-300ER & 767-300F',
+    simModels: [
+      { name: 'Captain Sim 767-300ER / 767 Freighter', source: 'payware', match: ['captain sim 767', 'cs 767', '767 300er', '767 freighter'] },
+    ],
   },
   {
     id: 'a330',
@@ -85,12 +129,18 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'A330',
     cost: 27000,
     minRank: 2,
+    widebody: true,
     uses: ['passenger', 'cargo'],
-    covers: ['A333', 'A33F'],
+    covers: ['A332', 'A333', 'A339', 'A33F'],
     description:
-      'Widebody twinjet for transatlantic and medium-haul routes. Covers both the A330-300 and A330-200F freighter.',
+      'Widebody twinjet for transatlantic and medium-haul routes. Covers the A330-200, A330-300, A330-900neo and A330 freighter.',
     durationWeeks: 10,
-    aircraftNote: 'A330-300 & A330-200F',
+    aircraftNote: 'A330-200, -300, -900neo & A330-200F',
+    simModels: [
+      { name: 'Microsoft/iniBuilds A330-200/-300/300P2F', source: 'included', match: ['inibuilds a330', 'asobo a330', 'microsoft a330'] },
+      { name: 'Aerosoft A330neo', source: 'payware', match: ['aerosoft a330', 'a330 900'] },
+      { name: 'Headwind A330-900', source: 'freeware', match: ['headwind a330'] },
+    ],
   },
   {
     id: 'b787',
@@ -98,12 +148,18 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'B787',
     cost: 30000,
     minRank: 3,
+    widebody: true,
     uses: ['passenger'],
-    covers: ['B789'],
+    covers: ['B788', 'B789', 'B78X'],
     description:
       'Modern composite long-haul twin. Efficient, quiet and key to opening intercontinental routes at network carriers.',
     durationWeeks: 11,
-    aircraftNote: '787-9',
+    aircraftNote: '787-8, 787-9 & 787-10',
+    simModels: [
+      { name: 'Microsoft/Asobo 787-10', source: 'included', match: ['asobo 787', 'microsoft 787', '787 10'] },
+      { name: 'Horizon 787-9', source: 'freeware', match: ['horizon 787'] },
+      { name: 'Kuro 787-8', source: 'freeware', match: ['kuro 787'] },
+    ],
   },
   {
     id: 'b777',
@@ -111,12 +167,17 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'B777',
     cost: 34000,
     minRank: 3,
+    widebody: true,
     uses: ['passenger', 'cargo'],
-    covers: ['B77W', 'B77F'],
+    covers: ['B772', 'B77L', 'B77W', 'B77F'],
     description:
-      'Flagship long-haul twinjet. Covers the 777-300ER and 777F, opening premium passenger and heavy cargo networks.',
+      'Flagship long-haul twinjet. Covers the 777-200ER, 777-200LR, 777-300ER and 777F, opening premium passenger and heavy cargo networks.',
     durationWeeks: 12,
-    aircraftNote: '777-300ER & 777F',
+    aircraftNote: '777-200ER, 777-200LR, 777-300ER & 777F',
+    simModels: [
+      { name: 'PMDG 777-200ER/-200LR/-300ER/777F', source: 'payware', match: ['pmdg 777'] },
+      { name: 'Captain Sim 777', source: 'payware', match: ['captain sim 777'] },
+    ],
   },
   {
     id: 'a350',
@@ -124,12 +185,16 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'A350',
     cost: 36000,
     minRank: 3,
+    widebody: true,
     uses: ['passenger'],
-    covers: ['A359'],
+    covers: ['A359', 'A35K'],
     description:
       'Ultra-modern long-haul Airbus. Unlocks the longest routes in the network, including near-ultra-long-haul sectors.',
     durationWeeks: 12,
-    aircraftNote: 'A350-900',
+    aircraftNote: 'A350-900 & A350-1000',
+    simModels: [
+      { name: 'iniBuilds A350', source: 'payware', match: ['inibuilds a350'] },
+    ],
   },
   {
     id: 'b747',
@@ -137,12 +202,19 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'B747',
     cost: 40000,
     minRank: 4,
+    widebody: true,
     uses: ['passenger', 'cargo'],
-    covers: ['B748', 'B748F'],
+    covers: ['B744F', 'B748', 'B748F'],
     description:
-      'The Queen of the Skies. Command the 747-8 Intercontinental or 747-8F on prestige passenger and heavy cargo routes.',
+      'The Queen of the Skies. Command the 747-400F, 747-8 Intercontinental and 747-8F on prestige passenger and heavy cargo routes.',
     durationWeeks: 13,
-    aircraftNote: '747-8i & 747-8F',
+    aircraftNote: '747-400F, 747-8i & 747-8F',
+    simModels: [
+      { name: 'PMDG 747 (in development)', source: 'payware', match: ['pmdg 747'] },
+      { name: 'iFly 747-8', source: 'payware', match: ['ifly 747'] },
+      { name: 'Microsoft/Asobo 747-8', source: 'included', match: ['asobo 747', 'microsoft 747'] },
+      { name: 'Salty 747-8', source: 'freeware', match: ['salty 747', 'salty simulations 747'] },
+    ],
   },
   {
     id: 'a380',
@@ -150,20 +222,29 @@ export const TYPE_RATINGS: TypeRating[] = [
     short: 'A380',
     cost: 46000,
     minRank: 5,
+    widebody: true,
     uses: ['passenger'],
     covers: ['A388'],
     description:
       'The flagship of flagship flying. Superjumbo command reserved for Senior Captains at selected global carriers.',
     durationWeeks: 14,
     aircraftNote: 'A380-800',
+    simModels: [
+      { name: 'iniBuilds A380', source: 'payware', match: ['inibuilds a380'] },
+      { name: 'FlyByWire A380X', source: 'freeware', match: ['flybywire a380', 'fbw a380', 'a380x'] },
+      { name: 'Airbus A380 add-ons', source: 'any', match: ['a380'] },
+    ],
   },
+  ...EXTRA_TYPE_RATINGS,
 ];
+
+export const TYPE_RATINGS: TypeRating[] = BASE_TYPE_RATINGS;
 
 export const RATINGS_BY_ID: Record<string, TypeRating> = Object.fromEntries(
   TYPE_RATINGS.map((rating) => [rating.id, rating]),
 );
 
-export const AIRCRAFT: Record<string, Aircraft> = {
+const BASE_AIRCRAFT: Record<string, Aircraft> = {
   AT72: {
     code: 'AT72',
     name: 'ATR 72-600',
@@ -298,6 +379,36 @@ export const AIRCRAFT: Record<string, Aircraft> = {
     landingRollRef: 4200,
     payFactor: 1.14,
     description: 'Long-legged A321neo for transcontinental and transatlantic routes.',
+  },
+  A221: {
+    code: 'A221',
+    name: 'Airbus A220-100',
+    manufacturer: 'Airbus',
+    ratingId: 'a220',
+    cargo: false,
+    seats: 110,
+    payloadT: 15,
+    rangeNm: 3400,
+    cruiseKt: 447,
+    vref: 128,
+    landingRollRef: 4000,
+    payFactor: 0.95,
+    description: 'Modern small narrowbody with a quiet cabin and excellent short-field performance.',
+  },
+  A223: {
+    code: 'A223',
+    name: 'Airbus A220-300',
+    manufacturer: 'Airbus',
+    ratingId: 'a220',
+    cargo: false,
+    seats: 145,
+    payloadT: 18.5,
+    rangeNm: 3400,
+    cruiseKt: 450,
+    vref: 130,
+    landingRollRef: 4100,
+    payFactor: 1.02,
+    description: 'Stretched A220 with long range for thin and medium-demand routes.',
   },
   B738: {
     code: 'B738',
@@ -495,6 +606,29 @@ export const AIRCRAFT: Record<string, Aircraft> = {
     description: 'Elegant stretched jumbo with four engines and immense presence.',
   },
 };
+
+export const AIRCRAFT: Record<string, Aircraft> = { ...BASE_AIRCRAFT, ...EXTRA_AIRCRAFT };
+
+export interface SimAircraftMatch {
+  ratingId: string;
+  ratingName: string;
+  model: SimAircraftModel;
+}
+
+/** Match an MSFS aircraft title to a TurnAround type rating, including freeware add-ons. */
+export function matchSimAircraftTitle(title: string | null | undefined): SimAircraftMatch | null {
+  if (!title) return null;
+  const normalized = ` ${title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  if (!normalized.trim()) return null;
+  for (const rating of TYPE_RATINGS) {
+    for (const model of rating.simModels) {
+      if (model.match.some((phrase) => normalized.includes(` ${phrase.toLowerCase()} `))) {
+        return { ratingId: rating.id, ratingName: rating.name, model };
+      }
+    }
+  }
+  return null;
+}
 
 export const PASSENGER_RATINGS = TYPE_RATINGS.filter((r) => r.uses.includes('passenger'));
 export const CARGO_RATINGS = TYPE_RATINGS.filter((r) => r.uses.includes('cargo'));

@@ -1,6 +1,7 @@
 // Checks for local career file storage, server-signed telemetry receipts and
 // recomputed landing grades, pay, XP, pilot totals and ledger entries.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,7 +72,15 @@ function badMetrics() {
   };
 }
 
-function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, wind = null }) {
+function aircraftIdentity(route) {
+  const aircraft = CAREER_DATA.aircraft[route.aircraftCode];
+  const rating = CAREER_DATA.ratings.find((item) => item.id === aircraft.ratingId);
+  const model = rating.simModels[0];
+  return { aircraftTitle: model.match[0], aircraftRatingId: rating.id };
+}
+
+function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, wind = null, aircraftTitle = null, aircraftRatingId = null }) {
+  const identity = aircraftIdentity(route);
   const six = {
     fpm: metrics.fpm,
     speed: metrics.speed,
@@ -95,6 +104,8 @@ function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, w
     destination: route.destination,
     originIcao: 'EGLL',
     destinationIcao: 'LFPG',
+    aircraftTitle: aircraftTitle ?? identity.aircraftTitle,
+    aircraftRatingId: aircraftRatingId ?? identity.aircraftRatingId,
     runway: { airport: route.destination, icao: 'LFPG', ident: '26L', heading: 265, lengthFt: 8858 },
     metrics: six,
     pathNm: route.distanceNm + 5,
@@ -159,7 +170,7 @@ function verifiedWindLog(receipts, { logId, sessionId, metrics = goodMetrics(), 
   };
 }
 
-function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), route = ROUTE, date = NOW }) {
+function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), route = ROUTE, date = NOW, aircraftTitle = null, aircraftRatingId = null }) {
   const aircraft = CAREER_DATA.aircraft[route.aircraftCode];
   const airline = CAREER_DATA.airlines[route.airlineId];
   const landing = gradeLanding(metrics, aircraft);
@@ -188,7 +199,7 @@ function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), rout
     weatherSource: 'VATSIM',
     conditions: null,
     simbriefUsed: false,
-    telemetry: signedTelemetry(receipts, { logId, sessionId, metrics, route }),
+    telemetry: signedTelemetry(receipts, { logId, sessionId, metrics, route, aircraftTitle, aircraftRatingId }),
   };
 }
 
@@ -341,6 +352,20 @@ try {
   if (process.platform !== 'win32') {
     ok((fs.statSync(secretFile).mode & 0o777) === 0o600, 'signing key file is readable only by the current user');
   }
+  const legacyReceiptLog = verifiedLog(authority, { logId: 'log_legacy', sessionId: 'session_legacy' });
+  delete legacyReceiptLog.telemetry.receipt;
+  delete legacyReceiptLog.telemetry.aircraftTitle;
+  delete legacyReceiptLog.telemetry.aircraftRatingId;
+  const legacyEncoded = Buffer.from(
+    JSON.stringify({ v: 1, logId: legacyReceiptLog.telemetry.logId, verification: legacyReceiptLog.telemetry }),
+    'utf8',
+  ).toString('base64url');
+  const legacySignature = crypto.createHmac('sha256', Buffer.from(secretText, 'hex')).update(legacyEncoded).digest('base64url');
+  legacyReceiptLog.telemetry = { ...legacyReceiptLog.telemetry, receipt: `${legacyEncoded}.${legacySignature}` };
+  ok(authority.verify(legacyReceiptLog.telemetry), 'legacy receipt without aircraft fields still verifies');
+  validateCareer(makeCareer([legacyReceiptLog]), authority);
+  checks += 1;
+  console.log('  ok  old verified PIREP without aircraft fields still validates');
   const reloaded = new ReceiptAuthority({ dataDir: keyDir });
   ok(reloaded.verify(telemetry), 'receipt still verifies after a server restart with the saved key');
 
@@ -503,6 +528,25 @@ try {
   {
     const second = verifiedLog(receipts, { logId: 'log_dup_session', sessionId: 'session_1', date: '2026-12-24T12:00:00.000Z' });
     forgedCases.push({ name: 'duplicate telemetry session with a new receipt', career: makeCareer([verified, second]), pattern: /telemetry session was already used/ });
+  }
+  {
+    const identity = aircraftIdentity(ROUTE);
+    const unknownAircraft = verifiedLog(receipts, {
+      logId: 'log_unknown_aircraft',
+      sessionId: 'session_unknown_aircraft',
+      aircraftTitle: 'Unknown Plane 123',
+      aircraftRatingId: identity.aircraftRatingId,
+    });
+    forgedCases.push({ name: 'verified PIREP with an unknown aircraft title', career: makeCareer([unknownAircraft]), pattern: /aircraft title is not recognized/ });
+  }
+  {
+    const mismatchAircraft = verifiedLog(receipts, {
+      logId: 'log_mismatch_aircraft',
+      sessionId: 'session_mismatch_aircraft',
+      aircraftTitle: 'PMDG 737-800',
+      aircraftRatingId: 'b737',
+    });
+    forgedCases.push({ name: 'verified PIREP for a different aircraft type', career: makeCareer([mismatchAircraft]), pattern: /does not match the flight's type rating/ });
   }
 
   // Derived values of a verified PIREP and the career totals/ledger.

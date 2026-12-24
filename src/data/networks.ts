@@ -3,22 +3,33 @@ import { AIRLINES, AIRLINES_BY_ID } from './airlines';
 import { AIRPORTS, getAirport } from './airports';
 import { AIRCRAFT } from './fleet';
 import { REGIONAL_ROUTES } from './networks/regional';
+import { EXTRA_REGIONAL_ROUTES } from './networks/regional-extra';
 import { LCC_ROUTES } from './networks/lcc';
 import { MAJOR_AMERICAS_ROUTES } from './networks/major-americas';
 import { MAJOR_EUROPE_ROUTES } from './networks/major-world-a';
 import { MAJOR_WORLD_ROUTES } from './networks/major-world-b';
 import { CARGO_EXPRESS_ROUTES } from './networks/cargo-express';
 import { CARGO_GLOBAL_ROUTES } from './networks/cargo-global';
+import { CARGO_FEEDER_ROUTES } from './networks/cargo-feeders';
 
-const RAW_ROUTES: Record<string, string> = {
-  ...REGIONAL_ROUTES,
-  ...LCC_ROUTES,
-  ...MAJOR_AMERICAS_ROUTES,
-  ...MAJOR_EUROPE_ROUTES,
-  ...MAJOR_WORLD_ROUTES,
-  ...CARGO_EXPRESS_ROUTES,
-  ...CARGO_GLOBAL_ROUTES,
-};
+const ROUTE_SOURCES: Record<string, string>[] = [
+  REGIONAL_ROUTES,
+  EXTRA_REGIONAL_ROUTES,
+  LCC_ROUTES,
+  MAJOR_AMERICAS_ROUTES,
+  MAJOR_EUROPE_ROUTES,
+  MAJOR_WORLD_ROUTES,
+  CARGO_EXPRESS_ROUTES,
+  CARGO_GLOBAL_ROUTES,
+  CARGO_FEEDER_ROUTES,
+];
+
+const RAW_ROUTES: Record<string, string> = {};
+for (const source of ROUTE_SOURCES) {
+  for (const [airlineId, routes] of Object.entries(source)) {
+    RAW_ROUTES[airlineId] = RAW_ROUTES[airlineId] ? `${RAW_ROUTES[airlineId]}, ${routes}` : routes;
+  }
+}
 
 export const ROUTE_ISSUES: string[] = [];
 
@@ -156,7 +167,10 @@ function parseRoutes(): Record<string, RouteDef[]> {
         const route = buildRoute(airline.id, entry, index);
         if (!route) return;
         const key = `${route.origin}-${route.destination}-${route.aircraftCode}`;
-        if (seen.has(key)) return;
+        if (seen.has(key)) {
+          ROUTE_ISSUES.push(`${airline.id}: duplicate route ${key}`);
+          return;
+        }
         seen.add(key);
         parsed.push(route);
       });
