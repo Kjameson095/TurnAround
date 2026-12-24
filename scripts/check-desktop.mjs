@@ -416,10 +416,14 @@ try {
     appWindows.some((item) => /TurnAround/i.test(item.title)),
     `No visible TurnAround window was found (windows: ${JSON.stringify(appWindows)}).`,
   );
-  for (const item of windows) {
+  for (const item of appWindows) {
     assert.ok(
       !/^ConsoleWindowClass$|^CASCADIA_HOSTING_WINDOW_CLASS$/i.test(item.className),
-      `A console window is visible (${item.className} "${item.title}").`,
+      `A console window is visible for the app (${item.className} "${item.title}").`,
+    );
+    assert.ok(
+      !/command prompt|cmd\.exe|powershell/i.test(item.title),
+      `A console window title is visible for the app ("${item.title}").`,
     );
   }
   console.log(`Visible app windows: ${appWindows.map((item) => `"${item.title}"`).join(', ')}`);
