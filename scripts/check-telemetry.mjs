@@ -36,7 +36,7 @@ function fakeSimConnectHandle() {
   return handle;
 }
 
-function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, seconds: 0 }, title = 'FlyByWire A32NX') {
+function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, seconds: 0 }, title = 'FlyByWire A32NX', titleBytes = 256) {
   const floats = [
     sample.lat,
     sample.lon,
@@ -74,7 +74,12 @@ function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, s
   const buffer = {
     readFloat64: () => floats[fi++],
     readInt32: () => ints[ii++],
-    readString256: () => title,
+    readString256: () => {
+      if (titleBytes < 256) throw new RangeError('Illegal offset: short title');
+      return title;
+    },
+    readString: (length) => String(title).slice(0, length),
+    remaining: () => titleBytes,
   };
   handle.emit('simObjectData', { requestID: 2, data: buffer });
 }
@@ -1076,6 +1081,34 @@ console.log('Telemetry manager');
   emitSimObjectData(exceptionHandle, exceptionFlight.samples[0], { year: 2026, month: 12, day: 23, seconds: 12 * 3600 });
   eq(exceptionManager.getStatus().error, null, 'a valid aircraft sample clears the previous exception');
   exceptionManager.stop();
+}
+{
+  // MSFS 2024 can return a TITLE string shorter than 256 bytes.
+  const shortTitleHandle = fakeSimConnectHandle();
+  const shortTitleFlight = buildFlight();
+  let shortTitleNow = shortTitleFlight.samples[0].t;
+  const shortTitleManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => shortTitleNow,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Short Title' }, handle: shortTitleHandle }),
+  });
+  shortTitleManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  shortTitleManager.arm({
+    flightId: 'flt_short_title',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    aircraftCode: 'A320',
+  });
+  emitSimObjectData(shortTitleHandle, shortTitleFlight.samples[0], { year: 2026, month: 12, day: 23, seconds: 12 * 3600 }, 'Airbus A220-300', 248);
+  const shortTitleStatus = shortTitleManager.getStatus();
+  eq(shortTitleStatus.error, null, 'a title shorter than 256 bytes does not fail the sample');
+  ok(shortTitleStatus.live && shortTitleStatus.live.gsKt === shortTitleFlight.samples[0].gsKt, 'live telemetry loads with a short title');
+  eq(shortTitleStatus.simAircraftTitle, 'Airbus A220-300', 'a short aircraft title is still read');
+  shortTitleManager.stop();
 }
 
 // ── 10. One-time filing tokens and signed receipts ─────────────────────────

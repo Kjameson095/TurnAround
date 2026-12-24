@@ -529,7 +529,15 @@ export class TelemetryManager {
         const zuluMonth = data.readInt32();
         const zuluDay = data.readInt32();
         const zuluSeconds = data.readFloat64();
-        const rawTitle = typeof data.readString256 === 'function' ? data.readString256() : '';
+        // MSFS can return fewer than 256 bytes for TITLE. Read the bytes that
+        // remain so a short title does not reject the whole aircraft sample.
+        let rawTitle = '';
+        const remaining = typeof data.remaining === 'function' ? data.remaining() : 256;
+        if (remaining >= 256 && typeof data.readString256 === 'function') {
+          rawTitle = data.readString256();
+        } else if (remaining > 0 && typeof data.readString === 'function') {
+          rawTitle = data.readString(Math.min(remaining, 256));
+        }
         const simAircraftTitle = typeof rawTitle === 'string' ? rawTitle.replace(/\0/g, '').trim().slice(0, 160) : '';
         if (simAircraftTitle) this.simAircraftTitle = simAircraftTitle;
         this._recordSimulatorClock(simulatorClockUtcFromZulu(zuluYear, zuluMonth, zuluDay, zuluSeconds));
