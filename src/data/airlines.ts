@@ -1,6 +1,8 @@
 import type { AcceptanceBand, Airline, CareerFocus } from '../types';
 import { AIRCRAFT, RATINGS_BY_ID } from './fleet';
 import { EXTRA_AIRLINES } from './airlines-extra';
+import { WORLD_AIRLINES } from './airlines-world';
+import { GAPFILL_AIRLINES } from './airlines-gapfill';
 
 const baseAirlineList: Airline[] = [
   // ───────────────────────────── Regional passenger ─────────────────────────────
@@ -114,8 +116,8 @@ const baseAirlineList: Airline[] = [
     region: 'Europe',
     country: 'ES',
     hubs: ['MAD', 'BCN', 'VLC'],
-    fleet: ['AT72'],
-    starterAircraft: 'AT72',
+    fleet: ['AT72', 'CRJ9'],
+    starterAircraft: 'CRJ9',
     brand: '#00437a',
     accent: '#f4c430',
     brandInk: '#ffffff',
@@ -836,7 +838,7 @@ const baseAirlineList: Airline[] = [
   },
 ];
 
-const airlineList: Airline[] = [...baseAirlineList, ...EXTRA_AIRLINES];
+const airlineList: Airline[] = [...baseAirlineList, ...EXTRA_AIRLINES, ...WORLD_AIRLINES, ...GAPFILL_AIRLINES];
 
 export const AIRLINES: Airline[] = airlineList;
 export const AIRLINES_BY_ID: Record<string, Airline> = Object.fromEntries(

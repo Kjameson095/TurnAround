@@ -6,7 +6,7 @@ import { entryAirlines, starterAircraftCodeFor } from './airlines';
 /** Licences a player can choose as their starting type rating for each start path. */
 export const STARTER_LICENSES: Record<StartPath, string[]> = {
   regional: ['e175', 'crj', 'atr72'],
-  lcc: ['b737', 'a320', 'a220'],
+  lcc: ['b737', 'a320'],
   cargo: ['c208', 'atr72'],
 };
 

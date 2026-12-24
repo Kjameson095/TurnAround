@@ -25,11 +25,11 @@ const BASE_TYPE_RATINGS: TypeRating[] = [
     cost: 13500,
     minRank: 0,
     uses: ['passenger'],
-    covers: ['CRJ7', 'CRJ9'],
+    covers: ['CRJ2', 'CRJ7', 'CRJ9'],
     description:
       'Fast, slick regional jet family with firm landing characteristics. Opens the door to North American regional networks.',
     durationWeeks: 6,
-    aircraftNote: 'CRJ-700/550 & CRJ-900',
+    aircraftNote: 'CRJ-200/550/700 & CRJ-900',
     simModels: [
       { name: 'Aerosoft CRJ 550/700/900/1000', source: 'payware', match: ['aerosoft crj', 'crj 550', 'crj 700', 'crj 900', 'crj 1000'] },
     ],
