@@ -469,6 +469,21 @@ console.log('Joining a flight in progress');
   ok(joined.session.verification.directNm < normal.session.verification.directNm, 'joined flight distance is measured from the join point');
   ok(!normal.session.verification.joinedInFlight, 'normal takeoff verification does not set joinedInFlight');
 }
+{
+  const built = buildFlight();
+  const lateIndex = built.samples.findIndex(
+    (sample) =>
+      !sample.onGround &&
+      haversineNm(airports.CDG.lat, airports.CDG.lon, sample.lat, sample.lon) < 30,
+  );
+  const tracker = new FlightTracker({ airports, now: () => built.samples[lateIndex].t });
+  tracker.arm({ flightId: 'flt_late_join', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples.slice(lateIndex)) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'failed', 'a join near arrival cannot complete a verified PIREP');
+  ok(/takeoff from LHR/i.test(session.failure?.message ?? ''), 'late join failure explains that takeoff was not tracked');
+  eq(session.verification, null, 'late join has no verification');
+}
 // A second sample sequence from a later flight requires ack/arm reset.
 const firstId = normal.session.id;
 
@@ -786,6 +801,7 @@ console.log('Telemetry manager');
     simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
   });
   eq(armResult.status.session.state, 'waiting', 'manager arms a tracking session');
+  eq(fakeHandle.requests.length, 2, 'arming a sector re-requests aircraft data while connected');
   ok(armResult.status.timeSync && armResult.status.timeSync.appliedAt, 'armed planned time is sent to MSFS when connected');
   eq(fakeHandle.transmittedEvents.length, 4, 'simulator time sends year, day, hours and minutes');
   eq(
@@ -1027,7 +1043,9 @@ console.log('Telemetry manager');
   });
   eq(cockpitHandle.transmittedEvents.length, 4, 'time is sent when the sector starts without waiting for the flight');
   cockpitNow += 30000;
+  const requestsBeforeCockpit = cockpitHandle.requests.length;
   cockpitHandle.emit('event', { clientEventId: simEventId, data: 1 });
+  eq(cockpitHandle.requests.length, requestsBeforeCockpit + 1, 'entering the cockpit re-requests aircraft data');
   eq(cockpitHandle.transmittedEvents.length, 8, 'entering the cockpit applies the planned time again');
   eq(
     cockpitHandle.transmittedEvents.slice(4).map((entry) => entry[2]).join(','),
@@ -1037,7 +1055,27 @@ console.log('Telemetry manager');
   eq(cockpitManager.getStatus().timeSync?.appliedAt, new Date(cockpitNow).toISOString(), 'the cockpit reapply records a fresh applied time');
   cockpitHandle.emit('event', { clientEventId: simEventId, data: 1 });
   eq(cockpitHandle.transmittedEvents.length, 8, 'repeated in-flight notifications do not resend the time');
+  eq(cockpitHandle.requests.length, requestsBeforeCockpit + 1, 'repeated in-flight notifications do not re-request data');
   cockpitManager.stop();
+}
+{
+  // A SimConnect exception is visible in status until aircraft data arrives.
+  const exceptionHandle = fakeSimConnectHandle();
+  const exceptionFlight = buildFlight();
+  const exceptionManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => exceptionFlight.samples[0].t,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Exception' }, handle: exceptionHandle }),
+  });
+  exceptionManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  exceptionHandle.emit('exception', { exception: 3, exceptionName: 'UNRECOGNIZED_ID', sendId: 2, index: 0 });
+  ok(/UNRECOGNIZED_ID/.test(exceptionManager.getStatus().error || ''), 'SimConnect exceptions are reported in telemetry status');
+  emitSimObjectData(exceptionHandle, exceptionFlight.samples[0], { year: 2026, month: 12, day: 23, seconds: 12 * 3600 });
+  eq(exceptionManager.getStatus().error, null, 'a valid aircraft sample clears the previous exception');
+  exceptionManager.stop();
 }
 
 // ── 10. One-time filing tokens and signed receipts ─────────────────────────

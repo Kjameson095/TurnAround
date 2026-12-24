@@ -29,6 +29,7 @@ const TOUCHDOWN_MAX_CENTERLINE_FT = 250;
 const TOUCHDOWN_EDGE_MARGIN_FT = 200;
 const MIN_AIRBORNE_AGL_FT = 100;
 const JOIN_MIN_ORIGIN_NM = 15;
+const JOIN_MIN_REMAINING_FRACTION = 0.5;
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 
@@ -403,9 +404,16 @@ export class FlightTracker {
         // Tracking armed or first sampled during the initial climb: the aircraft is
         // low over the departure airport, so accept this as the origin takeoff.
         session.originSeen = true;
-      } else if (!session._sawGround && session._firstAirborneOriginNm > JOIN_MIN_ORIGIN_NM) {
-        // Tracking was armed after takeoff: the first sample is already airborne and
-        // well clear of the departure airport. Track the rest of the flight from here.
+      } else if (
+        !session._sawGround &&
+        session._firstAirborneOriginNm > JOIN_MIN_ORIGIN_NM &&
+        haversineNm(sample.lat, sample.lon, session.destinationAirport.lat, session.destinationAirport.lon) >=
+          haversineNm(session.originAirport.lat, session.originAirport.lon, session.destinationAirport.lat, session.destinationAirport.lon) *
+            JOIN_MIN_REMAINING_FRACTION
+      ) {
+        // Tracking was armed after takeoff: the first sample is already airborne,
+        // well clear of the departure airport and at least half the route remains.
+        // Track the rest of the flight from here.
         session.joinedInFlight = true;
         session.originSeen = true;
       } else {

@@ -329,7 +329,9 @@ export function ActiveFlightView({
   const telemetrySubtitle = !session
     ? `Arming telemetry for ${active.flightNo}. This only takes a moment.`
     : session.state === 'waiting'
-      ? `Armed for ${active.flightNo}. Start on the ground at ${active.origin} and take off.`
+      ? live
+        ? `Armed for ${active.flightNo}. Start on the ground at ${active.origin} and take off.`
+        : `Connected to ${telemetry?.sim ?? 'MSFS'}. Waiting for the first aircraft data sample from the simulator.`
       : session.state === 'airborne'
         ? `Following ${active.flightNo} to ${active.destination}. Keep flying; no numbers to write down.`
         : session.state === 'rollout'
@@ -678,6 +680,13 @@ export function ActiveFlightView({
                   <span className="pulse-dot" /> Connected
                 </span>
               </div>
+
+              {telemetry?.error && (
+                <div className="callout callout--bad" role="alert">
+                  <AlertTriangle size={15} />
+                  <span>{telemetry.error}</span>
+                </div>
+              )}
 
               {session?.state === 'failed' ? (
                 <div className="callout callout--bad" role="alert">

@@ -193,6 +193,9 @@ export class TelemetryManager {
     } else if (this.timeSync && this.timeSync.flightId !== session.flightId) {
       this.timeSync = null;
     }
+    // A periodic request sent while MSFS was on the menu can be lost. Re-send it
+    // whenever a sector is armed so the first aircraft sample is requested again.
+    if (this.connected) this._requestSimData();
     return { session, status: this.getStatus() };
   }
 
@@ -367,6 +370,22 @@ export class TelemetryManager {
     if (retry) this._applyScheduledTime({ force: true });
   }
 
+  _requestSimData() {
+    if (!this.connected || !this.handle) return;
+    const { SimConnectConstants, SimConnectPeriod } = this._simconnect || {};
+    if (!SimConnectConstants || !SimConnectPeriod) return;
+    try {
+      this.handle.requestDataOnSimObject(
+        DATA_REQUEST_ID,
+        DATA_DEFINITION_ID,
+        SimConnectConstants.OBJECT_ID_USER,
+        SimConnectPeriod.SECOND,
+      );
+    } catch (error) {
+      this.error = `Telemetry data request failed: ${errorMessage(error)}`;
+    }
+  }
+
   _scheduleRetry() {
     if (this.stopped || this.timer || !this.supported) return;
     this.timer = setTimeout(() => {
@@ -384,9 +403,11 @@ export class TelemetryManager {
     let mod;
     try {
       mod = await import('node-simconnect');
+      // KittyHawk works with MSFS 2020 and MSFS 2024. Fall back to FSX_SP2 only
+      // when the library does not expose KittyHawk.
       session = this.openSimConnect
         ? await this.openSimConnect(mod)
-        : await mod.open(APP_NAME, mod.Protocol.FSX_SP2);
+        : await mod.open(APP_NAME, mod.Protocol?.KittyHawk ?? mod.Protocol?.FSX_SP2);
     } catch (error) {
       if (generation !== this.generation || this.stopped) return;
       this.phase = 'disconnected';
@@ -450,7 +471,11 @@ export class TelemetryManager {
     this.sim = session.recvOpen?.applicationName || 'Microsoft Flight Simulator';
     this.error = null;
     this.lastConnectedAt = new Date(this.now()).toISOString();
-    this._simconnect = { SimConnectConstants: mod.SimConnectConstants, EventFlag: mod.EventFlag };
+    this._simconnect = {
+      SimConnectConstants: mod.SimConnectConstants,
+      EventFlag: mod.EventFlag,
+      SimConnectPeriod: mod.SimConnectPeriod,
+    };
     console.log(`TurnAround telemetry connected to ${this.sim}.`);
     this._applyScheduledTime();
 
@@ -536,6 +561,7 @@ export class TelemetryManager {
           windSpeedKt: Number.isFinite(windSpeedKt) ? windSpeedKt : null,
           aircraftTitle: simAircraftTitle || null,
         });
+        this.error = null;
       } catch (error) {
         this.error = `Telemetry data could not be read: ${errorMessage(error)}`;
       }
@@ -549,7 +575,11 @@ export class TelemetryManager {
       const inFlight = Number(recv.data) === 1;
       const enteredFlight = inFlight && this.simInFlight !== true;
       this.simInFlight = inFlight;
-      if (enteredFlight && this.timeSync) this._applyScheduledTime({ force: true, resetClock: true });
+      if (!enteredFlight) return;
+      // The first request may have been sent before the aircraft loaded. Request
+      // the user aircraft data again as soon as the cockpit becomes active.
+      this._requestSimData();
+      if (this.timeSync) this._applyScheduledTime({ force: true, resetClock: true });
     });
     handle.on('quit', () => drop('MSFS closed. Start MSFS again to resume telemetry.'));
     handle.on('close', () => drop('The connection to MSFS closed. Waiting for MSFS to return.'));
@@ -557,6 +587,8 @@ export class TelemetryManager {
       this.error = errorMessage(error);
     });
     handle.on('exception', (recv) => {
+      const detail = recv?.exceptionName || `code ${recv?.exception ?? 'unknown'}`;
+      this.error = `MSFS reported a SimConnect error: ${detail}.`;
       console.warn('TurnAround telemetry SimConnect exception:', recv?.exception ?? recv);
     });
   }
