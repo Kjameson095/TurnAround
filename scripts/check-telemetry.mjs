@@ -21,11 +21,13 @@ function fakeSimConnectHandle() {
   handle.requests = [];
   handle.mappedEvents = [];
   handle.transmittedEvents = [];
+  handle.subscribedEvents = [];
   handle.closed = false;
   handle.addToDataDefinition = (...args) => handle.definitions.push(args);
   handle.requestDataOnSimObject = (...args) => handle.requests.push(args);
   handle.mapClientEventToSimEvent = (...args) => handle.mappedEvents.push(args);
   handle.transmitClientEvent = (...args) => handle.transmittedEvents.push(args);
+  handle.subscribeToSystemEvent = (...args) => handle.subscribedEvents.push(args);
   handle.close = () => {
     handle.closed = true;
     handle.emit('close');
@@ -58,6 +60,10 @@ function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, s
     sample.onGround ? 1 : 0,
     sample.gearDown === undefined ? 1 : sample.gearDown ? 1 : 0,
     sample.landingLights === undefined ? 1 : sample.landingLights ? 1 : 0,
+    sample.taxiLights === undefined ? 0 : sample.taxiLights ? 1 : 0,
+    sample.strobeLights === undefined ? 0 : sample.strobeLights ? 1 : 0,
+    sample.beaconLights === undefined ? 0 : sample.beaconLights ? 1 : 0,
+    sample.navLights === undefined ? 0 : sample.navLights ? 1 : 0,
     zulu.year,
     zulu.month,
     zulu.day,
@@ -667,9 +673,13 @@ console.log('Telemetry manager');
   const connected = manager.getStatus();
   ok(connected.connected && connected.sim === 'MSFS Test', 'manager connects and reports the simulator name');
   eq(connected.phase, 'connected', 'phase is connected');
-  eq(fakeHandle.definitions.length, 25, '25 SimConnect variables are registered, including the UTC clock read-back and aircraft title');
-  eq(fakeHandle.definitions[24][1], 'TITLE', 'aircraft title variable is registered');
+  eq(fakeHandle.definitions.length, 29, '29 SimConnect variables are registered, including lights, the UTC clock read-back and aircraft title');
+  eq(fakeHandle.definitions[18][1], 'LIGHT TAXI', 'taxi light variable is registered');
+  eq(fakeHandle.definitions[21][1], 'LIGHT NAV', 'nav light variable is registered');
+  eq(fakeHandle.definitions[28][1], 'TITLE', 'aircraft title variable is registered');
   eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
+  eq(fakeHandle.subscribedEvents.length, 1, 'the simulator flight-state system event is subscribed on connect');
+  eq(fakeHandle.subscribedEvents[0][1], 'Sim', 'the Sim system event tracks when a flight is active');
   eq(fakeHandle.mappedEvents.length, 4, 'four SimConnect time events are mapped on connect');
   eq(
     fakeHandle.mappedEvents.map((entry) => entry[1]).join(','),
@@ -712,6 +722,12 @@ console.log('Telemetry manager');
   eq(fakeHandle.transmittedEvents.length, 4, 're-arming the same sector and time does not set simulator time again');
 
   // Simulate SimConnect data packets in the same order as the data definition.
+  Object.assign(fake.samples[fake.samples.length - 1], {
+    taxiLights: true,
+    strobeLights: false,
+    beaconLights: true,
+    navLights: true,
+  });
   const plannedClockMs = Date.parse('2026-12-23T14:27:00.000Z');
   for (const sample of fake.samples) {
     fakeNow = sample.t;
@@ -734,6 +750,13 @@ console.log('Telemetry manager');
   near(after.session.metrics.fpm, 135, 1, 'mock session touchdown rate matches packets');
   near(after.session.metrics.centerlineFt, 8, 2, 'mock session centerline matches packets');
   ok(after.live && after.live.gsKt === 24, 'live telemetry reflects the last packet');
+  eq(after.live.landingLights, true, 'live telemetry exposes landing lights');
+  eq(after.live.taxiLights, true, 'live telemetry exposes taxi lights');
+  eq(after.live.strobeLights, false, 'live telemetry exposes strobe lights');
+  eq(after.live.beaconLights, true, 'live telemetry exposes beacon lights');
+  eq(after.live.navLights, true, 'live telemetry exposes nav lights');
+  eq(after.live.gearDown, true, 'live telemetry exposes gear state');
+  eq(after.live.flapsPercent, 100, 'live telemetry exposes flap setting');
   ok(typeof after.session.filingToken === 'string' && after.session.filingToken.length >= 32, 'completed session exposes a one-time filing token');
   const claimed = manager.claim({
     sessionId: after.session.id,
@@ -880,6 +903,8 @@ console.log('Telemetry manager');
     '2026-12-23T10:00:00.000Z',
     'the read-back status carries the simulator UTC clock',
   );
+  eq(clockHandle.transmittedEvents.length, 8, 'a clock mismatch sends the planned time again');
+  eq(clockManager.getStatus().timeSync?.attempts, 2, 'the retry is counted in the time status');
   clockNow += 1000;
   emitSimObjectData(clockHandle, flight.samples[0], { year: 2026, month: 12, day: 23, seconds: 14 * 3600 + 27 * 60 });
   eq(clockManager.getStatus().timeSync?.clockMatches, true, 'the read-back clock confirms the target time when it matches');
@@ -887,6 +912,43 @@ console.log('Telemetry manager');
   emitSimObjectData(clockHandle, flight.samples[0], { year: 0, month: 0, day: 0, seconds: 0 });
   eq(clockManager.getStatus().timeSync?.simulatorClockUtc, '2026-12-23T14:27:00.000Z', 'invalid clock values do not replace the last good read-back');
   clockManager.stop();
+}
+{
+  // Events sent on the MSFS menu are sent again when the cockpit loads and the Sim event turns on.
+  const cockpitHandle = fakeSimConnectHandle();
+  let cockpitNow = Date.parse('2026-12-23T14:00:00.000Z');
+  const cockpitManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => cockpitNow,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Cockpit' }, handle: cockpitHandle }),
+  });
+  cockpitManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const simEventId = cockpitHandle.subscribedEvents[0][0];
+  cockpitHandle.emit('event', { clientEventId: simEventId, data: 0 });
+  cockpitManager.arm({
+    flightId: 'flt_cockpit',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    aircraftCode: 'A320',
+    simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
+  });
+  eq(cockpitHandle.transmittedEvents.length, 4, 'time is sent when the sector starts without waiting for the flight');
+  cockpitNow += 30000;
+  cockpitHandle.emit('event', { clientEventId: simEventId, data: 1 });
+  eq(cockpitHandle.transmittedEvents.length, 8, 'entering the cockpit applies the planned time again');
+  eq(
+    cockpitHandle.transmittedEvents.slice(4).map((entry) => entry[2]).join(','),
+    '2026,357,14,27',
+    'the cockpit reapply sends the same UTC year, day, hours and minutes',
+  );
+  eq(cockpitManager.getStatus().timeSync?.appliedAt, new Date(cockpitNow).toISOString(), 'the cockpit reapply records a fresh applied time');
+  cockpitHandle.emit('event', { clientEventId: simEventId, data: 1 });
+  eq(cockpitHandle.transmittedEvents.length, 8, 'repeated in-flight notifications do not resend the time');
+  cockpitManager.stop();
 }
 
 // ── 10. One-time filing tokens and signed receipts ─────────────────────────

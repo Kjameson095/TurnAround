@@ -48,14 +48,14 @@ export async function requestWeather(
   return (await response.json()) as WeatherResponse;
 }
 
-export async function requestSimBrief(userId: string): Promise<SimBriefPlan> {
+export async function requestSimBrief(userId: string, options?: { fresh?: boolean }): Promise<SimBriefPlan> {
   const id = userId.trim();
   if (!/^\d{1,7}$/.test(id)) {
     throw new Error('A SimBrief Pilot ID is a number with 1 to 7 digits.');
   }
   let response: Response;
   try {
-    response = await fetch(`/api/simbrief?userid=${encodeURIComponent(id)}`);
+    response = await fetch(`/api/simbrief?userid=${encodeURIComponent(id)}${options?.fresh ? '&fresh=1' : ''}`);
   } catch {
     throw new Error('TurnAround could not reach its local server. Is the app still running?');
   }

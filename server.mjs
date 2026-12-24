@@ -69,6 +69,7 @@ app.get('/api/simbrief', async (req, res) => {
     const plan = await fetchSimBriefPlan({
       userId: req.query.userid,
       username: req.query.username,
+      fresh: req.query.fresh === '1',
     });
     res.set('Cache-Control', 'no-store');
     res.json({ plan });

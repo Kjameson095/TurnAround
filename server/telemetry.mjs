@@ -35,6 +35,8 @@ const TIME_EVENT_IDS = {
   ZULU_HOURS_SET: 3,
   ZULU_MINUTES_SET: 4,
 };
+const SIM_SYSTEM_EVENT_ID = 5;
+const TIME_APPLY_MAX_ATTEMPTS = 5;
 
 const SIM_VARIABLES = [
   ['PLANE LATITUDE', 'degrees', 'FLOAT64'],
@@ -55,6 +57,10 @@ const SIM_VARIABLES = [
   ['SPOILERS HANDLE POSITION', 'percent', 'FLOAT64'],
   ['GEAR HANDLE POSITION', 'Bool', 'INT32'],
   ['LIGHT LANDING', 'Bool', 'INT32'],
+  ['LIGHT TAXI', 'Bool', 'INT32'],
+  ['LIGHT STROBE', 'Bool', 'INT32'],
+  ['LIGHT BEACON', 'Bool', 'INT32'],
+  ['LIGHT NAV', 'Bool', 'INT32'],
   ['AMBIENT WIND DIRECTION', 'degrees', 'FLOAT64'],
   ['AMBIENT WIND VELOCITY', 'knots', 'FLOAT64'],
   // Simulator UTC clock, read back to confirm the assigned departure time took effect.
@@ -88,6 +94,7 @@ function newTimeSync(flightId, simulatorTimeUtc) {
     flightId,
     simulatorTimeUtc,
     appliedAt: null,
+    attempts: 0,
     error: null,
     simulatorClockUtc: null,
     clockCheckedAt: null,
@@ -133,6 +140,7 @@ export class TelemetryManager {
     this.timer = null;
     this.generation = 0;
     this.timeSync = null;
+    this.simInFlight = null;
     this._simconnect = null;
   }
 
@@ -160,6 +168,7 @@ export class TelemetryManager {
     this.connected = false;
     this.sim = null;
     this.simAircraftTitle = null;
+    this.simInFlight = null;
     this.phase = this.supported ? 'disconnected' : 'unsupported';
     this._simconnect = null;
   }
@@ -293,9 +302,9 @@ export class TelemetryManager {
     };
   }
 
-  _applyScheduledTime() {
+  _applyScheduledTime({ force = false, resetClock = false } = {}) {
     const pending = this.timeSync;
-    if (!pending || pending.appliedAt || !this.connected || !this.handle) return;
+    if (!pending || (pending.appliedAt && !force) || !this.connected || !this.handle) return;
     const session = this.tracker.getSession();
     if (!session || session.flightId !== pending.flightId || session.state === 'failed' || session.state === 'complete') return;
     try {
@@ -321,7 +330,13 @@ export class TelemetryManager {
           EventFlag.EVENT_FLAG_GROUPID_IS_PRIORITY,
         );
       }
-      this.timeSync = { ...pending, appliedAt: new Date(this.now()).toISOString(), error: null };
+      this.timeSync = {
+        ...pending,
+        appliedAt: new Date(this.now()).toISOString(),
+        attempts: (pending.attempts ?? 0) + 1,
+        error: null,
+        ...(resetClock ? { simulatorClockUtc: null, clockCheckedAt: null, clockMatches: null } : {}),
+      };
     } catch (error) {
       this.timeSync = { ...pending, error: errorMessage(error) };
     }
@@ -334,11 +349,13 @@ export class TelemetryManager {
     const clockMs = Date.parse(clockUtc);
     const targetMs = Date.parse(pending.simulatorTimeUtc);
     let clockMatches = pending.clockMatches;
+    let retry = false;
     if (pending.appliedAt && clockMatches !== true) {
       if (Number.isFinite(clockMs) && Number.isFinite(targetMs) && Math.abs(clockMs - targetMs) <= TIME_MATCH_TOLERANCE_MS) {
         clockMatches = true;
       } else if (nowMs - Date.parse(pending.appliedAt) >= this.timeReadbackGraceMs) {
         clockMatches = false;
+        retry = (pending.attempts ?? 0) < TIME_APPLY_MAX_ATTEMPTS;
       }
     }
     this.timeSync = {
@@ -347,6 +364,7 @@ export class TelemetryManager {
       clockCheckedAt: new Date(nowMs).toISOString(),
       clockMatches,
     };
+    if (retry) this._applyScheduledTime({ force: true });
   }
 
   _scheduleRetry() {
@@ -396,6 +414,13 @@ export class TelemetryManager {
       }
       for (const [eventName, eventId] of Object.entries(TIME_EVENT_IDS)) {
         handle.mapClientEventToSimEvent(eventId, eventName);
+      }
+      if (typeof handle.subscribeToSystemEvent === 'function') {
+        try {
+          handle.subscribeToSystemEvent(SIM_SYSTEM_EVENT_ID, 'Sim');
+        } catch (error) {
+          console.warn('TurnAround could not subscribe to the MSFS flight state:', errorMessage(error));
+        }
       }
       handle.requestDataOnSimObject(
         DATA_REQUEST_ID,
@@ -469,6 +494,10 @@ export class TelemetryManager {
         const spoilersPercent = data.readFloat64();
         const gearDown = data.readInt32() !== 0;
         const landingLights = data.readInt32() !== 0;
+        const taxiLights = data.readInt32() !== 0;
+        const strobeLights = data.readInt32() !== 0;
+        const beaconLights = data.readInt32() !== 0;
+        const navLights = data.readInt32() !== 0;
         const windDirection = data.readFloat64();
         const windSpeedKt = data.readFloat64();
         const zuluYear = data.readInt32();
@@ -499,6 +528,10 @@ export class TelemetryManager {
           spoilersPercent,
           gearDown,
           landingLights,
+          taxiLights,
+          strobeLights,
+          beaconLights,
+          navLights,
           windDirection: Number.isFinite(windDirection) ? windDirection : null,
           windSpeedKt: Number.isFinite(windSpeedKt) ? windSpeedKt : null,
           aircraftTitle: simAircraftTitle || null,
@@ -508,6 +541,16 @@ export class TelemetryManager {
       }
     });
 
+    // Time events are ignored while MSFS is on the menu or still loading. When the
+    // cockpit becomes active, apply the planned departure again.
+    handle.on('event', (recv) => {
+      if (generation !== this.generation || this.handle !== handle) return;
+      if (recv?.clientEventId !== SIM_SYSTEM_EVENT_ID) return;
+      const inFlight = Number(recv.data) === 1;
+      const enteredFlight = inFlight && this.simInFlight !== true;
+      this.simInFlight = inFlight;
+      if (enteredFlight && this.timeSync) this._applyScheduledTime({ force: true, resetClock: true });
+    });
     handle.on('quit', () => drop('MSFS closed. Start MSFS again to resume telemetry.'));
     handle.on('close', () => drop('The connection to MSFS closed. Waiting for MSFS to return.'));
     handle.on('error', (error) => {

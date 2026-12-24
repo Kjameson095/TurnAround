@@ -1483,6 +1483,25 @@ button.stat-card:hover {
 .sb-foot .text-link {
   font-size: 0.71rem;
 }
+.sb-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(12, 26, 37, 0.09);
+}
+.sb-file .btn {
+  text-decoration: none;
+}
+.sb-file__hint {
+  flex: 1 1 190px;
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
 .briefing-actions {
   display: flex;
   flex-direction: column;

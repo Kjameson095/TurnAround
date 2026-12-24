@@ -7,8 +7,11 @@ import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfo
 import { buildRoster, rosterWeekStart } from '../src/lib/roster';
 import { buildTimetable, localDateAt, localTimeAt, nextTimetableDeparture, plannedDepartureUtcFor, reservationMinutesUntil, zonedDateTimeToUtc } from '../src/lib/timetable';
 import { getRank } from '../src/lib/career';
+import { buildSimBriefDispatchUrl, simbriefAircraftType } from '../src/lib/simbrief';
+import { liveFlightStatus, realismChecks, TAXI_SPEED_LIMIT_KT } from '../src/lib/live-flight';
+import { getAirport } from '../src/data/airports';
 import * as serverRules from '../server/career-rules.mjs';
-import type { TelemetryVerification } from '../src/types';
+import type { TelemetryLive, TelemetrySession, TelemetryVerification } from '../src/types';
 
 const demo = createDemoCareer();
 serverRules.validateCareerEconomics(demo, (message: string) => {
@@ -305,6 +308,41 @@ if (!s.pilot.baseIata || s.pilot.baseHistory?.length !== 1 || s.pilot.baseHistor
   const a220Choices = getApplicationChoices(a220Denied, { includeOutsideRegion: true });
   if (!a220Choices.some((choice) => choice.airline.id === 'breeze' && choice.band === 'high')) {
     throw new Error('An A220 pilot denied by JetBlue should still have high-acceptance Breeze open.');
+  }
+  const expectedA220Operators: Record<string, string[]> = {
+    jetblue: ['A223'],
+    breeze: ['A221', 'A223'],
+    delta: ['A221', 'A223'],
+    airfrance: ['A223'],
+    aircanada: ['A223'],
+    qantaslink: ['A223'],
+  };
+  const a220Operators = AIRLINES.filter((airline) => airlineRatingIds(airline).includes('a220')).map((airline) => airline.id).sort();
+  if (a220Operators.join(',') !== Object.keys(expectedA220Operators).sort().join(',')) {
+    throw new Error(`A220 airline list changed: ${a220Operators.join(', ')}`);
+  }
+  for (const [airlineId, expectedCodes] of Object.entries(expectedA220Operators)) {
+    const codes = [...new Set(AIRLINE_ROUTES[airlineId].filter((route) => AIRCRAFT[route.aircraftCode].ratingId === 'a220').map((route) => route.aircraftCode))].sort();
+    if (codes.join(',') !== [...expectedCodes].sort().join(',')) {
+      throw new Error(`${airlineId} A220 routes use ${codes.join(', ') || 'none'}, expected ${expectedCodes.join(', ')}`);
+    }
+  }
+  const a220JobPilot = createCareer({ name: 'A220 Jobs', focus: 'passenger', path: 'cadet' });
+  a220JobPilot.pilot.ratingIds = ['a220'];
+  a220JobPilot.pilot.employerId = 'jetblue';
+  a220JobPilot.pilot.hiredAt = '2025-01-01T00:00:00.000Z';
+  a220JobPilot.pilot.rankIndex = 3;
+  a220JobPilot.pilot.hours = 150;
+  a220JobPilot.pilot.flights = 40;
+  a220JobPilot.pilot.landingCount = 10;
+  a220JobPilot.pilot.landingSum = 800;
+  const a220JobOffers = getOffers(a220JobPilot);
+  if (a220JobOffers.length === 0) throw new Error('An A220 pilot at JetBlue should see airline offers.');
+  if (a220JobOffers.some((offer) => !airlineRatingIds(getAirline(offer.airlineId)!).includes('a220'))) {
+    throw new Error('Job offers included an airline that does not fly a rating the pilot holds.');
+  }
+  if (!a220JobOffers.some((offer) => offer.airlineId === 'delta')) {
+    throw new Error('An A220 pilot at JetBlue should see Delta as an A220 job offer.');
   }
   const a320FreeAgent = createCareer({ name: 'A320 Recovery', focus: 'passenger', path: 'cadet' });
   a320FreeAgent.pilot.ratingIds = ['a320'];
@@ -651,6 +689,255 @@ console.log('telemetry verification checks passed');
     dayHours: totals.dayHours,
     nightHours: totals.nightHours,
   });
+}
+
+// SimBrief dispatch URLs prefill the selected sector for filing in the browser.
+{
+  const delta = getAirline('delta')!;
+  const route = getRoute('delta:ATL-JFK:0')!;
+  const url = new URL(
+    buildSimBriefDispatchUrl({
+      pilotId: '123456',
+      airline: delta,
+      route,
+      departureUtc: new Date('2026-12-24T19:05:00.000Z'),
+    }),
+  );
+  if (`${url.origin}${url.pathname}` !== 'https://dispatch.simbrief.com/options/custom') {
+    throw new Error(`SimBrief dispatch URL uses an unexpected endpoint: ${url.origin}${url.pathname}`);
+  }
+  const expectParam = (key: string, value: string) => {
+    if (url.searchParams.get(key) !== value) {
+      throw new Error(`SimBrief dispatch URL ${key} was ${url.searchParams.get(key)}, expected ${value}.`);
+    }
+  };
+  expectParam('airline', 'DAL');
+  expectParam('fltnum', '419');
+  expectParam('type', 'A320');
+  expectParam('orig', 'KATL');
+  expectParam('dest', 'KJFK');
+  expectParam('date', '24DEC26');
+  expectParam('deph', '19');
+  expectParam('depm', '05');
+  expectParam('steh', '2');
+  expectParam('stem', '05');
+  expectParam('callsign', 'DAL419');
+  expectParam('altn', 'KBOS');
+  expectParam('fl', '33000');
+  expectParam('pid', '123456');
+
+  const laxRoute = ALL_ROUTES.find((item) => item.origin === 'LAX')!;
+  const laxDeparture = plannedDepartureUtcFor('LAX', '2026-12-31', '18:00')!;
+  const laxUrl = new URL(
+    buildSimBriefDispatchUrl({
+      pilotId: '7654321',
+      airline: getAirline(laxRoute.airlineId)!,
+      route: laxRoute,
+      departureUtc: laxDeparture,
+    }),
+  );
+  if (laxDeparture.toISOString() !== '2027-01-01T02:00:00.000Z') {
+    throw new Error(`LAX New Year local departure converted to ${laxDeparture.toISOString()} instead of 2027-01-01T02:00:00.000Z.`);
+  }
+  if (laxUrl.searchParams.get('date') !== '01JAN27' || laxUrl.searchParams.get('deph') !== '02' || laxUrl.searchParams.get('depm') !== '00') {
+    throw new Error(`SimBrief dispatch URL did not use the UTC departure date across New Year: ${laxUrl.search}`);
+  }
+
+  const typeMap: Record<string, string> = {
+    AT72: 'AT76',
+    AT7F: 'AT76',
+    AT42: 'AT46',
+    E75L: 'E175',
+    A221: 'BCS1',
+    A223: 'BCS3',
+    B38F: 'B738',
+    B73F: 'B737',
+    B748F: 'B48F',
+    B744F: 'B74F',
+    A33F: 'A332',
+    A34F: 'A343',
+    A31F: 'A310',
+    B72F: 'B722',
+    B46F: 'B462',
+    M11F: 'MD1F',
+    E19F: 'E190',
+    C408: 'C208',
+    BE99: 'B190',
+    SF3F: 'SF34',
+    DC6F: 'DC6',
+  };
+  for (const [appCode, simbriefCode] of Object.entries(typeMap)) {
+    if (simbriefAircraftType(appCode) !== simbriefCode) {
+      throw new Error(`SimBrief type for ${appCode} should be ${simbriefCode}, got ${simbriefAircraftType(appCode)}.`);
+    }
+    if (!AIRCRAFT[appCode]) throw new Error(`SimBrief type map references unknown aircraft ${appCode}.`);
+  }
+  if (simbriefAircraftType('A320') !== 'A320') throw new Error('A supported SimBrief type should pass through unchanged.');
+  for (const item of ALL_ROUTES) {
+    const dispatchUrl = new URL(
+      buildSimBriefDispatchUrl({
+        pilotId: '123456',
+        airline: getAirline(item.airlineId)!,
+        route: item,
+        departureUtc: new Date('2026-12-24T12:00:00.000Z'),
+      }),
+    );
+    for (const key of ['airline', 'fltnum', 'type', 'orig', 'dest', 'date', 'deph', 'depm', 'steh', 'stem', 'callsign', 'altn', 'fl', 'pid']) {
+      if (!dispatchUrl.searchParams.get(key)) throw new Error(`SimBrief dispatch URL for ${item.id} is missing ${key}.`);
+    }
+  }
+  console.log('SimBrief dispatch URL checks passed', { sample: route.id, date: '01JAN27', mappedTypes: Object.keys(typeMap).length });
+}
+
+// Live flight status and realism checks from telemetry samples.
+{
+  const route = getRoute('delta:ATL-JFK:0')!;
+  const atl = getAirport('ATL')!;
+  const jfk = getAirport('JFK')!;
+  const nowMs = Date.parse('2026-12-24T19:00:00.000Z');
+  const baseLive: TelemetryLive = {
+    lat: atl.lat,
+    lon: atl.lon,
+    aglFt: 0,
+    iasKt: 0,
+    gsKt: 0,
+    vsFpm: 0,
+    heading: 90,
+    onGround: true,
+    landingLights: false,
+    taxiLights: true,
+    strobeLights: false,
+    beaconLights: true,
+    navLights: true,
+    gearDown: true,
+    flapsPercent: 0,
+    spoilersPercent: 0,
+  };
+  const sessionBase: TelemetrySession = {
+    id: 'live_test',
+    flightId: 'live_flight',
+    origin: 'ATL',
+    destination: 'JFK',
+    startedAt: '2026-12-24T18:50:00.000Z',
+    armedAt: '2026-12-24T18:50:00.000Z',
+    state: 'waiting',
+    originSeen: true,
+    takeoffAt: null,
+    touchdownAt: null,
+    rolloutAt: null,
+    completedAt: null,
+    pathNm: 0,
+    maxAglFt: 0,
+    goArounds: 0,
+    bounces: 0,
+    linkLosses: 0,
+    runway: null,
+    metrics: null,
+    verification: null,
+    filingToken: null,
+    tokenIssuedAt: null,
+    failure: null,
+  };
+
+  const preflight = liveFlightStatus(baseLive, sessionBase, route, nowMs)!;
+  if (preflight.phase !== 'preflight' || preflight.label !== 'Preflight') {
+    throw new Error(`Parked at the gate should be preflight, got ${preflight.phase}.`);
+  }
+  const taxiLive = { ...baseLive, gsKt: 18 };
+  const taxi = liveFlightStatus(taxiLive, sessionBase, route, nowMs)!;
+  if (taxi.phase !== 'taxi') throw new Error(`Moving on the ground before takeoff should be taxi, got ${taxi.phase}.`);
+  const taxiChecks = realismChecks(taxiLive, taxi.phase);
+  const checkTone = (id: string) => taxiChecks.find((check) => check.id === id)?.tone;
+  if (checkTone('taxi-lights') !== 'good' || checkTone('strobes') !== 'good' || checkTone('taxi-speed') !== 'good') {
+    throw new Error('Taxi lights on, strobes off and 18 kt should pass the taxi checks.');
+  }
+  const fastTaxiLive = { ...taxiLive, gsKt: TAXI_SPEED_LIMIT_KT + 5, taxiLights: false, strobeLights: true, landingLights: false };
+  const fastTaxiChecks = realismChecks(fastTaxiLive, taxi.phase);
+  for (const id of ['taxi-lights', 'strobes', 'taxi-speed']) {
+    if (fastTaxiChecks.find((check) => check.id === id)?.tone !== 'warn') {
+      throw new Error(`Fast taxi with taxi lights off and strobes on should warn for ${id}.`);
+    }
+  }
+
+  const takeoffLive = {
+    ...baseLive,
+    lat: atl.lat + 0.05,
+    lon: atl.lon,
+    aglFt: 900,
+    iasKt: 160,
+    gsKt: 170,
+    vsFpm: 1800,
+    onGround: false,
+    landingLights: true,
+    taxiLights: false,
+    strobeLights: true,
+    gearDown: false,
+  };
+  const takeoff = liveFlightStatus(
+    takeoffLive,
+    { ...sessionBase, state: 'airborne', takeoffAt: new Date(nowMs - 30000).toISOString() },
+    route,
+    nowMs,
+  )!;
+  if (takeoff.phase !== 'takeoff') throw new Error(`Early climb after takeoff should be takeoff, got ${takeoff.phase}.`);
+  if (takeoff.eteMinutes === null || takeoff.progressPct === null) {
+    throw new Error('Airborne status should show ETE and route progress.');
+  }
+
+  const midLat = (atl.lat + jfk.lat) / 2;
+  const midLon = (atl.lon + jfk.lon) / 2;
+  const cruiseLive = { ...takeoffLive, lat: midLat, lon: midLon, aglFt: 33000, gsKt: 450, vsFpm: 0 };
+  const cruise = liveFlightStatus(
+    cruiseLive,
+    { ...sessionBase, state: 'airborne', takeoffAt: '2026-12-24T18:55:00.000Z' },
+    route,
+    nowMs,
+  )!;
+  if (cruise.phase !== 'cruise') throw new Error(`Level flight at altitude should be cruise, got ${cruise.phase}.`);
+  if (cruise.progressPct === null || cruise.progressPct < 35 || cruise.progressPct > 65) {
+    throw new Error(`Midpoint progress should be near 50%, got ${cruise.progressPct}.`);
+  }
+  const cruiseChecks = realismChecks(cruiseLive, cruise.phase);
+  if (cruiseChecks.find((check) => check.id === 'landing-lights')?.tone !== 'neutral') {
+    throw new Error('Landing lights above 10,000 ft should be neutral.');
+  }
+  if (cruiseChecks.find((check) => check.id === 'gear')?.tone !== 'good') {
+    throw new Error('Gear up in cruise should pass the gear check.');
+  }
+
+  const descent = liveFlightStatus({ ...cruiseLive, vsFpm: -1200 }, { ...sessionBase, state: 'airborne', takeoffAt: '2026-12-24T18:55:00.000Z' }, route, nowMs)!;
+  if (descent.phase !== 'descent') throw new Error(`Negative vertical speed away from arrival should be descent, got ${descent.phase}.`);
+
+  const approachLive = {
+    ...cruiseLive,
+    lat: jfk.lat + 0.03,
+    lon: jfk.lon,
+    aglFt: 1800,
+    iasKt: 150,
+    gsKt: 155,
+    vsFpm: -700,
+    gearDown: true,
+    flapsPercent: 30,
+    landingLights: true,
+  };
+  const approach = liveFlightStatus(approachLive, { ...sessionBase, state: 'airborne', takeoffAt: '2026-12-24T18:55:00.000Z' }, route, nowMs)!;
+  if (approach.phase !== 'approach') throw new Error(`Close to arrival on final should be approach, got ${approach.phase}.`);
+  if (realismChecks(approachLive, approach.phase).find((check) => check.id === 'gear')?.tone !== 'good') {
+    throw new Error('Gear down on approach should pass the gear check.');
+  }
+  const gearUpApproach = realismChecks({ ...approachLive, gearDown: false }, approach.phase);
+  if (gearUpApproach.find((check) => check.id === 'gear')?.tone !== 'warn') {
+    throw new Error('Gear up on approach should warn.');
+  }
+
+  const rolloutLive = { ...baseLive, lat: jfk.lat, lon: jfk.lon, gsKt: 90, gearDown: true, landingLights: true, strobeLights: true };
+  const rollout = liveFlightStatus(rolloutLive, { ...sessionBase, state: 'rollout', touchdownAt: '2026-12-24T18:59:00.000Z' }, route, nowMs)!;
+  if (rollout.phase !== 'rollout') throw new Error(`Ground roll above taxi speed should be rollout, got ${rollout.phase}.`);
+  const taxiIn = liveFlightStatus({ ...rolloutLive, gsKt: 20 }, { ...sessionBase, state: 'complete' }, route, nowMs)!;
+  if (taxiIn.phase !== 'taxi-in') throw new Error(`Slow movement after landing should be taxi in, got ${taxiIn.phase}.`);
+  const parked = liveFlightStatus({ ...rolloutLive, gsKt: 0 }, { ...sessionBase, state: 'complete' }, route, nowMs)!;
+  if (parked.phase !== 'parked') throw new Error(`Stopped after landing should be parked, got ${parked.phase}.`);
+  console.log('Live flight status and realism checks passed', { preflight: preflight.label, cruise: cruise.label, progressPct: cruise.progressPct, checks: cruiseChecks.length });
 }
 
 // Server rules must match the app engine and the bundled career data snapshot.

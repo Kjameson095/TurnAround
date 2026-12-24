@@ -49,6 +49,7 @@ import {
 } from '../lib/aviation';
 import { getRank, type CompleteFlightResult } from '../lib/career';
 import { formatSimBriefWeight, planMatchesRoute } from '../lib/weather';
+import { liveFlightStatus, realismChecks } from '../lib/live-flight';
 import { AirlineMark, GradeBadge, Modal, PageHeader, ProgressRing } from '../components/ui';
 
 function simulatorTimeCallout(
@@ -69,9 +70,9 @@ function simulatorTimeCallout(
       return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}). The MSFS clock confirms it: ${clock}.`, warn: false };
     }
     if (sync.clockMatches === false && clock) {
-      return { text: `TurnAround set MSFS local time to ${localTime} at ${originCity} (${active.plannedDate}), but the MSFS clock reads ${clock}. Set it manually in MSFS if it is wrong.`, warn: true };
+      return { text: `TurnAround tried to set MSFS local time to ${localTime} at ${originCity} (${active.plannedDate}), but the MSFS clock reads ${clock}. Turn off Live Time in MSFS Flight Conditions if it is on, or set the time manually.`, warn: true };
     }
-    return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}). Waiting for the MSFS clock to confirm the new time.`, warn: false };
+    return { text: `TurnAround sent MSFS local time ${localTime} at ${originCity} (${active.plannedDate}). Waiting for the MSFS clock to confirm it.`, warn: false };
   }
   if (telemetry && !telemetry.supported) {
     return { text: `Automatic MSFS time setting is not available on this PC. Set MSFS to ${localTime} local manually.`, warn: true };
@@ -336,6 +337,10 @@ export function ActiveFlightView({
           : session.state === 'complete'
             ? 'Verified. Filing the PIREP now.'
             : 'This flight could not be verified automatically.';
+  const liveStatus = live ? liveFlightStatus(live, session, route) : null;
+  const realism = live && liveStatus ? realismChecks(live, liveStatus.phase) : [];
+  const realismWarnings = realism.filter((check) => check.tone === 'warn').length;
+  const realismGood = realism.filter((check) => check.tone === 'good').length;
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -487,7 +492,7 @@ export function ActiveFlightView({
                       <strong className="mono">{active.plannedDepartureLocal}</strong> local at {active.origin}
                       {active.plannedDate ? ` · ${active.plannedDate}` : ''}.{' '}
                       {active.plannedDate
-                        ? 'TurnAround sets MSFS local time to this departure when the sector starts.'
+                        ? 'TurnAround sets MSFS local time to this departure when you load into the flight.'
                         : 'Set MSFS time to match if you want that daylight.'}{' '}
                       The timetable is only a guide.
                     </dd>
@@ -682,14 +687,78 @@ export function ActiveFlightView({
               ) : (
                 <>
                   {live && (
-                    <div className="telemetry-live" aria-label="Live aircraft telemetry">
-                      <div><span>IAS</span><strong className="mono">{live.iasKt} kt</strong></div>
-                      <div><span>Ground speed</span><strong className="mono">{live.gsKt} kt</strong></div>
-                      <div><span>Altitude AGL</span><strong className="mono">{live.aglFt.toLocaleString('en-US')} ft</strong></div>
-                      <div><span>Vertical speed</span><strong className="mono">{live.vsFpm > 0 ? '+' : ''}{live.vsFpm} fpm</strong></div>
-                      <div><span>Heading</span><strong className="mono">{String(live.heading).padStart(3, '0')}°</strong></div>
-                      <div><span>Aircraft</span><strong>{live.onGround ? 'On ground' : 'Airborne'}</strong></div>
-                    </div>
+                    <>
+                      {liveStatus && (
+                        <div className="live-status" aria-label="Current flight status">
+                          <div className="live-status__head">
+                            <div>
+                              <span className="live-status__label">Flight status</span>
+                              <strong>{liveStatus.label}</strong>
+                            </div>
+                            {liveStatus.distanceToDestinationNm !== null && (
+                              <div className="live-status__dest">
+                                <strong className="mono">
+                                  {liveStatus.distanceToDestinationNm.toLocaleString('en-US')} nm
+                                </strong>
+                                <span>
+                                  to {active.destination}
+                                  {liveStatus.eteMinutes !== null && !live.onGround
+                                    ? ` · ~${formatDuration(liveStatus.eteMinutes)}`
+                                    : ''}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          {liveStatus.progressPct !== null && (
+                            <div
+                              className="live-status__progress"
+                              role="progressbar"
+                              aria-label="Route progress"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={liveStatus.progressPct}
+                            >
+                              <span style={{ width: `${liveStatus.progressPct}%` }} />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="telemetry-live" aria-label="Live aircraft telemetry">
+                        <div><span>IAS</span><strong className="mono">{live.iasKt} kt</strong></div>
+                        <div><span>Ground speed</span><strong className="mono">{live.gsKt} kt</strong></div>
+                        <div><span>Altitude AGL</span><strong className="mono">{live.aglFt.toLocaleString('en-US')} ft</strong></div>
+                        <div><span>Vertical speed</span><strong className="mono">{live.vsFpm > 0 ? '+' : ''}{live.vsFpm} fpm</strong></div>
+                        <div><span>Heading</span><strong className="mono">{String(live.heading).padStart(3, '0')}°</strong></div>
+                        <div>
+                          <span>Gear · flaps</span>
+                          <strong className="mono">{live.gearDown ? 'Down' : 'Up'} · {live.flapsPercent}%</strong>
+                        </div>
+                      </div>
+                      {liveStatus && realism.length > 0 && (
+                        <div className="realism-panel" aria-label="Realism checks">
+                          <div className="realism-panel__head">
+                            <span className="eyebrow eyebrow--plain">Realism checks</span>
+                            <span className={`tag ${realismWarnings > 0 ? 'tag--warn' : realismGood > 0 ? 'tag--good' : 'tag--outline'}`}>
+                              {realismWarnings > 0
+                                ? `${realismWarnings} to check`
+                                : realismGood > 0
+                                  ? 'All OK'
+                                  : 'Monitoring'}
+                            </span>
+                          </div>
+                          <ul className="realism-list">
+                            {realism.map((check) => (
+                              <li key={check.id} className={`realism-item realism-item--${check.tone}`}>
+                                <span className="realism-item__mark" aria-hidden="true" />
+                                <span className="realism-item__name">{check.label}</span>
+                                <strong className="mono">{check.value}</strong>
+                                <small>{check.note}</small>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {telemetry?.simAircraftTitle && (

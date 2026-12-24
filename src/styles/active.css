@@ -908,6 +908,126 @@
   flex: none;
   white-space: nowrap;
 }
+.live-status {
+  margin-bottom: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(43, 127, 149, 0.25);
+  background: #f3f9fa;
+}
+.live-status__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.live-status__label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.5rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+.live-status__head > div > strong {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  line-height: 1.05;
+  text-transform: uppercase;
+  color: var(--ink-900);
+}
+.live-status__dest {
+  text-align: right;
+}
+.live-status__dest strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--ink-900);
+}
+.live-status__dest span {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.65rem;
+  color: var(--muted);
+}
+.live-status__progress {
+  height: 5px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: rgba(12, 26, 37, 0.09);
+  overflow: hidden;
+}
+.live-status__progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sky);
+  transition: width 0.4s var(--ease);
+}
+.realism-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.realism-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.realism-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.realism-item {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(12, 26, 37, 0.025);
+}
+.realism-item__mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted-2);
+  opacity: 0.55;
+}
+.realism-item--good .realism-item__mark {
+  background: var(--good);
+  opacity: 1;
+}
+.realism-item--warn {
+  background: var(--warn-soft);
+}
+.realism-item--warn .realism-item__mark {
+  background: var(--warn);
+  opacity: 1;
+}
+.realism-item__name {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--ink-900);
+}
+.realism-item > strong {
+  font-size: 0.68rem;
+  color: var(--ink-900);
+}
+.realism-item small {
+  grid-column: 2 / -1;
+  font-size: 0.64rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
 .telemetry-live {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

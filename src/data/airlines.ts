@@ -368,7 +368,7 @@ const baseAirlineList: Airline[] = [
     region: 'North America',
     country: 'US',
     hubs: ['ATL', 'DTW', 'MSP', 'SLC', 'JFK', 'LAX', 'SEA', 'BOS'],
-    fleet: ['A223', 'A320', 'A21N', 'B738', 'B739', 'B752', 'B763', 'A333', 'A339', 'A359'],
+    fleet: ['A221', 'A223', 'A320', 'A21N', 'B738', 'B739', 'B752', 'B763', 'A333', 'A339', 'A359'],
     brand: '#0b2265',
     accent: '#c01933',
     brandInk: '#ffffff',

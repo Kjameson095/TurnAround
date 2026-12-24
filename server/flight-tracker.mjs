@@ -298,6 +298,10 @@ export class FlightTracker {
       spoilersPercent: clamp(finiteNumber(input.spoilersPercent) ?? 0, 0, 100),
       gearDown: input.gearDown === undefined ? true : Boolean(input.gearDown),
       landingLights: input.landingLights === undefined ? true : Boolean(input.landingLights),
+      taxiLights: input.taxiLights === undefined ? false : Boolean(input.taxiLights),
+      strobeLights: input.strobeLights === undefined ? false : Boolean(input.strobeLights),
+      beaconLights: input.beaconLights === undefined ? false : Boolean(input.beaconLights),
+      navLights: input.navLights === undefined ? false : Boolean(input.navLights),
       windDirection: finiteNumber(input.windDirection),
       windSpeedKt: finiteNumber(input.windSpeedKt),
       aircraftTitle: typeof input.aircraftTitle === 'string' ? input.aircraftTitle : null,
@@ -314,6 +318,14 @@ export class FlightTracker {
       vsFpm: Math.round(sample.vsFpm),
       heading: Math.round(((sample.heading % 360) + 360) % 360),
       onGround: sample.onGround,
+      landingLights: sample.landingLights,
+      taxiLights: sample.taxiLights,
+      strobeLights: sample.strobeLights,
+      beaconLights: sample.beaconLights,
+      navLights: sample.navLights,
+      gearDown: sample.gearDown,
+      flapsPercent: Math.round(sample.flapsPercent),
+      spoilersPercent: Math.round(sample.spoilersPercent),
     };
 
     const session = this.session;

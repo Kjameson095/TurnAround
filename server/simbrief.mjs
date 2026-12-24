@@ -141,7 +141,7 @@ export function normaliseSimBrief(data, userId) {
   };
 }
 
-export async function fetchSimBriefPlan({ userId, username }) {
+export async function fetchSimBriefPlan({ userId, username, fresh = false }) {
   const cleanUserId = String(userId || '').trim();
   const cleanUsername = String(username || '').trim();
   if (!cleanUserId && !cleanUsername) throw new Error('Enter your SimBrief Pilot ID first.');
@@ -153,7 +153,7 @@ export async function fetchSimBriefPlan({ userId, username }) {
   }
   const cacheKey = cleanUserId ? `id:${cleanUserId}` : `user:${cleanUsername.toLowerCase()}`;
   const cached = cache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.plan;
+  if (!fresh && cached && cached.expires > Date.now()) return cached.plan;
 
   const url = new URL(SIMBRIEF_URL);
   if (cleanUserId) url.searchParams.set('userid', cleanUserId);

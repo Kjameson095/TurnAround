@@ -404,27 +404,30 @@ export default function App() {
     })();
   }, [career, careerReady, telemetry, toast]);
 
-  const fetchSimBriefFor = useCallback(async (id: string): Promise<{ ok: boolean; error?: string }> => {
-    const ticket = ++simbriefTicket.current;
-    setSimbrief((previous) => ({
-      plan: previous.plan && previous.plan.userId === id ? previous.plan : null,
-      loading: true,
-      error: null,
-    }));
-    try {
-      const plan = await requestSimBrief(id);
-      if (ticket === simbriefTicket.current) {
-        setSimbrief({ plan, loading: false, error: null });
+  const fetchSimBriefFor = useCallback(
+    async (id: string, options?: { fresh?: boolean }): Promise<{ ok: boolean; error?: string }> => {
+      const ticket = ++simbriefTicket.current;
+      setSimbrief((previous) => ({
+        plan: previous.plan && previous.plan.userId === id ? previous.plan : null,
+        loading: true,
+        error: null,
+      }));
+      try {
+        const plan = await requestSimBrief(id, options);
+        if (ticket === simbriefTicket.current) {
+          setSimbrief({ plan, loading: false, error: null });
+        }
+        return { ok: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not load your SimBrief flight plan.';
+        if (ticket === simbriefTicket.current) {
+          setSimbrief({ plan: null, loading: false, error: message });
+        }
+        return { ok: false, error: message };
       }
-      return { ok: true };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not load your SimBrief flight plan.';
-      if (ticket === simbriefTicket.current) {
-        setSimbrief({ plan: null, loading: false, error: message });
-      }
-      return { ok: false, error: message };
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     const savedId = boot.settings.simbriefUserId.trim();
@@ -460,7 +463,7 @@ export default function App() {
   const refreshSimbrief = useCallback(() => {
     const id = settings.simbriefUserId.trim();
     if (/^\d{1,7}$/.test(id)) {
-      void fetchSimBriefFor(id);
+      void fetchSimBriefFor(id, { fresh: true });
     }
   }, [settings.simbriefUserId, fetchSimBriefFor]);
 

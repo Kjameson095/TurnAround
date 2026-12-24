@@ -653,7 +653,7 @@ export function buildOffer(pilot: Pilot, airline: Airline, performance: PilotPer
 }
 
 /**
- * Returns every airline offer a pilot can see for their current focus:
+ * Returns every airline offer a pilot can see for their current focus and held ratings:
  * all carriers when unemployed, or only higher-tier carriers once employed.
  */
 export function getOffers(state: CareerState): Offer[] {
@@ -669,6 +669,8 @@ export function getOffers(state: CareerState): Offer[] {
     acceptedApplication(airline.id) ||
     !pilot.preferredRegions?.length ||
     pilot.preferredRegions.includes(airline.region);
+  const fliesHeldRating = (airline: Airline) =>
+    airlineRatingIds(airline).some((ratingId) => pilot.ratingIds.includes(ratingId));
   const sortOffers = (a: Offer, b: Offer) => {
     if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
     const tierDiff = TIER_VALUE[a.tier] - TIER_VALUE[b.tier];
@@ -678,11 +680,13 @@ export function getOffers(state: CareerState): Offer[] {
   if (!currentEmployer && applications) {
     return AIRLINES.filter((airline) => airline.cargo === (pilot.focus === 'cargo'))
       .filter((airline) => acceptedApplication(airline.id))
+      .filter(fliesHeldRating)
       .map((airline) => buildOffer(pilot, airline, performance))
       .sort(sortOffers);
   }
   return AIRLINES.filter((airline) => airline.cargo === (pilot.focus === 'cargo'))
     .filter((airline) => airline.id !== pilot.employerId)
+    .filter(fliesHeldRating)
     .filter(regionAllowed)
     .filter(
       (airline) =>

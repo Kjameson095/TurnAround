@@ -51,6 +51,7 @@ import {
   zonedDateTimeToUtc,
 } from '../lib/timetable';
 import { formatSimBriefWeight, planMatchesRoute, weatherConditions } from '../lib/weather';
+import { buildSimBriefDispatchUrl } from '../lib/simbrief';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
 import { WeatherPanel, type WeatherSnapshot } from '../components/WeatherPanel';
 
@@ -168,6 +169,7 @@ export function FlightBoard({
     initialReservation && isValidLocalDate(initialReservation.plannedDate) ? initialReservation.plannedDate : null,
   );
   const [reminderNote, setReminderNote] = useState<string | null>(null);
+  const [simbriefPending, setSimbriefPending] = useState(false);
   const briefingRef = useRef<HTMLDivElement | null>(null);
   const consumedRef = useRef(false);
   const preferredTimeAppliedRef = useRef(false);
@@ -193,6 +195,16 @@ export function FlightBoard({
       onConsumeInitialRoute();
     }
   }, [initialRouteId, onConsumeInitialRoute]);
+
+  useEffect(() => {
+    if (!simbriefPending) return;
+    const handleFocus = () => {
+      setSimbriefPending(false);
+      onRefreshSimbrief();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [simbriefPending, onRefreshSimbrief]);
 
   const origins = useMemo(() => {
     const map = new Map<string, string>();
@@ -350,6 +362,16 @@ export function FlightBoard({
       : null;
   const plannedArrivalLocal = plannedArrivalUtc ? localTimeAt(plannedArrivalUtc, plannedDestinationZone) : null;
   const plannedArrivalDateLocal = plannedArrivalUtc ? localDateAt(plannedArrivalUtc, plannedDestinationZone) : null;
+  const simbriefDispatchUrl =
+    selectedRoute && plannedDepartureUtc && /^\d{1,7}$/.test(settings.simbriefUserId.trim())
+      ? buildSimBriefDispatchUrl({
+          pilotId: settings.simbriefUserId,
+          airline,
+          route: selectedRoute,
+          departureUtc: plannedDepartureUtc,
+          alternateIata,
+        })
+      : null;
   const plannedDepartureDaylight =
     plannedDepartureUtc && plannedOrigin ? isDaylightAt(plannedDepartureUtc, plannedOrigin) : null;
   const plannedArrivalDaylight =
@@ -1059,7 +1081,7 @@ export function FlightBoard({
                       ) : (
                         <>
                           <Info size={14} /> Latest OFP is {simbrief.plan.origin.iata || simbrief.plan.origin.icao} →{' '}
-                          {simbrief.plan.destination.iata || simbrief.plan.destination.icao}. Generate this sector in SimBrief, then refresh.
+                          {simbrief.plan.destination.iata || simbrief.plan.destination.icao}. File this sector in SimBrief below, then refresh.
                         </>
                       )}
                     </div>
@@ -1119,6 +1141,23 @@ export function FlightBoard({
                     </div>
                   </>
                 ) : null}
+                {simbriefDispatchUrl && (
+                  <div className="sb-file">
+                    <a
+                      className="btn btn--sm btn--ink"
+                      href={simbriefDispatchUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => setSimbriefPending(true)}
+                    >
+                      <ExternalLink size={14} /> File this sector in SimBrief
+                    </a>
+                    <p className="sb-file__hint">
+                      Opens SimBrief with the route, aircraft and UTC departure filled in. Sign in if asked, then click
+                      Generate Flight. Return here to refresh the OFP automatically.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="card briefing-weather">

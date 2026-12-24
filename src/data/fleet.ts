@@ -97,7 +97,7 @@ const BASE_TYPE_RATINGS: TypeRating[] = [
     uses: ['passenger'],
     covers: ['A221', 'A223'],
     description:
-      'Modern narrowbody regional jet with a spacious cabin and long range. Flies with JetBlue, Delta, Air Canada, Air France and Breeze on short and medium-haul routes.',
+      'Modern narrowbody regional jet with a spacious cabin and long range. Flies with JetBlue, Delta, Air Canada, Air France, Breeze and QantasLink on short and medium-haul routes.',
     durationWeeks: 8,
     aircraftNote: 'A220-100 & A220-300',
     simModels: [

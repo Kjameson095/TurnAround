@@ -476,7 +476,7 @@ export function IntegrationsView({
                 <a className="int-link" href="https://dispatch.simbrief.com/account" target="_blank" rel="noreferrer">
                   SimBrief account settings <ExternalLink size={11} />
                 </a>
-                . Your OFP is read through the public SimBrief API with the client name TurnAround.
+                . Your OFP is read through the public SimBrief API with the client name TurnAround. To file a sector, select it on the Flight board and use File this sector in SimBrief.
               </span>
             </label>
 
@@ -557,8 +557,8 @@ export function IntegrationsView({
                 <span className="int-simbrief__empty-icon"><Sparkles size={22} /></span>
                 <h3>No SimBrief plan linked</h3>
                 <p>
-                  Generate a flight plan in SimBrief with this Pilot ID, then save it here. Your latest OFP will appear on the
-                  Overview, on the Flight board and inside your active sector.
+                  Generate a flight plan in SimBrief with this Pilot ID, or file a selected sector from the Flight board.
+                  Your latest OFP will appear on the Overview, on the Flight board and inside your active sector.
                 </p>
               </div>
             )}

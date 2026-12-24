@@ -587,6 +587,14 @@ export interface TelemetryLive {
   vsFpm: number;
   heading: number;
   onGround: boolean;
+  landingLights: boolean;
+  taxiLights: boolean;
+  strobeLights: boolean;
+  beaconLights: boolean;
+  navLights: boolean;
+  gearDown: boolean;
+  flapsPercent: number;
+  spoilersPercent: number;
 }
 
 export interface TelemetryRunway {
@@ -677,6 +685,7 @@ export interface TelemetryTimeSync {
   flightId: string;
   simulatorTimeUtc: string;
   appliedAt: string | null;
+  attempts?: number;
   error: string | null;
   /** Simulator UTC clock read back from SimConnect, if available. */
   simulatorClockUtc?: string | null;
