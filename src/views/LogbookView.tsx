@@ -539,6 +539,7 @@ function LandingDetail({ log }: { log: FlightLog }) {
   const bonusPct = Math.round(log.pay.landingBonusRate * 100);
   const origin = getAirport(log.origin);
   const destination = getAirport(log.destination);
+  const realism = log.realism ?? log.telemetry?.realism ?? null;
   const airportLabel = `${origin?.name ?? log.origin} (${log.origin}) → ${destination?.name ?? log.destination} (${log.destination})`;
 
   return (
@@ -578,6 +579,7 @@ function LandingDetail({ log }: { log: FlightLog }) {
           <div><span>Flight times</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.airborneMinutes ?? 0))} airborne</strong><small>{formatDuration(Math.round(log.flightTimes.blockMinutes))} gate to gate</small></div>
         )}
         {log.approachType && <div><span>Approach</span><strong>{log.approachType}</strong><small>{log.landingContext?.flightCategory ?? 'Weather category not saved'}</small></div>}
+        {realism && <div><span>Realism</span><strong>{realism.score}/100 · {realism.label}</strong><small>Lights, taxi speed &amp; gear</small></div>}
       </div>
       <p className="landing-detail__route">{airportLabel}</p>
 
@@ -672,6 +674,27 @@ function LandingDetail({ log }: { log: FlightLog }) {
               <div className="callout callout--warn" style={{ marginTop: 12 }}>
                 <AlertTriangle size={15} />
                 <span>Unstable approach penalty -{log.landing.stabilityPenalty}: {log.landing.stabilitySummary}</span>
+              </div>
+            )}
+            {realism && (
+              <div className="log-realism">
+                <div className="log-realism__head">
+                  <span className="eyebrow eyebrow--plain">Realism report</span>
+                  <strong>{realism.score}/100 · {realism.label}</strong>
+                </div>
+                {realism.checks.length > 0 ? (
+                  <ul className="log-realism__list">
+                    {realism.checks.map((check) => (
+                      <li key={check.id}>
+                        <span>{check.label}</span>
+                        <strong className="mono">{check.score}%</strong>
+                        <small>{check.flaggedSeconds > 0 ? `${check.flaggedSeconds}s flagged` : 'Clean'}</small>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="landing-detail__empty">No realism checks were applicable on this sector.</p>
+                )}
               </div>
             )}
             {log.conditions && (

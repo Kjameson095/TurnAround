@@ -1092,7 +1092,12 @@ export interface CompleteFlightResult {
 export function prepareCareerForStorage(state: CareerState): CareerState {
   const next = structuredClone(state);
   next.log = next.log.map((log) => {
-    if (!log.telemetry) return log;
+    if (!log.telemetry) {
+      if (log.realism === undefined) return log;
+      const cleaned = { ...log };
+      delete cleaned.realism;
+      return cleaned;
+    }
     const usable =
       log.unverified !== true &&
       log.telemetry.verified === true &&
@@ -1103,7 +1108,9 @@ export function prepareCareerForStorage(state: CareerState): CareerState {
       log.telemetry.receipt.trim().length > 0 &&
       Boolean(log.telemetry.metrics && typeof log.telemetry.metrics === 'object');
     if (usable) return log;
-    return { ...log, telemetry: null, unverified: true };
+    const downgraded = { ...log, telemetry: null, unverified: true };
+    delete downgraded.realism;
+    return downgraded;
   });
   return next;
 }
@@ -1279,6 +1286,7 @@ export function completeFlight(
     ...(landingContext ? { landingContext } : {}),
     comfort,
     ...(flightTimes ? { flightTimes } : {}),
+    ...(telemetry?.realism ? { realism: structuredClone(telemetry.realism) } : {}),
     approachType,
     ...(diversion ? { diversion } : {}),
     ...(active.plannedDate ? { plannedDate: active.plannedDate } : {}),

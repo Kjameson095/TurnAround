@@ -218,6 +218,20 @@ export interface LandingWind {
   gustKt: number | null;
 }
 
+export interface RealismCheckSummary {
+  id: string;
+  label: string;
+  score: number;
+  trackedSeconds: number;
+  flaggedSeconds: number;
+}
+
+export interface RealismSummary {
+  score: number;
+  label: string;
+  checks: RealismCheckSummary[];
+}
+
 export interface LandingContext {
   runwayIdent: string | null;
   runwayHeading: number | null;
@@ -332,6 +346,7 @@ export interface FlightLog {
   diversion?: Diversion;
   plannedDate?: string | null;
   plannedDepartureLocal?: string | null;
+  realism?: RealismSummary;
 }
 
 export interface ActiveFlight {
@@ -619,6 +634,7 @@ export interface TelemetryVerification {
   source: 'simconnect';
   approach?: ApproachData;
   wind?: LandingWind;
+  realism?: RealismSummary;
   sessionId: string;
   flightId: string;
   logId: string;

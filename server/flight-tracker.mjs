@@ -3,6 +3,13 @@
 // turns a tracked sector into landing metrics plus a verification record.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { matchAircraftTitle, ratingNameForId } from './aircraft-match.mjs';
+import {
+  accumulateRealism,
+  finaliseRealism,
+  newRealismAccumulator,
+  realismChecksFor,
+  realismPhase,
+} from './realism.mjs';
 
 export const NM_TO_FT = 6076.12;
 export const FILING_TOKEN_TTL_MS = 30 * 60 * 1000;
@@ -190,6 +197,7 @@ export class FlightTracker {
         maxBankDeg: 0,
         maxG: 1,
       },
+      _realism: newRealismAccumulator(),
     };
     return this.getSession();
   }
@@ -278,16 +286,21 @@ export class FlightTracker {
     const lon = finiteNumber(input.lon);
     if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
 
+    const aglFt = finiteNumber(input.aglFt) ?? 0;
+    // MSFS can briefly report SIM ON GROUND as true after lift-off. Treat a sample
+    // well above the ground as airborne so a stuck flag cannot hold the takeoff wait.
+    const onGround = Boolean(input.onGround) && aglFt <= 20;
+
     const sample = {
       t,
       lat,
       lon,
-      aglFt: finiteNumber(input.aglFt) ?? 0,
+      aglFt,
       iasKt: Math.max(0, finiteNumber(input.iasKt) ?? 0),
       gsKt: Math.max(0, finiteNumber(input.gsKt) ?? 0),
       vsFpm: finiteNumber(input.vsFpm) ?? 0,
       heading: finiteNumber(input.heading) ?? 0,
-      onGround: Boolean(input.onGround),
+      onGround,
       tdNormalVelocityFps: finiteNumber(input.tdNormalVelocityFps),
       tdLatDeg: finiteNumber(input.tdLatDeg),
       tdLonDeg: finiteNumber(input.tdLonDeg),
@@ -331,6 +344,16 @@ export class FlightTracker {
     const session = this.session;
     if (!session || session.state === 'complete' || session.state === 'failed') return;
 
+    const phase = realismPhase({
+      live: sample,
+      sessionState: session.state,
+      takeoffAtMs: session.takeoffT,
+      originAirport: session.originAirport,
+      destinationAirport: session.destinationAirport,
+      nowMs: t,
+    });
+    accumulateRealism(session._realism, realismChecksFor(sample, phase), t);
+
     if (session.state === 'waiting') this._sampleWaiting(session, sample);
     else if (session.state === 'airborne') this._sampleAirborne(session, sample);
     else if (session.state === 'rollout') this._sampleRollout(session, sample);
@@ -360,8 +383,22 @@ export class FlightTracker {
     // Airborne samples before a takeoff has been observed at the origin.
     if (!session.originSeen) {
       if (sample.aglFt > MIN_AIRBORNE_AGL_FT) session.sawAirborne = true;
-      session._prevOnGround = false;
-      return;
+      const nearOrigin = nearAirport(session.originAirport, sample.lat, sample.lon);
+      if (nearOrigin && sample.aglFt <= 2 && sample.gsKt < 40) {
+        // The sim reported the aircraft as airborne while it is still on the ground
+        // at the departure airport. Keep waiting for the real lift-off.
+        session.originSeen = true;
+        session._prevOnGround = true;
+        return;
+      }
+      if (nearOrigin && sample.aglFt >= 20 && sample.aglFt <= 3000 && sample.gsKt >= 40) {
+        // Tracking armed or first sampled during the initial climb: the aircraft is
+        // low over the departure airport, so accept this as the origin takeoff.
+        session.originSeen = true;
+      } else {
+        session._prevOnGround = false;
+        return;
+      }
     }
 
     // Still skimming the runway on the ground flag flicker; wait for a real lift-off.
@@ -667,6 +704,7 @@ export class FlightTracker {
           maxG: Math.round(rawApproach.maxG * 100) / 100,
         }
       : null;
+    const realism = finaliseRealism(session._realism);
     session.filingToken = randomBytes(32).toString('base64url');
     session.tokenIssuedAt = sample.t;
     session.verification = {
@@ -686,6 +724,7 @@ export class FlightTracker {
       aircraftRatingId: session.aircraftRatingId,
       ...(approach ? { approach } : {}),
       ...(wind ? { wind } : {}),
+      realism,
       runway: touchdown.runway,
       pathNm: Math.round(pathNm * 10) / 10,
       directNm: Math.round(directNm * 10) / 10,

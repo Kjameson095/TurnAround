@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { FILING_TOKEN_TTL_MS, FlightTracker, haversineNm, matchRunway, offsetFromThreshold } from '../server/flight-tracker.mjs';
 import { TelemetryManager } from '../server/telemetry.mjs';
 import { ReceiptAuthority } from '../server/receipts.mjs';
+import { accumulateRealism, finaliseRealism, newRealismAccumulator } from '../server/realism.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const data = JSON.parse(fs.readFileSync(path.join(root, 'server', 'telemetry-data.json'), 'utf8'));
@@ -382,6 +383,66 @@ near(normal.session.verification.maxAglFt, 30000, 600, 'max AGL recorded from cr
 ok(normal.session.verification.flightMinutes > 10, 'airborne time recorded');
 ok(normal.session.verification.takeoffAt && normal.session.verification.touchdownAt && normal.session.verification.rolloutAt, 'event timestamps recorded');
 ok(normal.tracker.getLive()?.onGround === true, 'live telemetry shows the aircraft on the ground at the end');
+const normalRealism = normal.session.verification.realism;
+ok(normalRealism && normalRealism.checks.length === 7, 'verification records realism checks across the whole flight');
+ok(normalRealism.score >= 0 && normalRealism.score <= 100 && typeof normalRealism.label === 'string', 'verification records a realism score and label');
+for (const id of ['landing-lights', 'taxi-lights', 'strobes', 'beacon', 'nav-lights', 'taxi-speed', 'gear']) {
+  const check = normalRealism.checks.find((item) => item.id === id);
+  ok(check && check.trackedSeconds > 0, `realism summary tracks ${id} over the flight`);
+}
+eq(normalRealism.checks.find((item) => item.id === 'landing-lights')?.score, 100, 'landing lights used correctly score 100');
+ok(normalRealism.checks.find((item) => item.id === 'taxi-speed')?.flaggedSeconds > 0, 'taxi speed above 30 kt is flagged');
+{
+  const acc = newRealismAccumulator();
+  accumulateRealism(acc, [{ id: 'landing-lights', tone: 'good' }, { id: 'taxi-lights', tone: 'neutral' }], 1000);
+  accumulateRealism(acc, [{ id: 'landing-lights', tone: 'warn' }, { id: 'taxi-lights', tone: 'neutral' }], 3000);
+  accumulateRealism(acc, [{ id: 'landing-lights', tone: 'good' }, { id: 'taxi-lights', tone: 'good' }], 6000);
+  const summary = finaliseRealism(acc);
+  const landing = summary.checks.find((item) => item.id === 'landing-lights');
+  const taxi = summary.checks.find((item) => item.id === 'taxi-lights');
+  eq(landing?.trackedSeconds, 5, 'realism tracking follows sample time');
+  eq(landing?.flaggedSeconds, 2, 'realism tracking records flagged time');
+  eq(landing?.score, 60, 'realism check score follows good and flagged time');
+  eq(taxi?.score, 100, 'neutral checks do not lower the score');
+  eq(summary.score, 75, 'overall realism score weights tracked time across checks');
+}
+// Ground detection tolerates simulator flag glitches and late arming.
+{
+  const built = buildFlight();
+  const liftIndex = built.samples.findIndex((sample) => !sample.onGround);
+  built.samples[liftIndex] = { ...built.samples[liftIndex], onGround: true, aglFt: 300 };
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_stuck_ground', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  eq(tracker.getSession().state, 'complete', 'a stuck on-ground flag after lift-off does not hold the takeoff wait');
+}
+{
+  const built = buildFlight();
+  const liftIndex = built.samples.findIndex((sample) => !sample.onGround);
+  for (let i = 0; i < liftIndex; i += 1) built.samples[i].onGround = false;
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_false_ground', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  eq(tracker.getSession().state, 'complete', 'an on-ground flag reported false at the gate does not hold the takeoff wait');
+}
+{
+  const built = buildFlight();
+  const liftIndex = built.samples.findIndex((sample) => !sample.onGround);
+  const tracker = new FlightTracker({ airports, now: () => built.samples[liftIndex].t });
+  tracker.arm({ flightId: 'flt_late_arm', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples.slice(liftIndex)) tracker.sample(sample);
+  eq(tracker.getSession().state, 'complete', 'arming at lift-off near the origin still tracks the flight');
+}
+{
+  const built = buildFlight();
+  for (const sample of built.samples) {
+    if (!sample.onGround) sample.onGround = true;
+  }
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_all_stuck_ground', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  eq(tracker.getSession().state, 'complete', 'a permanently stuck on-ground flag does not block the whole flight');
+}
 // A second sample sequence from a later flight requires ack/arm reset.
 const firstId = normal.session.id;
 
@@ -768,6 +829,8 @@ console.log('Telemetry manager');
   });
   ok(claimed.verification.verified && claimed.verification.logId === claimed.logId, 'claim returns a verified record with the issued log ID');
   ok(receipts.verify(claimed.verification), 'claimed verification carries a valid server receipt');
+  ok(Boolean(claimed.verification.realism && claimed.verification.realism.checks.length > 0), 'claimed verification carries the realism summary');
+  ok(!receipts.verify({ ...claimed.verification, realism: undefined }), 'deleted realism summary breaks the server receipt');
   eq(manager.getStatus().session.filingToken, null, 'claim uses up the filing token');
   const ackResult = manager.ack(after.session.id);
   ok(ackResult.acked && ackResult.status.session === null, 'ack clears the completed session');

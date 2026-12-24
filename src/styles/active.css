@@ -781,6 +781,115 @@
   margin-top: 1px;
   color: var(--muted-2);
 }
+.debrief-realism {
+  margin-top: 16px;
+}
+.debrief-realism__lead {
+  margin: 10px 0 14px;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.debrief-realism__empty {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--muted-2);
+}
+.realism-report {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.realism-report__row {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.realism-report__row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.realism-report__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.realism-report__head strong {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--ink-900);
+}
+.realism-report__head span {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.realism-report__bar {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 99px;
+  background: rgba(12, 26, 37, 0.07);
+  overflow: hidden;
+}
+.realism-report__bar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--good);
+}
+.realism-report__bar i.is-fair {
+  background: var(--gold);
+}
+.realism-report__bar i.is-poor {
+  background: var(--bad);
+}
+.realism-report__row small {
+  display: block;
+  margin-top: 5px;
+  font-size: 0.67rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.log-realism {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.log-realism__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.log-realism__head strong {
+  font-size: 0.72rem;
+  color: var(--ink-900);
+}
+.log-realism__list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.log-realism__list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 62px;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.69rem;
+  color: var(--ink-700);
+}
+.log-realism__list strong {
+  font-size: 0.68rem;
+  color: var(--ink-900);
+}
+.log-realism__list small {
+  text-align: right;
+  font-size: 0.62rem;
+  color: var(--muted);
+}
 .debrief-pay__icon {
   display: grid;
   place-items: center;

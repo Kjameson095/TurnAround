@@ -72,6 +72,30 @@ function badMetrics() {
   };
 }
 
+function sampleRealism() {
+  return {
+    score: 96,
+    label: 'Exemplary',
+    checks: [
+      { id: 'landing-lights', label: 'Landing lights', score: 100, trackedSeconds: 200, flaggedSeconds: 0 },
+      { id: 'taxi-lights', label: 'Taxi lights', score: 80, trackedSeconds: 100, flaggedSeconds: 20 },
+      { id: 'gear', label: 'Landing gear', score: 100, trackedSeconds: 200, flaggedSeconds: 0 },
+    ],
+  };
+}
+
+function alternateRealism() {
+  return {
+    score: 80,
+    label: 'Good',
+    checks: [
+      { id: 'landing-lights', label: 'Landing lights', score: 80, trackedSeconds: 200, flaggedSeconds: 40 },
+      { id: 'taxi-lights', label: 'Taxi lights', score: 80, trackedSeconds: 100, flaggedSeconds: 20 },
+      { id: 'gear', label: 'Landing gear', score: 80, trackedSeconds: 200, flaggedSeconds: 40 },
+    ],
+  };
+}
+
 function aircraftIdentity(route) {
   const aircraft = CAREER_DATA.aircraft[route.aircraftCode];
   const rating = CAREER_DATA.ratings.find((item) => item.id === aircraft.ratingId);
@@ -79,7 +103,7 @@ function aircraftIdentity(route) {
   return { aircraftTitle: model.match[0], aircraftRatingId: rating.id };
 }
 
-function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, wind = null, aircraftTitle = null, aircraftRatingId = null }) {
+function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, wind = null, aircraftTitle = null, aircraftRatingId = null, realism = null }) {
   const identity = aircraftIdentity(route);
   const six = {
     fpm: metrics.fpm,
@@ -119,6 +143,7 @@ function signedTelemetry(receipts, { logId, sessionId, metrics, route = ROUTE, w
     issuedAt: NOW,
     claimedAt: NOW,
     ...(wind ? { wind } : {}),
+    ...(realism ? { realism } : {}),
   };
   telemetry.receipt = receipts.sign(telemetry);
   return telemetry;
@@ -170,7 +195,7 @@ function verifiedWindLog(receipts, { logId, sessionId, metrics = goodMetrics(), 
   };
 }
 
-function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), route = ROUTE, date = NOW, aircraftTitle = null, aircraftRatingId = null }) {
+function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), route = ROUTE, date = NOW, aircraftTitle = null, aircraftRatingId = null, realism = null }) {
   const aircraft = CAREER_DATA.aircraft[route.aircraftCode];
   const airline = CAREER_DATA.airlines[route.airlineId];
   const landing = gradeLanding(metrics, aircraft);
@@ -199,7 +224,8 @@ function verifiedLog(receipts, { logId, sessionId, metrics = goodMetrics(), rout
     weatherSource: 'VATSIM',
     conditions: null,
     simbriefUsed: false,
-    telemetry: signedTelemetry(receipts, { logId, sessionId, metrics, route, aircraftTitle, aircraftRatingId }),
+    ...(realism ? { realism } : {}),
+    telemetry: signedTelemetry(receipts, { logId, sessionId, metrics, route, aircraftTitle, aircraftRatingId, realism }),
   };
 }
 
@@ -388,6 +414,18 @@ try {
   ok(!authority.verify({ ...windRecord, wind: { ...windRecord.wind, speedKt: 3 } }), 'edited wind breaks the receipt');
   ok(!authority.verify({ ...windRecord, wind: undefined }), 'deleted wind breaks the receipt');
 
+  const realismRecord = { ...telemetry, realism: sampleRealism() };
+  realismRecord.receipt = authority.sign(realismRecord);
+  ok(authority.verify(realismRecord), 'signed verification record with a realism summary verifies');
+  ok(!authority.verify({ ...realismRecord, realism: alternateRealism() }), 'edited realism summary breaks the receipt');
+  ok(!authority.verify({ ...realismRecord, realism: undefined }), 'deleted realism summary breaks the receipt');
+  {
+    const inconsistent = { ...realismRecord, realism: { ...sampleRealism(), score: 100 } };
+    assert.throws(() => authority.sign(inconsistent), /realism/i);
+    checks += 1;
+    console.log('  ok  inconsistent realism score is rejected before signing');
+  }
+
   const exportedKey = authority.exportKeyHex();
   ok(/^[0-9a-f]{64}$/.test(exportedKey), 'career export provides the telemetry signing key as 64 hex characters');
   const newPcDir = path.join(root, 'new-pc-keys');
@@ -454,6 +492,12 @@ try {
   validateCareer(signingCareer, receipts);
   checks += 1;
   console.log('  ok  valid signing ledger entry is accepted');
+
+  const realismLog = verifiedLog(receipts, { logId: 'log_realism', sessionId: 'session_realism', realism: sampleRealism() });
+  const realismCareer = makeCareer([realismLog]);
+  validateCareer(realismCareer, receipts);
+  checks += 1;
+  console.log('  ok  verified PIREP with a signed realism summary is accepted');
 
   const lowMetrics = badMetrics();
   const lowLanding = gradeLanding(lowMetrics, AIRCRAFT);
@@ -547,6 +591,22 @@ try {
       aircraftRatingId: 'b737',
     });
     forgedCases.push({ name: 'verified PIREP for a different aircraft type', career: makeCareer([mismatchAircraft]), pattern: /does not match the flight's type rating/ });
+  }
+
+  {
+    const broken = clone(realismCareer);
+    broken.log[0].realism = alternateRealism();
+    forgedCases.push({ name: 'verified PIREP with edited realism summary', career: broken, pattern: /realism summary does not match the telemetry receipt/ });
+  }
+  {
+    const broken = clone(realismCareer);
+    delete broken.log[0].realism;
+    forgedCases.push({ name: 'verified PIREP with deleted realism summary', career: broken, pattern: /realism summary is missing from the PIREP/ });
+  }
+  {
+    const broken = clone(manualCareer);
+    broken.log[1].realism = sampleRealism();
+    forgedCases.push({ name: 'manual PIREP with unsigned realism summary', career: broken, pattern: /realism summary is not signed in the telemetry receipt/ });
   }
 
   // Derived values of a verified PIREP and the career totals/ledger.

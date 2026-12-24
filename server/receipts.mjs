@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { validateRealismSummary } from './realism.mjs';
 
 const SECRET_FILE = 'telemetry-secret.key';
 const RECEIPT_VERSION = 2;
@@ -158,6 +159,15 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
     };
   }
 
+  let realism = null;
+  if (telemetry.realism !== undefined && telemetry.realism !== null) {
+    try {
+      realism = validateRealismSummary(telemetry.realism);
+    } catch (error) {
+      throw new Error(`Telemetry verification realism data is invalid: ${error.message}`);
+    }
+  }
+
   return {
     v: legacy ? LEGACY_RECEIPT_VERSION : RECEIPT_VERSION,
     logId: telemetry.logId,
@@ -192,6 +202,7 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
       metrics: Object.fromEntries(METRIC_KEYS.map((key) => [key, metrics[key]])),
       ...(approach ? { approach } : {}),
       ...(wind ? { wind } : {}),
+      ...(realism ? { realism } : {}),
       pathNm: telemetry.pathNm,
       directNm: telemetry.directNm,
       flightMinutes: telemetry.flightMinutes,

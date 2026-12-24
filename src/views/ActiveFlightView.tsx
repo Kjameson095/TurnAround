@@ -1148,6 +1148,7 @@ function Debrief({
   const windLabel = log.landingContext?.wind && log.landingContext.wind.speedKt !== null
     ? `${log.landingContext.wind.direction !== null ? `${String(log.landingContext.wind.direction).padStart(3, '0')}° at ` : ''}${log.landingContext.wind.speedKt} kt${log.landingContext.wind.gustKt ? ` G ${log.landingContext.wind.gustKt} kt` : ''}${log.landingContext.crosswindKt > 0 ? ` · xwind ${log.landingContext.crosswindKt} kt` : ''}`
     : null;
+  const realism = log.realism ?? log.telemetry?.realism ?? null;
 
   return (
     <>
@@ -1220,6 +1221,11 @@ function Debrief({
               </span>
             )}
             {log.simbriefUsed && <span className="tag tag--dark-glass"><CheckCircle size={11} /> SimBrief OFP used</span>}
+            {realism && (
+              <span className="tag tag--dark-glass">
+                <ShieldCheck size={11} /> Realism {realism.score}/100 · {realism.label}
+              </span>
+            )}
             {log.weatherSource && <span className="tag tag--dark-glass"><CloudSun size={11} /> {log.weatherSource}</span>}
           </div>
         </div>
@@ -1329,6 +1335,49 @@ function Debrief({
               </div>
             )}
           </section>
+
+          {realism && (
+            <section className="card card--pad debrief-realism">
+              <div className="section-head">
+                <div>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Realism report</div>
+                  <h3 className="section-title" style={{ marginTop: 8 }}>How the sector was flown</h3>
+                </div>
+                <span className={`tag ${realism.score >= 85 ? 'tag--good' : realism.score >= 65 ? 'tag--warn' : 'tag--bad'}`}>
+                  {realism.score}/100 · {realism.label}
+                </span>
+              </div>
+              <p className="debrief-realism__lead">
+                TurnAround checks lights, taxi speed and gear through every phase of the flight. Higher scores mean the
+                switches and speeds matched standard practice for longer.
+              </p>
+              {realism.checks.length > 0 ? (
+                <ul className="realism-report">
+                  {realism.checks.map((check) => (
+                    <li key={check.id} className="realism-report__row">
+                      <div className="realism-report__head">
+                        <strong>{check.label}</strong>
+                        <span className="mono">{check.score}%</span>
+                      </div>
+                      <div className="realism-report__bar">
+                        <i
+                          className={check.score >= 85 ? 'is-good' : check.score >= 65 ? 'is-fair' : 'is-poor'}
+                          style={{ width: `${check.score}%` }}
+                        />
+                      </div>
+                      <small>
+                        {check.flaggedSeconds > 0
+                          ? `Flagged for ${check.flaggedSeconds}s of ${check.trackedSeconds}s checked`
+                          : `No warnings across ${check.trackedSeconds}s checked`}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="debrief-realism__empty">No realism checks were applicable on this sector.</p>
+              )}
+            </section>
+          )}
         </div>
 
         <aside className="debrief-side">

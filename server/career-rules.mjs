@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { LEGACY_RECEIPT_VERSION, METRIC_KEYS, receiptPayloadVersion } from './receipts.mjs';
 import { matchAircraftTitle } from './aircraft-match.mjs';
+import { validateRealismSummary } from './realism.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = path.join(__dirname, 'career-data.json');
@@ -786,6 +787,27 @@ export function validateCareerEconomics(career, fail) {
         maxBankDeg: raw.maxBankDeg,
         maxG: raw.maxG,
       };
+    }
+
+    let signedRealism = null;
+    if (verified && telemetry.realism !== undefined && telemetry.realism !== null) {
+      try {
+        signedRealism = validateRealismSummary(telemetry.realism);
+      } catch (error) {
+        fail(`${label}: telemetry realism data is invalid (${error.message}).`);
+      }
+    }
+    if (entry.realism !== undefined && entry.realism !== null) {
+      if (!verified || !signedRealism) fail(`${label}: realism summary is not signed in the telemetry receipt.`);
+      let realism;
+      try {
+        realism = validateRealismSummary(entry.realism);
+      } catch (error) {
+        fail(`${label}: realism summary is invalid (${error.message}).`);
+      }
+      if (!isDeepStrictEqual(realism, signedRealism)) fail(`${label}: realism summary does not match the telemetry receipt.`);
+    } else if (signedRealism) {
+      fail(`${label}: realism summary is missing from the PIREP.`);
     }
 
     const expectedLanding = gradeLanding(entry.metrics, aircraft, landingContext, approach);

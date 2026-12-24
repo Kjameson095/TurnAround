@@ -11,6 +11,7 @@ import { buildSimBriefDispatchUrl, simbriefAircraftType } from '../src/lib/simbr
 import { liveFlightStatus, realismChecks, TAXI_SPEED_LIMIT_KT } from '../src/lib/live-flight';
 import { getAirport } from '../src/data/airports';
 import * as serverRules from '../server/career-rules.mjs';
+import { realismChecksFor as serverRealismChecks, realismPhase as serverRealismPhase } from '../server/realism.mjs';
 import type { TelemetryLive, TelemetrySession, TelemetryVerification } from '../src/types';
 
 const demo = createDemoCareer();
@@ -485,6 +486,33 @@ try {
   unknownAircraftThrew = true;
 }
 if (!unknownAircraftThrew) throw new Error('Verified telemetry for an unknown aircraft was not rejected.');
+{
+  const summary = {
+    score: 67,
+    label: 'Fair',
+    checks: [
+      { id: 'landing-lights', label: 'Landing lights', score: 100, trackedSeconds: 200, flaggedSeconds: 0 },
+      { id: 'taxi-lights', label: 'Taxi lights', score: 0, trackedSeconds: 100, flaggedSeconds: 100 },
+    ],
+  };
+  const rf = startFlight(r, rr.id);
+  const realismResult = completeFlight(rf, verifiedMetrics, '', {
+    ...telemetry,
+    sessionId: 'test-session-realism',
+    flightId: rf.activeFlight!.id,
+    logId: 'log_test_realism',
+    realism: summary,
+  });
+  if (!realismResult.log.realism || realismResult.log.realism.score !== 67) {
+    throw new Error('Signed realism summary was not copied to the PIREP.');
+  }
+  if (JSON.stringify(realismResult.log.realism) !== JSON.stringify(realismResult.log.telemetry?.realism)) {
+    throw new Error('PIREP realism summary does not match the signed telemetry summary.');
+  }
+  serverRules.validateCareerEconomics(realismResult.state, (message: string) => {
+    throw new Error(`Realism summary PIREP failed server checks: ${message}`);
+  });
+}
 console.log('telemetry verification checks passed');
 
 // Verified PIREPs use the wind signed in the telemetry receipt, not the briefing wind.
@@ -839,6 +867,35 @@ console.log('telemetry verification checks passed');
     failure: null,
   };
 
+  const assertServerMatchesClient = (
+    label: string,
+    liveSample: TelemetryLive,
+    status: NonNullable<ReturnType<typeof liveFlightStatus>>,
+    sessionState: TelemetrySession['state'],
+    takeoffAtMs: number | null,
+  ) => {
+    const serverPhase = serverRealismPhase({
+      live: liveSample,
+      sessionState,
+      takeoffAtMs,
+      originAirport: atl,
+      destinationAirport: jfk,
+      nowMs,
+    });
+    const clientTones = realismChecks(liveSample, status.phase)
+      .map((check) => `${check.id}:${check.tone}`)
+      .join('|');
+    const serverTones = (serverRealismChecks(liveSample, serverPhase) as { id: string; tone: string }[])
+      .map((check) => `${check.id}:${check.tone}`)
+      .join('|');
+    if (serverPhase !== status.phase) {
+      throw new Error(`Server realism phase for ${label} was ${serverPhase}, client phase was ${status.phase}.`);
+    }
+    if (serverTones !== clientTones) {
+      throw new Error(`Server realism checks for ${label} differ from the client: ${serverTones} vs ${clientTones}.`);
+    }
+  };
+
   const preflight = liveFlightStatus(baseLive, sessionBase, route, nowMs)!;
   if (preflight.phase !== 'preflight' || preflight.label !== 'Preflight') {
     throw new Error(`Parked at the gate should be preflight, got ${preflight.phase}.`);
@@ -851,6 +908,7 @@ console.log('telemetry verification checks passed');
   if (checkTone('taxi-lights') !== 'good' || checkTone('strobes') !== 'good' || checkTone('taxi-speed') !== 'good') {
     throw new Error('Taxi lights on, strobes off and 18 kt should pass the taxi checks.');
   }
+  assertServerMatchesClient('taxi', taxiLive, taxi, 'waiting', null);
   const fastTaxiLive = { ...taxiLive, gsKt: TAXI_SPEED_LIMIT_KT + 5, taxiLights: false, strobeLights: true, landingLights: false };
   const fastTaxiChecks = realismChecks(fastTaxiLive, taxi.phase);
   for (const id of ['taxi-lights', 'strobes', 'taxi-speed']) {
@@ -883,6 +941,7 @@ console.log('telemetry verification checks passed');
   if (takeoff.eteMinutes === null || takeoff.progressPct === null) {
     throw new Error('Airborne status should show ETE and route progress.');
   }
+  assertServerMatchesClient('takeoff', takeoffLive, takeoff, 'airborne', nowMs - 30000);
 
   const midLat = (atl.lat + jfk.lat) / 2;
   const midLon = (atl.lon + jfk.lon) / 2;
@@ -897,6 +956,7 @@ console.log('telemetry verification checks passed');
   if (cruise.progressPct === null || cruise.progressPct < 35 || cruise.progressPct > 65) {
     throw new Error(`Midpoint progress should be near 50%, got ${cruise.progressPct}.`);
   }
+  assertServerMatchesClient('cruise', cruiseLive, cruise, 'airborne', Date.parse('2026-12-24T18:55:00.000Z'));
   const cruiseChecks = realismChecks(cruiseLive, cruise.phase);
   if (cruiseChecks.find((check) => check.id === 'landing-lights')?.tone !== 'neutral') {
     throw new Error('Landing lights above 10,000 ft should be neutral.');
@@ -922,6 +982,7 @@ console.log('telemetry verification checks passed');
   };
   const approach = liveFlightStatus(approachLive, { ...sessionBase, state: 'airborne', takeoffAt: '2026-12-24T18:55:00.000Z' }, route, nowMs)!;
   if (approach.phase !== 'approach') throw new Error(`Close to arrival on final should be approach, got ${approach.phase}.`);
+  assertServerMatchesClient('approach', approachLive, approach, 'airborne', Date.parse('2026-12-24T18:55:00.000Z'));
   if (realismChecks(approachLive, approach.phase).find((check) => check.id === 'gear')?.tone !== 'good') {
     throw new Error('Gear down on approach should pass the gear check.');
   }
@@ -933,6 +994,7 @@ console.log('telemetry verification checks passed');
   const rolloutLive = { ...baseLive, lat: jfk.lat, lon: jfk.lon, gsKt: 90, gearDown: true, landingLights: true, strobeLights: true };
   const rollout = liveFlightStatus(rolloutLive, { ...sessionBase, state: 'rollout', touchdownAt: '2026-12-24T18:59:00.000Z' }, route, nowMs)!;
   if (rollout.phase !== 'rollout') throw new Error(`Ground roll above taxi speed should be rollout, got ${rollout.phase}.`);
+  assertServerMatchesClient('rollout', rolloutLive, rollout, 'rollout', null);
   const taxiIn = liveFlightStatus({ ...rolloutLive, gsKt: 20 }, { ...sessionBase, state: 'complete' }, route, nowMs)!;
   if (taxiIn.phase !== 'taxi-in') throw new Error(`Slow movement after landing should be taxi in, got ${taxiIn.phase}.`);
   const parked = liveFlightStatus({ ...rolloutLive, gsKt: 0 }, { ...sessionBase, state: 'complete' }, route, nowMs)!;
