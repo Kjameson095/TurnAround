@@ -58,8 +58,12 @@ export interface Aircraft {
 export interface Airline {
   id: string;
   name: string;
+  /** Published IATA designator, or an empty string when none is assigned. */
   iata: string;
+  /** Published ICAO designator, or an empty string when none is assigned. */
   icao: string;
+  /** Logo filename override for carriers without an ICAO code. */
+  logo?: string;
   cargo: boolean;
   tier: AirlineTier;
   region: string;

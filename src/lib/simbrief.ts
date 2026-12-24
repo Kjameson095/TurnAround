@@ -58,7 +58,7 @@ export function buildSimBriefDispatchUrl({
   const destination = getAirport(route.destination);
   const alternate = alternateIata ?? getAlternateIata(route.destination);
   const alternateAirport = alternate ? getAirport(alternate) : null;
-  const airlineCode = (airline.icao || airline.iata || '').trim().toUpperCase();
+  const airlineCode = (airline.icao || airline.iata || 'TAR').trim().toUpperCase();
   const flightNumber =
     route.flightNo.replace(/\D/g, '') || route.callsign.replace(/^\D+/, '').trim();
   const callsign = route.callsign.trim().toUpperCase() || `${airlineCode}${flightNumber}`;

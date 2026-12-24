@@ -656,7 +656,7 @@ export function FlightBoard({
             <span>
               <strong>{filtered.length}</strong> {filtered.length === 1 ? 'sector' : 'sectors'}
             </span>
-            <span className="mono">BASE {pilot.baseIata || '—'} · {airline.iata} NETWORK</span>
+            <span className="mono">BASE {pilot.baseIata || '—'} · {airline.iata || airline.icao || 'AIRLINE'} NETWORK</span>
           </div>
 
           {visible.length === 0 ? (

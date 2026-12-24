@@ -855,11 +855,11 @@ export function getAirline(id: string | null | undefined): Airline | null {
 
 // Airline logos live in public/airlines and are named by the lowercase ICAO code.
 // Cargo arms that share an ICAO code with their parent airline share its logo.
-export function airlineLogoFile(airline: Pick<Airline, 'icao'>): string {
-  return `${airline.icao.toLowerCase()}.png`;
+export function airlineLogoFile(airline: Pick<Airline, 'icao' | 'logo'>): string {
+  return airline.logo ?? `${airline.icao.toLowerCase()}.png`;
 }
 
-export function airlineLogoPath(airline: Pick<Airline, 'icao'>): string {
+export function airlineLogoPath(airline: Pick<Airline, 'icao' | 'logo'>): string {
   return `/airlines/${airlineLogoFile(airline)}`;
 }
 

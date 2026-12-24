@@ -98,7 +98,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         log.destination,
         log.aircraftCode,
         airline?.name,
-        airline?.iata,
+        airline?.iata || airline?.icao || '',
         log.landing.grade,
         log.landing.label,
         getAirport(log.origin)?.city,
@@ -385,7 +385,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                         <td data-label="Flight">
                           <strong>{log.flightNo}</strong>
                           <small>
-                            {airline?.iata ?? ''} · {log.cargo ? 'Cargo' : 'Passenger'}
+                            {airline?.iata || airline?.icao || ''} · {log.cargo ? 'Cargo' : 'Passenger'}
                             {log.telemetry?.verified ? ' · Telemetry verified' : log.unverified ? ' · Unverified' : ''}
                           </small>
                         </td>

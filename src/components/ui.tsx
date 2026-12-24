@@ -44,7 +44,7 @@ export function AirlineMark({
     >
       {logoFailed ? (
         <>
-          <span className="airline-mark__code">{airline.iata}</span>
+          <span className="airline-mark__code">{airline.iata || airline.icao || airline.id.slice(0, 2).toUpperCase()}</span>
           <span className="airline-mark__stripe" />
         </>
       ) : (

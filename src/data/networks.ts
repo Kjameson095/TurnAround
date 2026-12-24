@@ -135,14 +135,16 @@ export function buildRoute(airlineId: string, raw: string, index: number): Route
   const cruiseAltFt = cruiseAltitudeFor(distanceNm, aircraft.rangeNm, aircraft.cruiseKt);
   const numberSeed = hashString(`${airlineId}:${origin}:${destination}:${index}`);
   const flightNumber = String(100 + (numberSeed % 8900));
-  const callsign = `${airline.icao}${flightNumber}`;
+  const flightPrefix = airline.iata || airline.icao || 'TA';
+  const callsignPrefix = airline.icao || airline.iata || 'TAR';
+  const callsign = `${callsignPrefix}${flightNumber}`;
   return {
     id: `${airlineId}:${origin}-${destination}:${index}`,
     airlineId,
     origin,
     destination,
     aircraftCode,
-    flightNo: `${airline.iata} ${flightNumber}`,
+    flightNo: `${flightPrefix} ${flightNumber}`,
     callsign,
     cargo: aircraft.cargo,
     distanceNm,
