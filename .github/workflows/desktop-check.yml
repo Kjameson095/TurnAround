@@ -1,0 +1,60 @@
+name: Check Windows desktop app
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set the test version
+        shell: bash
+        run: npm version --no-git-tag-version --allow-same-version 1.0.0
+
+      - name: Build the app
+        run: npm run build
+
+      - name: Build the Windows installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Install and run the Windows app
+        shell: pwsh
+        run: |
+          node scripts/check-desktop.mjs 2>&1 | Tee-Object -FilePath desktop-smoke.log
+          exit $LASTEXITCODE
+
+      - name: Report a failed check on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Windows desktop check failed."
+            echo '```'
+            if [ -f desktop-smoke.log ]; then tail -c 6000 desktop-smoke.log; else echo "No smoke log file."; fi
+            echo '```'
+          } > desktop-comment.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file desktop-comment.md

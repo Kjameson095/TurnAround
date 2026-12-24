@@ -6,29 +6,23 @@ TurnAround is a local-first airline career companion for Microsoft Flight Simula
 
 ## Download for Windows
 
-**[Download TurnAround.exe](https://github.com/Kjameson095/TurnAround/releases/latest/download/TurnAround.exe)** · [All releases](https://github.com/Kjameson095/TurnAround/releases)
+**[Download TurnAround-Setup.exe](https://github.com/Kjameson095/TurnAround/releases/latest/download/TurnAround-Setup.exe)** · [All releases](https://github.com/Kjameson095/TurnAround/releases)
 
-1. Download `TurnAround.exe` from the latest release and run it. You do not need Node.js or a separate installer.
-2. On first start, the launcher installs a local copy of itself in `%LOCALAPPDATA%\TurnAround\TurnAround.exe`, downloads the latest app files from GitHub to `%LOCALAPPDATA%\TurnAround`, and adds **TurnAround** shortcuts to your Desktop and Start Menu. Start the game from either shortcut after this first run, and you can delete the copy in your Downloads folder.
-3. The launcher starts the local server and opens TurnAround in its own app window. On Windows it uses Microsoft Edge in app mode (no tabs or address bar) when Edge is installed, so TurnAround runs as a standalone program; otherwise it opens your default browser.
-4. Keep the launcher window open while you fly. Closing it stops TurnAround.
+1. Download `TurnAround-Setup.exe` from the latest release and run it. The installer sets up TurnAround for your user account, so you do not need Node.js, a browser or administrator rights.
+2. Start TurnAround from the new Desktop or Start Menu shortcut. The app opens in its own window. No browser tab and no command prompt window are used.
+3. Your career stays in `%LOCALAPPDATA%\TurnAround\data`, so you keep it when you install a new version. To remove the app, use **Settings → Apps** in Windows. Your career file is kept unless you delete it yourself.
 
-To add the shortcuts again later, run `TurnAround.exe --install-shortcut`. Set `TURNAROUND_NO_SHORTCUT=1` to skip shortcut creation on first start. On Linux, the launcher also adds a desktop entry to `~/.local/share/applications` and a shortcut to `~/Desktop` when that folder exists.
-
-The download links need a public GitHub repository. If the repository is private, set `TURNAROUND_GITHUB_TOKEN` to a token that can read releases, or make the repository public before you share the executable.
+The download links need a public GitHub repository.
 
 ### Automatic updates
 
-- The launcher checks GitHub Releases when it starts and every 10 minutes while it is open.
-- When a newer release is published, the launcher downloads the app files in the background, verifies their SHA-256 checksum, stops the old local server briefly, starts the new version on the same address and keeps your local career file.
-- Open TurnAround tabs watch the local server version and reload by themselves when the new version is ready. A half-filled PIREP form is kept and restored after the reload.
-- When the release lists a newer launcher in `launcher.json`, the launcher also downloads the new `TurnAround.exe`, verifies its checksum, checks that it runs, and replaces itself in place. The next launch uses the new launcher. If the file cannot be replaced (for example, in a read-only folder), the app still updates and the window shows a note.
-- If a download fails, has a bad checksum, or the new version cannot start, TurnAround stays on (or rolls back to) the previous version. The failed update is skipped until the next launch. A downloaded launcher replaces the old one only after its checksum and `--version` check pass.
-- A second double-click on `TurnAround.exe` opens the copy that is already running.
-- After a crash, the next start cleans up a leftover TurnAround server only when the recorded process still answers as the same TurnAround instance.
-- Release assets: `TurnAround.exe` (launcher), `TurnAround-win-x64.zip` (app files installed by the launcher), `launcher.json` (launcher version and asset names) and `SHA256SUMS.txt`.
+- TurnAround checks GitHub Releases shortly after it starts and every 10 minutes while it is open.
+- When a newer release is published, TurnAround downloads the installer in the background.
+- When the download is ready, TurnAround asks you to restart. On restart, it installs the new version and keeps your career file.
+- If a download fails or the new version cannot start, TurnAround stays on the current version.
+- Release assets: `TurnAround-Setup.exe` (installer), `latest.yml` and `TurnAround-Setup.exe.blockmap` (update files) and `SHA256SUMS.txt`.
 
-`TurnAround.exe` is not code-signed yet. Windows SmartScreen can show a warning on first run. Select **More info**, then **Run anyway**.
+`TurnAround-Setup.exe` is not code-signed yet. Windows SmartScreen can show a warning on first run. Select **More info**, then **Run anyway**.
 
 ## What you can do
 
@@ -72,6 +66,18 @@ npm start
 
 `npm start` serves the built `dist/` folder and the API at <http://localhost:3000>.
 
+To open the app in its own desktop window from source (no browser):
+
+```bash
+npm run desktop
+```
+
+This builds the app, starts the local server inside Electron and opens the TurnAround window. To build the Windows installer `release/TurnAround-Setup.exe`:
+
+```bash
+npm run build:installer
+```
+
 ## Scripts
 
 | Command | What it does |
@@ -79,11 +85,12 @@ npm start
 | `npm run dev` | Start the local Express + Vite server on port 3000 |
 | `npm run build` | Type-check and build the app into `dist/` |
 | `npm start` | Serve the production build and API (`node server.mjs --prod`) |
+| `npm run desktop` | Build the app and open it in the desktop window with Electron |
+| `npm run build:installer` | Build the Windows installer `release/TurnAround-Setup.exe` |
 | `npm run typecheck` | Run the TypeScript compiler without emitting files |
-| `npm run build:payload` | Package the built app and its production dependencies into `build/TurnAround-<platform>-<arch>.zip` |
-| `npm run build:launcher` | Build the single-file launcher executable for the current platform (`build/TurnAround.exe` on Windows, with the TurnAround logo, icon and file details) |
-| `node scripts/write-launcher-manifest.mjs` | Write `build/launcher.json`, which tells existing launchers whether a new executable is available |
-| `npm run check:launcher` | Run install, local shortcuts, auto-update, checksum, rollback, second-launch and launcher self-update checks against a fake GitHub release server |
+| `npm run build:payload` | (Legacy) Package the app for the old launcher |
+| `npm run build:launcher` | (Legacy) Build the old single-file launcher executable |
+| `npm run check:launcher` | (Legacy) Run the old launcher and auto-update checks |
 | `npm run check:telemetry` | Check the runway data, flight tracker, anti-cheat rejections, one-time tokens and SimConnect manager (with simulated samples) |
 | `npm run check:career-store` | Check the local career file, backups, data folder resolution and rejection of forged or edited PIREPs, totals and ledger entries |
 | `npm run build:career-data` | Rebuild `server/career-data.json`, the route, fleet, airline and rank snapshot used by server career checks |
@@ -91,37 +98,20 @@ npm start
 | `npx tsx scripts/validate-data.ts` | Check airports, airlines, fleets, routes, ratings and telemetry runway coverage |
 | `npx tsx scripts/check-engine.ts` | Exercise the career engine: offers, signing, flights, pay, grading, ledger and telemetry-verified PIREPs |
 
-Set `PORT` or `HOST` to change the server bind address. The default is `0.0.0.0:3000`. The launcher binds its local server to `127.0.0.1` and uses port 3000 by default.
+Set `PORT` or `HOST` to change the server bind address. The default is `0.0.0.0:3000`. The desktop app binds its local server to `127.0.0.1` and uses port 3000 by default. If port 3000 is busy, it uses the next free port.
 
 ## Releases and auto-updates
 
 Pushing or merging to `main` starts [`.github/workflows/release.yml`](.github/workflows/release.yml). The workflow runs on Windows and:
 
-1. Installs dependencies, builds the app with the release tag and runs the data, telemetry, career engine and career file checks.
-2. Packages the app payload and builds `TurnAround.exe`.
-3. Writes `launcher.json` with the launcher version.
-4. Tests the real built executable against a fake GitHub release server, including install, local shortcuts, update, bad checksum, rollback, second launch and launcher self-update.
-5. Writes `SHA256SUMS.txt` for all three files.
-6. Creates a draft release tagged `v1.0.<workflow run number>`, uploads `TurnAround.exe`, `TurnAround-win-x64.zip`, `launcher.json` and `SHA256SUMS.txt`, then publishes it as the latest release.
+1. Installs dependencies, sets the version from the release tag, builds the app and runs the data, telemetry, career engine and career file checks.
+2. Builds the Windows installer with electron-builder and writes `latest.yml` for automatic updates.
+3. Writes `SHA256SUMS.txt` for the installer and update files.
+4. Creates a draft release tagged `v1.0.<workflow run number>`, uploads `TurnAround-Setup.exe`, `latest.yml`, `TurnAround-Setup.exe.blockmap` and `SHA256SUMS.txt`, then publishes it as the latest release.
 
-A release only becomes latest after all assets are uploaded, so the launcher never sees a half-finished release. Manual runs from other branches are skipped, so only `main` can publish. No manual version bump is needed for each push; the release tag and the version shown in the app come from the workflow run number. If the workflow fails, the previous release stays latest.
+A release only becomes latest after all assets are uploaded. Manual runs from other branches are skipped, so only `main` can publish. No manual version bump is needed for each push; the release tag, installer version and app version come from the workflow run number. If the workflow fails, the previous release stays latest.
 
-The launcher updates the app files automatically for every release. The launcher executable updates itself only when `launcher/version.mjs` changes to a higher version; bump that value when you change `launcher/main.mjs`, the logo icon or the way the executable is built. To ship a normal fix or feature, just push to `main`.
-
-Launcher options for advanced use:
-
-| Environment variable | Purpose |
-| --- | --- |
-| `TURNAROUND_REPO` | GitHub repository in `owner/name` form (default `Kjameson095/TurnAround`) |
-| `TURNAROUND_HOME` | Install folder (default `%LOCALAPPDATA%\TurnAround` on Windows). The career file is kept in `TURNAROUND_HOME\data` |
-| `TURNAROUND_DATA_DIR` | Server data folder for `career.json` and the telemetry signing key (overrides the folder under `TURNAROUND_HOME`) |
-| `TURNAROUND_PORT` | Local port (default `3000`) |
-| `TURNAROUND_GITHUB_TOKEN` | Token for checking and downloading releases from a private repository |
-| `TURNAROUND_UPDATE_INTERVAL_MS` | Time between update checks (default `600000`, 10 minutes) |
-| `TURNAROUND_NO_BROWSER=1` | Start the server without opening the app window |
-| `TURNAROUND_API_URL` | Custom release endpoint for a mirror or test server |
-
-Run `TurnAround.exe --help` to see these options.
+To ship a fix or feature, push to `main`. Installed copies download and install the new release from inside the app.
 
 ## Automatic PIREP import (MSFS telemetry)
 
@@ -174,12 +164,12 @@ Each sector briefing lets you switch source tabs. The briefing chooses the arriv
 ## Data and privacy
 
 - TurnAround has no accounts, analytics telemetry or cloud database. The MSFS telemetry connection is local to your PC.
-- Your career, logbook, ledger and active sector are saved in a local file, `career.json`, in the TurnAround data folder. The previous save is kept as `career.backup.json`. The browser keeps a copy in `localStorage` under `turnaround.career.v1` as a cache; the local file is the source of truth.
+- Your career, logbook, ledger and active sector are saved in a local file, `career.json`, in the TurnAround data folder. The previous save is kept as `career.backup.json`. The app window keeps a copy in `localStorage` under `turnaround.career.v1` as a cache; the local file is the source of truth.
 - **Download career backup** in Integrations exports a portable JSON file with your career, saved preferences and the local telemetry signing key. The key lets verified PIREPs still validate after you restore the backup on a new PC. Keep the backup private and do not share it. **Restore from backup** on the new PC validates the file on the local server, installs its signing key and replaces the current career after you confirm. API keys are not included in backups.
 - The data folder is `%LOCALAPPDATA%\TurnAround\data` on Windows (or `TURNAROUND_HOME\data` when the install folder is changed), `~/Library/Application Support/TurnAround/data` on macOS and `~/.local/share/TurnAround/data` on Linux. Set `TURNAROUND_DATA_DIR` to use a different folder.
 - The local server writes `career.json`, its backup and the telemetry signing key `telemetry-secret.key` in the data folder. It also proxies weather, network and SimBrief requests and holds the current MSFS telemetry tracking session in memory. API keys stay in the browser and are never written to the career file or backup.
-- Settings and keys use browser `localStorage` under `turnaround.settings.v1`.
-- The Windows launcher stores app files, its local executable copy, a small `state.json`, `shortcuts.json`, `launcher.log` and the `data` folder in `%LOCALAPPDATA%\TurnAround`. It adds Desktop and Start Menu shortcuts on first start. It contacts GitHub to check for and download releases. It does not collect or send career data.
+- Settings and keys use `localStorage` in the app window under `turnaround.settings.v1`.
+- The Windows installer puts the app in `%LOCALAPPDATA%\Programs\TurnAround` and adds Desktop and Start Menu shortcuts. The app writes its log to `%APPDATA%\TurnAround\main.log` and keeps career data in `%LOCALAPPDATA%\TurnAround\data`. It contacts GitHub to check for and download updates. It does not collect or send career data.
 - A PIREP form that is not filed yet is kept in browser `sessionStorage` under `turnaround.pirepDraft.<sector start time>`. It survives an automatic reload after an update and is removed when the PIREP is filed or the sector is aborted.
 - **Reset career** removes the local career file, its backup, the browser cache, logbook and ledger, but keeps your integrations and API keys.
 
@@ -188,9 +178,11 @@ Each sector briefing lets you switch source tabs. The briefing chooses the arriv
 ```
 .github/workflows/
   release.yml           Build, test and publish GitHub Releases on push to main
+desktop/
+  main.cjs              Desktop window, local server host and auto-update
 launcher/
-  main.mjs              Launcher, installer, auto-updater and server host (bundled into TurnAround.exe)
-  version.mjs           Launcher version; bump it when the executable, icon or metadata change
+  main.mjs              Legacy launcher, installer and auto-updater (no longer released)
+  version.mjs           Legacy launcher version (no longer used for releases)
 server.mjs              Express server, API routes and static/Vite serving
 server/
   weather.mjs           Weather source adapters, Auto order and network data
@@ -214,21 +206,21 @@ src/
   data/                 Fleet, ranks, airports, airlines and route networks
   styles/               Base, shell, operations, active flight and module styles
 scripts/
-  build-launcher.mjs    Bundle the launcher, add the icon and version details on Windows, and embed it into the single executable
-  package-payload.mjs   Package the server, web build and production dependencies
-  check-launcher.mjs    End-to-end installer, update, checksum, rollback and self-update checks
+  build-launcher.mjs    (Legacy) Bundle the old single-file launcher executable
+  package-payload.mjs   (Legacy) Package the server, web build and production dependencies for the old launcher
+  check-launcher.mjs    (Legacy) End-to-end checks for the old launcher
   check-telemetry.mjs   Runway geometry, flight tracker, one-time token, receipt and anti-cheat checks with simulated samples
   check-career-store.mjs  Career file, backup, data folder and forged or edited PIREP checks
   build-career-data.ts   Build server/career-data.json from the app fleet, airline, rank and route data
   build-telemetry-data.mjs  Build server/telemetry-data.json from OurAirports runways
   write-checksums.mjs   Write SHA256SUMS.txt for release assets
-  write-launcher-manifest.mjs  Write launcher.json for launcher self-updates
+  write-launcher-manifest.mjs  (Legacy) Write launcher.json for the old launcher
   validate-data.ts      Data checks
   check-engine.ts       Career engine checks
 public/
   logo.svg              TurnAround logo (vector source for the app and icons)
   favicon.svg           Copy of logo.svg for old direct favicon links
-  turnaround.ico        Launcher and browser icon (16, 24, 32, 48, 64, 128 and 256 px PNG frames)
+  turnaround.ico        App, installer and window icon (16, 24, 32, 48, 64, 128 and 256 px PNG frames)
   apple-touch-icon.png  180 px home-screen icon on a white background
   airlines/             Airline logos named by ICAO code (for example dal.png, baw.png);
                         cargo arms with the same ICAO code share the parent logo
@@ -246,6 +238,6 @@ Airline logos in `public/airlines` for the original carriers come from the Fligh
 - Roster lines, duty limits, delays, currency and salaries are career simulation rules. Delays and rosters do not block a flight except through the duty and currency checks.
 - BeyondATC, SayIntentions and the direct IVAO METAR/TAF API need their local apps or keys to return live data. Without them, the briefing shows a clear message and Auto falls back to the next available source.
 - Demo career data is generated in the browser and uses the same engine as a normal career.
-- Your career is saved in the local TurnAround data folder, not in the browser address. It stays available if the launcher uses a different port after an update or when port 3000 is busy.
-- The Windows executable is unsigned, so SmartScreen can warn on first run. Automatic updates only install releases published by the Release workflow.
-- App updates and launcher self-updates preserve your career. If you move `TurnAround.exe` to a folder you cannot write to, the app still updates but the launcher file cannot replace itself there.
+- Your career is saved in the local TurnAround data folder, not in the browser address. It stays available if port 3000 is busy and the app uses another port.
+- The Windows installer and app are unsigned, so SmartScreen can warn on first run. Automatic updates only install releases published by the Release workflow.
+- App updates keep your career. The installer does not remove your career file when you uninstall the app; delete `%LOCALAPPDATA%\TurnAround` yourself if you want a full reset.

@@ -1,11 +1,16 @@
 {
   "name": "turnaround",
+  "productName": "TurnAround",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "TurnAround — a local-first airline career companion for MSFS 2024",
+  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "node server.mjs",
+    "desktop": "npm run build && electron .",
+    "build:installer": "electron-builder --win nsis --x64 --publish never",
+    "check:desktop": "node scripts/check-desktop.mjs",
     "build": "tsc --noEmit && vite build",
     "start": "node server.mjs --prod",
     "preview": "node server.mjs --prod",
@@ -17,7 +22,55 @@
     "check:telemetry": "node scripts/check-telemetry.mjs",
     "check:career-store": "node scripts/check-career-store.mjs"
   },
+  "build": {
+    "appId": "com.turnaround.app",
+    "productName": "TurnAround",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**/*",
+      "dist/**/*",
+      "public/turnaround.ico",
+      "public/apple-touch-icon.png",
+      "public/logo.svg",
+      "server/**/*",
+      "server.mjs",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "public/turnaround.ico",
+      "artifactName": "TurnAround-Setup.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TurnAround",
+      "uninstallDisplayName": "TurnAround",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "public/turnaround.ico",
+      "uninstallerIcon": "public/turnaround.ico"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Kjameson095",
+        "repo": "TurnAround"
+      }
+    ]
+  },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "express": "^5.3.0",
     "node-simconnect": "^4.2.1"
   },
@@ -31,6 +84,8 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "adm-zip": "^0.6.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.95.0",
     "postject": "^1.0.0-alpha.6",
