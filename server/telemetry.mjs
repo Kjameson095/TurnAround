@@ -74,12 +74,42 @@ const SIM_VARIABLES = [
 
 const TIME_MATCH_TOLERANCE_MS = 120000;
 
+// Fixed bytes before TITLE. The data definition and the packet reader must agree
+// on this size, so it is derived from the definition itself.
+const DATA_FIXED_BYTES = SIM_VARIABLES.slice(0, -1).reduce((total, [, , type]) => total + (type === 'FLOAT64' ? 8 : 4), 0);
+
 function errorMessage(error) {
   const message = typeof error?.message === 'string' && error.message.trim() ? error.message.trim() : String(error || '');
   return message.slice(0, 240) || 'Could not connect to SimConnect.';
 }
 
 const radToDeg = (rad) => (rad * 180) / Math.PI;
+
+// TITLE is the only string field and the last field in the data definition, so
+// it is the only read that can meet a shorter packet. Read only the bytes that
+// remain, and never let a bad title reject the rest of the aircraft sample.
+function readAircraftTitle(data) {
+  if (!data || typeof data !== 'object') return '';
+  let remaining = 256;
+  try {
+    if (typeof data.remaining === 'function') {
+      const value = data.remaining();
+      if (Number.isFinite(value)) remaining = Math.max(0, Math.min(256, value));
+    }
+  } catch {
+    remaining = 256;
+  }
+  if (remaining === 0) return '';
+  try {
+    let rawTitle = '';
+    if (remaining >= 256 && typeof data.readString256 === 'function') rawTitle = data.readString256();
+    else if (typeof data.readString === 'function') rawTitle = data.readString(remaining);
+    else if (typeof data.readString256 === 'function') rawTitle = data.readString256();
+    return typeof rawTitle === 'string' ? rawTitle.replace(/\0/g, '').trim().slice(0, 160) : '';
+  } catch {
+    return '';
+  }
+}
 
 function simulatorClockUtcFromZulu(year, month, day, seconds) {
   if (![year, month, day, seconds].every(Number.isFinite)) return null;
@@ -531,14 +561,7 @@ export class TelemetryManager {
         const zuluSeconds = data.readFloat64();
         // MSFS can return fewer than 256 bytes for TITLE. Read the bytes that
         // remain so a short title does not reject the whole aircraft sample.
-        let rawTitle = '';
-        const remaining = typeof data.remaining === 'function' ? data.remaining() : 256;
-        if (remaining >= 256 && typeof data.readString256 === 'function') {
-          rawTitle = data.readString256();
-        } else if (remaining > 0 && typeof data.readString === 'function') {
-          rawTitle = data.readString(Math.min(remaining, 256));
-        }
-        const simAircraftTitle = typeof rawTitle === 'string' ? rawTitle.replace(/\0/g, '').trim().slice(0, 160) : '';
+        const simAircraftTitle = readAircraftTitle(data);
         if (simAircraftTitle) this.simAircraftTitle = simAircraftTitle;
         this._recordSimulatorClock(simulatorClockUtcFromZulu(zuluYear, zuluMonth, zuluDay, zuluSeconds));
         this.tracker.sample({
@@ -571,7 +594,10 @@ export class TelemetryManager {
         });
         this.error = null;
       } catch (error) {
-        this.error = `Telemetry data could not be read: ${errorMessage(error)}`;
+        const shortPacket = error instanceof RangeError && /Illegal offset/i.test(error.message || '');
+        this.error = shortPacket
+          ? `Telemetry data could not be read: the aircraft data packet was shorter than the expected ${DATA_FIXED_BYTES} bytes.`
+          : `Telemetry data could not be read: ${errorMessage(error)}`;
       }
     });
 

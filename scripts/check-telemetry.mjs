@@ -1108,7 +1108,107 @@ console.log('Telemetry manager');
   eq(shortTitleStatus.error, null, 'a title shorter than 256 bytes does not fail the sample');
   ok(shortTitleStatus.live && shortTitleStatus.live.gsKt === shortTitleFlight.samples[0].gsKt, 'live telemetry loads with a short title');
   eq(shortTitleStatus.simAircraftTitle, 'Airbus A220-300', 'a short aircraft title is still read');
+  emitSimObjectData(shortTitleHandle, shortTitleFlight.samples[0], { year: 2026, month: 12, day: 23, seconds: 12 * 3600 }, 'Airbus A220-300', 0);
+  const noTitleStatus = shortTitleManager.getStatus();
+  eq(noTitleStatus.error, null, 'a packet with no TITLE bytes still loads the sample');
+  ok(noTitleStatus.live && noTitleStatus.live.gsKt === shortTitleFlight.samples[0].gsKt, 'live telemetry loads with no title bytes');
+  eq(noTitleStatus.simAircraftTitle, 'Airbus A220-300', 'a packet with no title bytes keeps the last known title');
   shortTitleManager.stop();
+}
+{
+  // A TITLE read that fails does not reject the rest of the aircraft sample.
+  const badTitleHandle = fakeSimConnectHandle();
+  const badTitleFlight = buildFlight();
+  const badTitleManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => badTitleFlight.samples[0].t,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Bad Title' }, handle: badTitleHandle }),
+  });
+  badTitleManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const floats = [
+    badTitleFlight.samples[0].lat,
+    badTitleFlight.samples[0].lon,
+    badTitleFlight.samples[0].aglFt,
+    badTitleFlight.samples[0].iasKt,
+    badTitleFlight.samples[0].gsKt,
+    badTitleFlight.samples[0].vsFpm,
+    badTitleFlight.samples[0].heading,
+    badTitleFlight.samples[0].tdNormalVelocityFps,
+    badTitleFlight.samples[0].lat * (Math.PI / 180),
+    badTitleFlight.samples[0].lon * (Math.PI / 180),
+    badTitleFlight.samples[0].heading,
+    0,
+    1,
+    100,
+    0,
+    0,
+    0,
+    0,
+  ];
+  const ints = [
+    badTitleFlight.samples[0].onGround ? 1 : 0,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    2026,
+    12,
+    23,
+  ];
+  let badFi = 0;
+  let badIi = 0;
+  badTitleHandle.emit('simObjectData', {
+    requestID: 2,
+    data: {
+      readFloat64: () => floats[badFi++],
+      readInt32: () => ints[badIi++],
+      readString256: () => {
+        throw new RangeError('Illegal offset: 0 <= 212 (+256) <= 460');
+      },
+      readString: () => {
+        throw new RangeError('Illegal offset: 0 <= 212 (+240) <= 460');
+      },
+      remaining: () => 240,
+    },
+  });
+  const badTitleStatus = badTitleManager.getStatus();
+  eq(badTitleStatus.error, null, 'a failing TITLE read does not reject the sample');
+  ok(badTitleStatus.live && badTitleStatus.live.gsKt === badTitleFlight.samples[0].gsKt, 'live telemetry loads when TITLE cannot be read');
+  eq(badTitleStatus.simAircraftTitle, null, 'an unreadable title leaves the title empty');
+  badTitleManager.stop();
+}
+{
+  // A packet that is short before TITLE gets a clear error in the telemetry card.
+  const shortPacketHandle = fakeSimConnectHandle();
+  const shortPacketManager = new TelemetryManager({
+    supported: true,
+    airports,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Short Packet' }, handle: shortPacketHandle }),
+  });
+  shortPacketManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  shortPacketHandle.emit('simObjectData', {
+    requestID: 2,
+    data: {
+      readFloat64: () => {
+        throw new RangeError('Illegal offset: 0 <= 120 (+8) <= 120');
+      },
+      readInt32: () => 0,
+      remaining: () => 120,
+    },
+  });
+  eq(
+    shortPacketManager.getStatus().error,
+    'Telemetry data could not be read: the aircraft data packet was shorter than the expected 184 bytes.',
+    'a packet that is short before TITLE shows a clear error',
+  );
+  shortPacketManager.stop();
 }
 
 // ── 10. One-time filing tokens and signed receipts ─────────────────────────
