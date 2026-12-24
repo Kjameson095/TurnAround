@@ -92,6 +92,7 @@ export const EXTRA_AIRPORTS: Record<string, Airport> = {
   "DUB": {"iata":"DUB","icao":"EIDW","name":"Dublin Airport","city":"Dublin","country":"IE","elevation":242,"lat":53.4213,"lon":-6.2701,"tz":"Europe/Dublin"},
   "DUR": {"iata":"DUR","icao":"FALE","name":"King Shaka International Airport","city":"Durban","country":"ZA","elevation":295,"lat":-29.6144,"lon":31.1197,"tz":"Africa/Johannesburg"},
   "DUS": {"iata":"DUS","icao":"EDDL","name":"Dusseldorf International Airport","city":"Dusseldorf","country":"DE","elevation":147,"lat":51.2895,"lon":6.7668,"tz":"Europe/Berlin"},
+  "DWC": {"iata":"DWC","icao":"OMDW","name":"Al Maktoum International Airport","city":"Dubai","country":"AE","elevation":114,"lat":24.896171,"lon":55.16235,"tz":"Asia/Dubai"},
   "DXB": {"iata":"DXB","icao":"OMDB","name":"Dubai International Airport","city":"Dubai","country":"AE","elevation":34,"lat":25.2528,"lon":55.3644,"tz":"Asia/Dubai"},
   "EBB": {"iata":"EBB","icao":"HUEN","name":"Entebbe International Airport","city":"Entebbe","country":"UG","elevation":3782,"lat":0.042386,"lon":32.443501,"tz":"Africa/Kampala"},
   "ECP": {"iata":"ECP","icao":"KECP","name":"Northwest Florida Beaches International Airport","city":"Panama City Beach","country":"US","elevation":69,"lat":30.357106,"lon":-85.795414,"tz":"America/Chicago"},
