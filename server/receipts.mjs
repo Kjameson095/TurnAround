@@ -159,6 +159,14 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
     };
   }
 
+  let joinedInFlight = false;
+  if (telemetry.joinedInFlight !== undefined && telemetry.joinedInFlight !== null) {
+    if (typeof telemetry.joinedInFlight !== 'boolean') {
+      throw new Error('Telemetry verification joinedInFlight is invalid.');
+    }
+    joinedInFlight = telemetry.joinedInFlight;
+  }
+
   let realism = null;
   if (telemetry.realism !== undefined && telemetry.realism !== null) {
     try {
@@ -192,6 +200,7 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
             aircraftTitle: telemetry.aircraftTitle.trim(),
             aircraftRatingId: telemetry.aircraftRatingId.trim(),
           }),
+      ...(joinedInFlight ? { joinedInFlight: true } : {}),
       runway: {
         airport: runway.airport,
         icao: runway.icao,

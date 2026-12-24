@@ -28,6 +28,7 @@ const TAXI_SPEED_KT = 30;
 const TOUCHDOWN_MAX_CENTERLINE_FT = 250;
 const TOUCHDOWN_EDGE_MARGIN_FT = 200;
 const MIN_AIRBORNE_AGL_FT = 100;
+const JOIN_MIN_ORIGIN_NM = 15;
 
 const toRad = (deg) => (deg * Math.PI) / 180;
 
@@ -158,6 +159,7 @@ export class FlightTracker {
       aircraftRatingId: null,
       state: 'waiting',
       originSeen: false,
+      joinedInFlight: false,
       sawAirborne: false,
       takeoffAt: null,
       takeoffT: null,
@@ -186,6 +188,8 @@ export class FlightTracker {
       _lastAirborneVsFpm: 0,
       _latchTdFps: null,
       _linkLost: false,
+      _sawGround: false,
+      _firstAirborneOriginNm: null,
       _offGroundT: null,
       _offGroundMaxAgl: 0,
       _approach: {
@@ -240,6 +244,7 @@ export class FlightTracker {
       aircraftRatingId: session.aircraftRatingId,
       state: session.state,
       originSeen: session.originSeen || session.state !== 'waiting',
+      joinedInFlight: Boolean(session.joinedInFlight),
       takeoffAt: session.takeoffAt,
       touchdownAt: session.touchdownAt,
       rolloutAt: session.rolloutAt,
@@ -361,6 +366,7 @@ export class FlightTracker {
 
   _sampleWaiting(session, sample) {
     if (sample.onGround) {
+      session._sawGround = true;
       if (nearAirport(session.originAirport, sample.lat, sample.lon)) {
         session.originSeen = true;
       } else if (
@@ -383,7 +389,9 @@ export class FlightTracker {
     // Airborne samples before a takeoff has been observed at the origin.
     if (!session.originSeen) {
       if (sample.aglFt > MIN_AIRBORNE_AGL_FT) session.sawAirborne = true;
+      const originDistance = haversineNm(session.originAirport.lat, session.originAirport.lon, sample.lat, sample.lon);
       const nearOrigin = nearAirport(session.originAirport, sample.lat, sample.lon);
+      if (session._firstAirborneOriginNm === null) session._firstAirborneOriginNm = originDistance;
       if (nearOrigin && sample.aglFt <= 2 && sample.gsKt < 40) {
         // The sim reported the aircraft as airborne while it is still on the ground
         // at the departure airport. Keep waiting for the real lift-off.
@@ -395,6 +403,11 @@ export class FlightTracker {
         // Tracking armed or first sampled during the initial climb: the aircraft is
         // low over the departure airport, so accept this as the origin takeoff.
         session.originSeen = true;
+      } else if (!session._sawGround && session._firstAirborneOriginNm > JOIN_MIN_ORIGIN_NM) {
+        // Tracking was armed after takeoff: the first sample is already airborne and
+        // well clear of the departure airport. Track the rest of the flight from here.
+        session.joinedInFlight = true;
+        session.originSeen = true;
       } else {
         session._prevOnGround = false;
         return;
@@ -405,7 +418,8 @@ export class FlightTracker {
     if (sample.aglFt < 20 && sample.gsKt < 30) return;
 
     // Check the MSFS aircraft title at takeoff before accepting the flight.
-    const checked = this._checkAircraftTitle(session, sample, 'at takeoff');
+    const titleStage = session.joinedInFlight ? 'in flight' : 'at takeoff';
+    const checked = this._checkAircraftTitle(session, sample, titleStage);
     if (!checked) return;
     session.aircraftTitle = checked.title;
     session.aircraftRatingId = checked.matched.ratingId;
@@ -646,12 +660,14 @@ export class FlightTracker {
     if (!touchdown) return;
 
     const pathNm = session.pathFt / NM_TO_FT;
-    const directNm = haversineNm(origin.lat, origin.lon, destination.lat, destination.lon);
+    const directNm = session.joinedInFlight
+      ? haversineNm(session.takeoffLat, session.takeoffLon, destination.lat, destination.lon)
+      : haversineNm(origin.lat, origin.lon, destination.lat, destination.lon);
     const requiredNm = Math.max(5, directNm * 0.85);
     if (session.linkLosses === 0 && pathNm < requiredNm) {
       this._fail(
         session,
-        `Tracked distance ${pathNm.toFixed(1)} nm is too short for ${session.origin} → ${session.destination} (${directNm.toFixed(0)} nm direct). The PIREP was not imported.`,
+        `Tracked distance ${pathNm.toFixed(1)} nm is too short for ${session.joinedInFlight ? `the flight to ${session.destination}` : `${session.origin} → ${session.destination}`} (${directNm.toFixed(0)} nm direct). The PIREP was not imported.`,
         sample.t,
       );
       return;
@@ -722,6 +738,7 @@ export class FlightTracker {
       destinationIcao: destination.icao,
       aircraftTitle: session.aircraftTitle,
       aircraftRatingId: session.aircraftRatingId,
+      ...(session.joinedInFlight ? { joinedInFlight: true } : {}),
       ...(approach ? { approach } : {}),
       ...(wind ? { wind } : {}),
       realism,

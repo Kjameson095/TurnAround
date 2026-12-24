@@ -324,6 +324,20 @@ function runFlight(options = {}, airportData = airports) {
   return { ...built, tracker, session: tracker.getSession() };
 }
 
+function runJoinedFlight() {
+  const built = buildFlight();
+  const startIndex = built.samples.findIndex(
+    (sample) =>
+      !sample.onGround &&
+      sample.aglFt > 5000 &&
+      haversineNm(airports.LHR.lat, airports.LHR.lon, sample.lat, sample.lon) > 30,
+  );
+  const tracker = new FlightTracker({ airports, now: () => built.samples[startIndex].t });
+  tracker.arm({ flightId: 'flt_joined', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples.slice(startIndex)) tracker.sample(sample);
+  return { ...built, tracker, session: tracker.getSession(), startIndex };
+}
+
 // ── 1. Runway data coverage ────────────────────────────────────────────────
 console.log('Runway data');
 eq(Object.keys(airports).length, 204, 'telemetry data covers all 204 airports');
@@ -442,6 +456,18 @@ ok(normalRealism.checks.find((item) => item.id === 'taxi-speed')?.flaggedSeconds
   tracker.arm({ flightId: 'flt_all_stuck_ground', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
   for (const sample of built.samples) tracker.sample(sample);
   eq(tracker.getSession().state, 'complete', 'a permanently stuck on-ground flag does not block the whole flight');
+}
+// Joining a flight that was already airborne.
+console.log('Joining a flight in progress');
+{
+  const joined = runJoinedFlight();
+  ok(joined.startIndex > 0, 'joined flight test starts after takeoff');
+  eq(joined.session.state, 'complete', 'armed in flight, the session completes after landing');
+  eq(joined.session.joinedInFlight, true, 'session records that tracking joined in flight');
+  eq(joined.session.verification?.joinedInFlight, true, 'verification records that tracking joined in flight');
+  ok(joined.session.verification.pathNm >= 0.85 * joined.session.verification.directNm, 'joined flight tracks enough distance from the join point');
+  ok(joined.session.verification.directNm < normal.session.verification.directNm, 'joined flight distance is measured from the join point');
+  ok(!normal.session.verification.joinedInFlight, 'normal takeoff verification does not set joinedInFlight');
 }
 // A second sample sequence from a later flight requires ack/arm reset.
 const firstId = normal.session.id;
@@ -1074,6 +1100,19 @@ function claimRequest(session, overrides = {}) {
   console.log('  ok  reusing a claimed token is rejected');
   eq(manager.getStatus().session.state, 'failed', 'reused token ends the session');
   eq(manager.getStatus().session.verification, null, 'failed session has no verification');
+}
+{
+  const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });
+  const flight = runJoinedFlight();
+  const issuedAtMs = Date.parse(flight.session.tokenIssuedAt);
+  const manager = new TelemetryManager({ supported: false, airports, now: () => issuedAtMs, receipts });
+  manager.tracker.session = structuredClone(flight.tracker.session);
+  const claimed = manager.claim(claimRequest(manager.getStatus().session));
+  eq(claimed.verification.joinedInFlight, true, 'claim signs the joined-in-flight flag');
+  ok(receipts.verify(claimed.verification), 'joined-in-flight receipt verifies');
+  ok(!receipts.verify({ ...claimed.verification, joinedInFlight: undefined }), 'removing joinedInFlight breaks the receipt');
+  checks += 1;
+  console.log('  ok  edited joined-in-flight flag breaks the receipt');
 }
 {
   const receipts = new ReceiptAuthority({ secret: 'turnaround-token-test-key' });

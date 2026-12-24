@@ -793,11 +793,13 @@ export function ActiveFlightView({
                     <li className={session?.takeoffAt ? 'is-done' : 'is-current'}>
                       {session?.takeoffAt ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
                       <span>
-                        <strong>Takeoff from {active.origin}</strong>
+                        <strong>{session?.joinedInFlight ? 'Tracking from current position' : `Takeoff from ${active.origin}`}</strong>
                         <small>
-                          {session?.takeoffAt
-                            ? `Recorded at ${hmmZ(session.takeoffAt)}.`
-                            : `Start on the ground at ${active.origin} and take off.`}
+                          {session?.joinedInFlight && session.takeoffAt
+                            ? `Tracking joined this flight at ${hmmZ(session.takeoffAt)}. The takeoff happened before tracking started.`
+                            : session?.takeoffAt
+                              ? `Recorded at ${hmmZ(session.takeoffAt)}.`
+                              : `Start on the ground at ${active.origin} and take off.`}
                         </small>
                       </span>
                     </li>
@@ -1459,9 +1461,9 @@ function Debrief({
               <div className="callout callout--good" style={{ marginTop: 16 }}>
                 <ShieldCheck size={15} />
                 <span>
-                  Verified from MSFS telemetry: takeoff at {log.telemetry.origin}, runway {log.telemetry.runway.ident} landing at{' '}
-                  {log.telemetry.destination}, {log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in{' '}
-                  {Math.max(1, Math.round(log.telemetry.flightMinutes))} min.
+                  {log.telemetry.joinedInFlight
+                    ? `Verified from MSFS telemetry: tracking joined in flight, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`
+                    : `Verified from MSFS telemetry: takeoff at ${log.telemetry.origin}, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`}
                 </span>
               </div>
             )}

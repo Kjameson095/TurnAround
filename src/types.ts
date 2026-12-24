@@ -655,6 +655,8 @@ export interface TelemetryVerification {
   aircraftTitle?: string;
   /** Type rating matched from the takeoff aircraft title (signed in new receipts; absent on legacy receipts). */
   aircraftRatingId?: string;
+  /** True when tracking started after takeoff and only the remaining flight was verified. */
+  joinedInFlight?: boolean;
   runway: TelemetryRunway;
   pathNm: number;
   directNm: number;
@@ -680,6 +682,7 @@ export interface TelemetrySession {
   aircraftRatingId?: string | null;
   state: TelemetrySessionState;
   originSeen: boolean;
+  joinedInFlight?: boolean;
   takeoffAt: string | null;
   touchdownAt: string | null;
   rolloutAt: string | null;
