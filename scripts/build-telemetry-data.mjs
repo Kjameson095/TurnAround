@@ -140,6 +140,10 @@ function buildRunways(airport) {
     if (leLat === null || leLon === null || heLat === null || heLon === null) {
       // Some runway records carry no coordinates. Place the runway on the airport
       // reference point with its published length and heading so the airport stays usable.
+      if (leHeading === null && heHeading === null) {
+        const leIdent = String(row.le_ident || '').trim().match(/^(\d{1,2})[LRC]?$/);
+        if (leIdent) leHeading = (Number(leIdent[1]) * 10) % 360;
+      }
       if (leHeading === null && heHeading === null) continue;
       if (leHeading === null) leHeading = (heHeading + 180) % 360;
       const halfNm = lengthFt / 2 / NM_TO_FT;

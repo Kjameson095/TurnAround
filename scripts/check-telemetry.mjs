@@ -345,7 +345,7 @@ function runJoinedFlight() {
 
 // ── 1. Runway data coverage ────────────────────────────────────────────────
 console.log('Runway data');
-eq(Object.keys(airports).length, 270, 'telemetry data covers all 270 airports');
+eq(Object.keys(airports).length, 444, 'telemetry data covers all 444 airports');
 const missingRunways = Object.entries(airports).filter(([, airport]) => !airport.runways?.length).map(([iata]) => iata);
 eq(missingRunways.length, 0, 'every airport has at least one runway');
 ok(airports.LHR.runways.length >= 2, 'EGLL has both parallel runways');
