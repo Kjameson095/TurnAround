@@ -365,6 +365,13 @@ svg {
 .airline-mark--logo.airline-mark--xl {
   padding: 6px;
 }
+/* Wide wordmark logos that already sit on their own branded square fill the tile
+   edge to edge, so the wordmark gets the full tile size. */
+.airline-mark--logo.airline-mark--bleed {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
 
 /* ───────────────────────────── Buttons ───────────────────────────── */
 .btn {

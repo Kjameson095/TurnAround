@@ -232,6 +232,7 @@ const baseAirlineList: Airline[] = [
     name: 'Breeze Airways',
     iata: 'MX',
     icao: 'MXY',
+    logoBleed: true,
     cargo: false,
     tier: 'lcc',
     region: 'North America',

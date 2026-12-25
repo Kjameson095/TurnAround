@@ -64,6 +64,8 @@ export interface Airline {
   icao: string;
   /** Logo filename override for carriers without an ICAO code. */
   logo?: string;
+  /** Logo image already fills its tile edge to edge, so drop the inner tile padding. */
+  logoBleed?: boolean;
   cargo: boolean;
   tier: AirlineTier;
   region: string;

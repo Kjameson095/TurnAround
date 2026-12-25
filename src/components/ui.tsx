@@ -37,7 +37,7 @@ export function AirlineMark({
   const logoFailed = failedId === airline.id;
   return (
     <span
-      className={`airline-mark airline-mark--${size} ${logoFailed ? 'airline-mark--fallback' : 'airline-mark--logo'} ${className}`}
+      className={`airline-mark airline-mark--${size} ${logoFailed ? 'airline-mark--fallback' : `airline-mark--logo${airline.logoBleed ? ' airline-mark--bleed' : ''}`} ${className}`}
       style={style}
       aria-hidden="true"
       title={airline.name}
