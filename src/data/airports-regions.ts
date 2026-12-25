@@ -15,6 +15,7 @@ export const REGION_AIRPORTS: Record<string, Airport> = {
   "BGI": {"iata": "BGI", "icao": "TBPB", "name": "Grantley Adams International Airport", "city": "Bridgetown", "country": "BB", "elevation": 169, "lat": 13.074667, "lon": -59.491034, "tz": "America/Barbados"},
   "BMV": {"iata": "BMV", "icao": "VVBM", "name": "Buon Ma Thuot Airport", "city": "Buon Ma Thuot", "country": "VN", "elevation": 1729, "lat": 12.6683, "lon": 108.120003, "tz": "Asia/Saigon"},
   "BNK": {"iata": "BNK", "icao": "YBNA", "name": "Ballina Byron Gateway Airport", "city": "Ballina", "country": "AU", "elevation": 7, "lat": -28.833236, "lon": 153.561471, "tz": "Australia/Sydney"},
+  "BOH": {"iata": "BOH", "icao": "EGHH", "name": "Bournemouth Airport", "city": "Bournemouth", "country": "GB", "elevation": 38, "lat": 50.780483, "lon": -1.839576, "tz": "Europe/London"},
   "BON": {"iata": "BON", "icao": "TNCB", "name": "Flamingo International Airport", "city": "Kralendijk", "country": "BQ", "elevation": 20, "lat": 12.131, "lon": -68.268501, "tz": "America/Curacao"},
   "BOU": {"iata": "BOU", "icao": "LFLD", "name": "Bourges airport", "city": "Bourges", "country": "FR", "elevation": 529, "lat": 47.060158, "lon": 2.369633, "tz": "Europe/Paris"},
   "BPE": {"iata": "BPE", "icao": "ZBDH", "name": "Qinhuangdao Beidaihe Airport", "city": "Qinhuangdao (Changli)", "country": "CN", "elevation": 46, "lat": 39.666384, "lon": 119.061384, "tz": "Asia/Shanghai"},
