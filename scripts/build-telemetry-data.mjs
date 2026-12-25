@@ -88,7 +88,7 @@ function parseCsv(text) {
 
 function loadAirports() {
   const airports = {};
-  for (const file of ['airports.ts', 'airports-extra.ts']) {
+  for (const file of ['airports.ts', 'airports-extra.ts', 'airports-regions.ts']) {
     const source = fs.readFileSync(path.join(root, 'src', 'data', file), 'utf8');
     for (const line of source.split('\n')) {
       const match = /^\s*"([A-Z0-9]{3})":\s*(\{.*\}),?\s*$/.exec(line);

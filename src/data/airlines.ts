@@ -3,6 +3,7 @@ import { AIRCRAFT, RATINGS_BY_ID } from './fleet';
 import { EXTRA_AIRLINES } from './airlines-extra';
 import { WORLD_AIRLINES } from './airlines-world';
 import { GAPFILL_AIRLINES } from './airlines-gapfill';
+import { REGION_AIRLINES } from './airlines-regions';
 
 const baseAirlineList: Airline[] = [
   // ───────────────────────────── Regional passenger ─────────────────────────────
@@ -290,7 +291,7 @@ const baseAirlineList: Airline[] = [
     icao: 'AXM',
     cargo: false,
     tier: 'lcc',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'MY',
     hubs: ['KUL', 'PEN', 'BKI', 'KCH'],
     fleet: ['A20N', 'A21N'],
@@ -309,7 +310,7 @@ const baseAirlineList: Airline[] = [
     icao: 'IGO',
     cargo: false,
     tier: 'lcc',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'IN',
     hubs: ['DEL', 'BOM', 'BLR', 'HYD', 'MAA', 'CCU', 'COK'],
     fleet: ['A20N', 'A21N'],
@@ -538,7 +539,7 @@ const baseAirlineList: Airline[] = [
     icao: 'SIA',
     cargo: false,
     tier: 'major',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'SG',
     hubs: ['SIN'],
     fleet: ['B38M', 'A359', 'B789', 'B77W', 'A388'],
@@ -557,7 +558,7 @@ const baseAirlineList: Airline[] = [
     icao: 'QFA',
     cargo: false,
     tier: 'major',
-    region: 'Asia-Pacific',
+    region: 'Oceania',
     country: 'AU',
     hubs: ['SYD', 'MEL', 'BNE', 'PER'],
     fleet: ['B738', 'A333', 'B789'],
@@ -595,7 +596,7 @@ const baseAirlineList: Airline[] = [
     icao: 'JAL',
     cargo: false,
     tier: 'major',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'JP',
     hubs: ['HND', 'NRT', 'ITM'],
     fleet: ['B738', 'B789', 'B77W', 'A359'],
@@ -614,7 +615,7 @@ const baseAirlineList: Airline[] = [
     icao: 'ANA',
     cargo: false,
     tier: 'major',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'JP',
     hubs: ['HND', 'NRT', 'ITM', 'KIX'],
     fleet: ['B738', 'B789', 'B77W'],
@@ -786,7 +787,7 @@ const baseAirlineList: Airline[] = [
     icao: 'CPA',
     cargo: true,
     tier: 'major',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'HK',
     hubs: ['HKG'],
     fleet: ['B748F', 'B77F'],
@@ -805,7 +806,7 @@ const baseAirlineList: Airline[] = [
     icao: 'KAL',
     cargo: true,
     tier: 'major',
-    region: 'Asia-Pacific',
+    region: 'Asia',
     country: 'KR',
     hubs: ['ICN'],
     fleet: ['B748F', 'B77F'],
@@ -838,7 +839,7 @@ const baseAirlineList: Airline[] = [
   },
 ];
 
-const airlineList: Airline[] = [...baseAirlineList, ...EXTRA_AIRLINES, ...WORLD_AIRLINES, ...GAPFILL_AIRLINES];
+const airlineList: Airline[] = [...baseAirlineList, ...EXTRA_AIRLINES, ...WORLD_AIRLINES, ...GAPFILL_AIRLINES, ...REGION_AIRLINES];
 
 export const AIRLINES: Airline[] = airlineList;
 export const AIRLINES_BY_ID: Record<string, Airline> = Object.fromEntries(
@@ -863,7 +864,7 @@ export function airlineLogoPath(airline: Pick<Airline, 'icao' | 'logo'>): string
   return `/airlines/${airlineLogoFile(airline)}`;
 }
 
-export const FLYING_REGIONS = ['North America', 'Europe', 'Asia-Pacific', 'Middle East', 'South America', 'Africa'] as const;
+export const FLYING_REGIONS = ['North America', 'Caribbean', 'South America', 'Europe', 'Africa', 'Middle East', 'Asia', 'Oceania'] as const;
 
 export const ACCEPTANCE_CHANCE: Record<AcceptanceBand, number> = { high: 100, medium: 25, low: 0 };
 export const ACCEPTANCE_LABEL: Record<AcceptanceBand, string> = {

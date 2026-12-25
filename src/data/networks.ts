@@ -13,6 +13,7 @@ import { CARGO_GLOBAL_ROUTES } from './networks/cargo-global';
 import { CARGO_FEEDER_ROUTES } from './networks/cargo-feeders';
 import { WORLD_ROUTES } from './networks/world';
 import { GAPFILL_ROUTES } from './networks/gapfill';
+import { REGION_ROUTES } from './networks/regions';
 
 const ROUTE_SOURCES: Record<string, string>[] = [
   REGIONAL_ROUTES,
@@ -26,6 +27,7 @@ const ROUTE_SOURCES: Record<string, string>[] = [
   CARGO_FEEDER_ROUTES,
   WORLD_ROUTES,
   GAPFILL_ROUTES,
+  REGION_ROUTES,
 ];
 
 const RAW_ROUTES: Record<string, string> = {};

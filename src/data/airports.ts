@@ -1,6 +1,7 @@
 // Airport reference data (coordinates, elevation and time zones) sourced from the public
 // mwgg/Airports dataset (OurAirports-derived). IATA code is used as the app's key for readability.
 import { EXTRA_AIRPORTS } from './airports-extra';
+import { REGION_AIRPORTS } from './airports-regions';
 
 export interface Airport {
   iata: string;
@@ -189,7 +190,7 @@ const BASE_AIRPORTS: Record<string, Airport> = {
   "ZRH": {"iata":"ZRH","icao":"LSZH","name":"Zurich Airport","city":"Zurich","country":"CH","elevation":1416,"lat":47.4647,"lon":8.5492,"tz":"Europe/Zurich"},
 };
 
-export const AIRPORTS: Record<string, Airport> = { ...BASE_AIRPORTS, ...EXTRA_AIRPORTS };
+export const AIRPORTS: Record<string, Airport> = { ...BASE_AIRPORTS, ...EXTRA_AIRPORTS, ...REGION_AIRPORTS };
 
 export const AIRPORT_LIST: Airport[] = Object.values(AIRPORTS);
 
