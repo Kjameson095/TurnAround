@@ -267,7 +267,17 @@ if (isProd) {
       res.status(503).send('TurnAround is not built yet. Run "npm install" and "npm run build", then start again with "npm start".');
     });
   } else {
-    app.use(express.static(dist, { index: false, maxAge: '1h' }));
+    const airlinesDir = path.join(dist, 'airlines');
+    app.use(
+      express.static(dist, {
+        index: false,
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          // Airline logos keep their names across releases, so always revalidate them.
+          if (filePath.startsWith(airlinesDir + path.sep)) res.setHeader('Cache-Control', 'no-cache');
+        },
+      }),
+    );
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
       res.set('Cache-Control', 'no-cache');

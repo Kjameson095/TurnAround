@@ -862,7 +862,10 @@ export function airlineLogoFile(airline: Pick<Airline, 'icao' | 'logo'>): string
 }
 
 export function airlineLogoPath(airline: Pick<Airline, 'icao' | 'logo'>): string {
-  return `/airlines/${airlineLogoFile(airline)}`;
+  // Add the app version so a new release never reuses a cached logo file from the old build.
+  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '';
+  const cacheKey = version ? `?v=${encodeURIComponent(version)}` : '';
+  return `/airlines/${airlineLogoFile(airline)}${cacheKey}`;
 }
 
 export const FLYING_REGIONS = ['North America', 'Caribbean', 'South America', 'Europe', 'Africa', 'Middle East', 'Asia', 'Oceania'] as const;
