@@ -869,6 +869,9 @@ export function validateCareerEconomics(career, fail) {
     if (entry.freeFlight !== undefined && typeof entry.freeFlight !== 'boolean') {
       fail(`${label}: free flight flag is invalid.`);
     }
+    if (entry.freeFlightRule !== undefined && entry.freeFlightRule !== 2) {
+      fail(`${label}: free flight aircraft rule is invalid.`);
+    }
     const isFree = entry.freeFlight === true;
 
     const route = ROUTES[entry.routeId];
@@ -895,6 +898,15 @@ export function validateCareerEconomics(career, fail) {
         if (entry[key] !== route[key]) fail(`${label}: ${key} does not match the route.`);
       }
       if (entry.cargo !== aircraft.cargo) fail(`${label}: cargo type does not match the aircraft.`);
+      if (entry.freeFlightRule === 2) {
+        const routeAirline = AIRLINES[route.airlineId];
+        if (!routeAirline || !Array.isArray(routeAirline.fleet) || !routeAirline.fleet.includes(entry.aircraftCode)) {
+          fail(`${label}: free flight aircraft is not in the airline fleet.`);
+        }
+        if (route.distanceNm > aircraft.rangeNm * 1.02) {
+          fail(`${label}: free flight aircraft range is too short for the route.`);
+        }
+      }
       const expectedBlock = blockMinutesFor(route.distanceNm, aircraft.cruiseKt);
       const expectedCruise = cruiseAltitudeFor(route.distanceNm, aircraft.rangeNm, aircraft.cruiseKt);
       if (entry.blockMinutes !== expectedBlock) fail(`${label}: block time does not match the chosen aircraft.`);

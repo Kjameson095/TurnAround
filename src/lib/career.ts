@@ -1,6 +1,7 @@
 import type {
   AcceptanceBand,
   ActiveFlight,
+  Aircraft,
   Airline,
   AirlineApplication,
   BaseAssignment,
@@ -1023,7 +1024,14 @@ export function startFlight(state: CareerState, routeId: string, intel: FlightIn
   return next;
 }
 
-/** Start a free flight. It skips airline, rating, currency and duty rules, and never touches the roster or a reservation. The player may choose any aircraft, even one the airline does not fly. */
+/** True when an aircraft is realistic for a free flight: the airline flies it, the cargo type matches and the range covers the route. */
+export function isAircraftAllowedForFreeRoute(airline: Airline, route: RouteDef, aircraft: Aircraft): boolean {
+  if (!airline.fleet.includes(aircraft.code)) return false;
+  if (aircraft.cargo !== route.cargo) return false;
+  return route.distanceNm <= aircraft.rangeNm * 1.02;
+}
+
+/** Start a free flight. It skips airline, rating, currency and duty rules, and never touches the roster or a reservation. The player may choose any aircraft in the airline fleet that can fly the route. */
 export function startFreeFlight(state: CareerState, routeId: string, aircraftCode?: string): CareerState {
   if (state.activeFlight) throw new Error('Finish or abort your active sector before starting another.');
   const route = getRoute(routeId);
@@ -1032,6 +1040,11 @@ export function startFreeFlight(state: CareerState, routeId: string, aircraftCod
   const chosenCode = typeof aircraftCode === 'string' && aircraftCode.trim() ? aircraftCode.trim().toUpperCase() : route.aircraftCode;
   const aircraft = AIRCRAFT[chosenCode];
   if (!airline || !aircraft) throw new Error('That route or aircraft is incomplete.');
+  if (!isAircraftAllowedForFreeRoute(airline, route, aircraft)) {
+    throw new Error(
+      `${airline.name} cannot fly the ${aircraft.name} on ${route.origin} → ${route.destination}. Pick an aircraft in the airline fleet that matches the route cargo type and range.`,
+    );
+  }
   const blockMinutes = blockMinutesFor(route.distanceNm, aircraft.cruiseKt);
   const cruiseAltFt = cruiseAltitudeFor(route.distanceNm, aircraft.rangeNm, aircraft.cruiseKt);
   const nowIso = new Date().toISOString();
@@ -1066,6 +1079,7 @@ export function startFreeFlight(state: CareerState, routeId: string, aircraftCod
     plannedDate: null,
     plannedDepartureLocal: null,
     freeFlight: true,
+    freeFlightRule: 2,
   };
   return next;
 }
@@ -1339,7 +1353,7 @@ export function completeFlight(
     landing,
     pay,
     xpEarned,
-    ...(isFree ? { freeFlight: true } : {}),
+    ...(isFree ? { freeFlight: true, ...(active.freeFlightRule !== undefined ? { freeFlightRule: active.freeFlightRule } : {}) } : {}),
     remarks: remarks.trim().slice(0, 400),
     weatherSource: active.weatherSource,
     conditions: active.conditions,

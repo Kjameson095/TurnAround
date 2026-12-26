@@ -15,7 +15,7 @@ import { getAirline } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
 import { ALL_ROUTES, blockMinutesFor, cruiseAltitudeFor } from '../data/networks';
 import { formatAltitude, formatDuration, formatHours } from '../lib/aviation';
-import { startFreeFlight } from '../lib/career';
+import { isAircraftAllowedForFreeRoute, startFreeFlight } from '../lib/career';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
 
 interface FreeFlightViewProps {
@@ -62,17 +62,23 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
   const hasActiveFlight = Boolean(career.activeFlight);
   const activeFlight = career.activeFlight;
   const selectedAircraft = aircraftCode === 'route' ? null : AIRCRAFT[aircraftCode] ?? null;
+  const airlineAircraftOptions = useMemo(() => {
+    if (airlineId === 'all') return ALL_AIRCRAFT;
+    const airline = getAirline(airlineId);
+    return airline ? ALL_AIRCRAFT.filter((aircraft) => airline.fleet.includes(aircraft.code)) : [];
+  }, [airlineId]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ALL_ROUTES.filter((route) => {
       if (airlineId !== 'all' && route.airlineId !== airlineId) return false;
+      const airline = getAirline(route.airlineId);
+      if (selectedAircraft && (!airline || !isAircraftAllowedForFreeRoute(airline, route, selectedAircraft))) return false;
       const effectiveMinutes = selectedAircraft
         ? blockMinutesFor(route.distanceNm, selectedAircraft.cruiseKt)
         : route.blockMinutes;
       if (!matchesLength(effectiveMinutes, length)) return false;
       if (!q) return true;
-      const airline = getAirline(route.airlineId);
       const aircraft = AIRCRAFT[route.aircraftCode];
       const haystack = [
         route.flightNo,
@@ -128,7 +134,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
       <PageHeader
         kicker={`Free flight · ${ALL_ROUTES.length.toLocaleString('en-US')} routes`}
         title="Free flight board"
-        subtitle="Pick any airline, route and aircraft. Fly any aircraft on any airline route. No type rating or airline job is needed."
+        subtitle="Pick any airline, route and aircraft. Aircraft choices follow the airline fleet, route cargo type and range. No type rating or airline job is needed."
         actions={
           <div className="board-summary">
             <div>
@@ -149,8 +155,9 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           <div>
             <strong>Free flight tradeoffs.</strong> A free flight counts toward your total flight time and the logbook. It
             does not count toward airline seniority, rank, landing average, pay, XP, or offers from other airlines. Your
-            contract, base, roster, reservation and balance do not change. Verified MSFS telemetry is required to finish a
-            free flight; manual landing reports are not accepted.
+            contract, base, roster, reservation and balance do not change. Aircraft must be in the airline fleet and able
+            to fly the route. Verified MSFS telemetry is required to finish a free flight; manual landing reports are not
+            accepted.
           </div>
         </div>
         <div className="freeflight-notice__grid">
@@ -236,7 +243,12 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
               className="input select board-select"
               value={airlineId}
               onChange={(event) => {
-                setAirlineId(event.target.value);
+                const nextAirlineId = event.target.value;
+                setAirlineId(nextAirlineId);
+                if (nextAirlineId !== 'all' && aircraftCode !== 'route') {
+                  const nextAirline = getAirline(nextAirlineId);
+                  if (!nextAirline || !nextAirline.fleet.includes(aircraftCode)) setAircraftCode('route');
+                }
                 resetPaging();
               }}
             >
@@ -261,7 +273,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
               }}
             >
               <option value="route">Aircraft to fly: route default</option>
-              {ALL_AIRCRAFT.map((aircraft) => (
+              {airlineAircraftOptions.map((aircraft) => (
                 <option key={aircraft.code} value={aircraft.code}>
                   {aircraft.name} ({aircraft.code})
                 </option>
@@ -288,7 +300,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           <EmptyState
             icon={Search}
             title="No routes match"
-            text="Try another airline or aircraft type, change the flight length, or clear the search."
+            text="Try another airline or aircraft, change the flight length, or clear the search. Aircraft must be in the airline fleet and match the route cargo type and range."
             action={
               <button type="button" className="btn btn--outline" onClick={clearFilters}>
                 Clear filters

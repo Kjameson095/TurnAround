@@ -362,6 +362,8 @@ export interface FlightLog {
   realism?: RealismSummary;
   /** True for a free flight. It counts for total hours and logbook only. */
   freeFlight?: boolean;
+  /** Free-flight aircraft rule version. Version 2 limits aircraft to the airline fleet and route limits. */
+  freeFlightRule?: number;
 }
 
 export interface ActiveFlight {
@@ -393,6 +395,7 @@ export interface ActiveFlight {
   plannedDate?: string | null;
   plannedDepartureLocal?: string | null;
   freeFlight?: boolean;
+  freeFlightRule?: number;
 }
 
 export type BaseDemandLevel = 'high' | 'medium' | 'low';

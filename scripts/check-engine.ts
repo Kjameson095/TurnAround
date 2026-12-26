@@ -436,16 +436,58 @@ serverRules.validateCareerEconomics(verifiedResult.state, (message: string) => {
 });
 console.log('telemetry PIREP', verifiedResult.log.telemetry.source, verifiedResult.log.telemetry.runway.ident, verifiedResult.log.landing.grade);
 
-// Free flights also require verified telemetry, and may use any aircraft on any airline route.
-const freeAircraft = AIRCRAFT.A320;
+// Free flights also require verified telemetry. The aircraft must be in the airline fleet and able to fly the route.
+const freeAircraft = AIRCRAFT.AT7F;
 const freeMetrics = sampleLandingMetrics(freeAircraft);
 const freeStart = startFreeFlight(verifiedResult.state, rr.id, freeAircraft.code);
 if (
   !freeStart.activeFlight ||
   freeStart.activeFlight.aircraftCode !== freeAircraft.code ||
-  freeStart.activeFlight.blockMinutes !== blockMinutesFor(rr.distanceNm, freeAircraft.cruiseKt)
+  freeStart.activeFlight.blockMinutes !== blockMinutesFor(rr.distanceNm, freeAircraft.cruiseKt) ||
+  freeStart.activeFlight.freeFlightRule !== 2
 ) {
-  throw new Error('Free flight did not use the selected aircraft and its scheduled block time.');
+  throw new Error('Free flight did not use the selected fleet aircraft and its scheduled block time.');
+}
+for (const [label, routeId, code] of [
+  ['cargo airline', rr.id, 'A320'],
+  ['SkyWest', AIRLINE_ROUTES.skywest[0].id, 'A320'],
+  ['Southwest', AIRLINE_ROUTES.southwest[0].id, 'A320'],
+] as const) {
+  let blocked = false;
+  try {
+    startFreeFlight(verifiedResult.state, routeId, code);
+  } catch (error) {
+    blocked = /cannot fly/i.test(error instanceof Error ? error.message : '');
+  }
+  if (!blocked) throw new Error(`Unrealistic free flight aircraft was accepted for ${label}.`);
+}
+const southwestRoute = AIRLINE_ROUTES.southwest.find((route) => route.aircraftCode === 'B738')!;
+const southwestFree = startFreeFlight(verifiedResult.state, southwestRoute.id, 'B38M');
+if (southwestFree.activeFlight?.aircraftCode !== 'B38M') {
+  throw new Error('Southwest free flight did not accept another Boeing from its fleet.');
+}
+const skywestRoute = AIRLINE_ROUTES.skywest.find((route) => route.aircraftCode === 'E75L')!;
+const skywestFree = startFreeFlight(verifiedResult.state, skywestRoute.id, 'CRJ9');
+if (skywestFree.activeFlight?.aircraftCode !== 'CRJ9') {
+  throw new Error('SkyWest free flight did not accept another aircraft from its fleet.');
+}
+const shortRange = ALL_ROUTES.map((route) => {
+  const airline = getAirline(route.airlineId);
+  if (!airline) return null;
+  const aircraft = Object.values(AIRCRAFT).find(
+    (item) => airline.fleet.includes(item.code) && item.cargo === route.cargo && item.rangeNm * 1.02 < route.distanceNm,
+  );
+  return aircraft ? { route, aircraft } : null;
+}).find(Boolean);
+if (!shortRange) throw new Error('No short-range test route was found.');
+let shortRangeBlocked = false;
+try {
+  startFreeFlight(verifiedResult.state, shortRange.route.id, shortRange.aircraft.code);
+} catch (error) {
+  shortRangeBlocked = /cannot fly/i.test(error instanceof Error ? error.message : '');
+}
+if (!shortRangeBlocked) {
+  throw new Error(`Free flight accepted ${shortRange.aircraft.code} outside its range on ${shortRange.route.id}.`);
 }
 let manualFreeThrew = false;
 try {
@@ -461,8 +503,8 @@ const freeTelemetry: TelemetryVerification = {
   flightId: freeStart.activeFlight!.id,
   logId: 'log_test_free',
   receipt: 'test-payload-free.test-signature',
-  aircraftTitle: 'FlyByWire A32NX',
-  aircraftRatingId: 'a320',
+  aircraftTitle: 'Microsoft ATR 72-600',
+  aircraftRatingId: 'atr72',
   metrics: {
     fpm: freeMetrics.fpm,
     speed: freeMetrics.speed,
@@ -491,9 +533,10 @@ if (!(freeResult.state.pilot.freeHours! > (freeBefore.freeHours ?? 0))) {
 serverRules.validateCareerEconomics(freeResult.state, (message: string) => {
   throw new Error(`Verified free flight state failed server economics checks: ${message}`);
 });
-console.log('manual free flight PIREP rejected and verified free flight accepted', {
+console.log('manual free flight PIREP rejected and verified fleet free flight accepted', {
   aircraft: freeResult.log.aircraftCode,
   routeAircraft: rr.aircraftCode,
+  rule: freeResult.log.freeFlightRule,
   hours: freeResult.log.blockMinutes / 60,
 });
 

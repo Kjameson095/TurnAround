@@ -44,6 +44,7 @@ const data = {
         name: airline.name,
         tier: airline.tier,
         cargo: airline.cargo,
+        fleet: airline.fleet,
         country: airline.country,
         payMultiplier: airline.payMultiplier,
       },
