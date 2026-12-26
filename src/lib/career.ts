@@ -765,6 +765,29 @@ export function acceptOffer(
 const TRACK_OFFER_LIMIT = 4;
 const TRACK_OFFER_SECTORS_PER_MONTH = 16;
 const TRACK_OFFER_CHANCE: Record<AirlineTier, number> = { regional: 0.65, lcc: 0.45, major: 0.4 };
+/** Track offers re-roll after this many career sectors flown. */
+export const TRACK_OFFER_REFRESH_SECTORS = 10;
+/** Career sectors a pilot must fly after a track switch before new track offers open. */
+export const TRACK_SWITCH_COOLDOWN_SECTORS = 15;
+
+/** Which offer refresh window the pilot is in. Every 10 career sectors moves to the next window. */
+export function trackOfferRefreshIndex(pilot: Pilot): number {
+  return Math.floor(Math.max(0, pilot.flights) / TRACK_OFFER_REFRESH_SECTORS);
+}
+
+/** Career sectors left before the next automatic track-offer refresh. */
+export function trackOfferRefreshIn(pilot: Pilot): number {
+  const remainder = Math.max(0, pilot.flights) % TRACK_OFFER_REFRESH_SECTORS;
+  return TRACK_OFFER_REFRESH_SECTORS - remainder;
+}
+
+/** Career sectors left before track offers open again after a track switch. */
+export function trackSwitchCooldownRemaining(pilot: Pilot): number {
+  const last = pilot.lastTrackSwitch;
+  if (!last) return 0;
+  const flownSince = Math.max(0, pilot.flights - last.flights);
+  return Math.max(0, TRACK_SWITCH_COOLDOWN_SECTORS - flownSince);
+}
 
 /** Estimated monthly gross pay: base salary plus 16 sectors on a typical airline route. */
 export function estimatedMonthlyPayFor(pilot: Pilot, airline: Airline, aircraftCode?: string): number {
@@ -864,7 +887,9 @@ function buildTrackOffer(
 /**
  * Offers from airlines on the other career track. Regional pilots get offers from opposite-track
  * regionals (feeder carriers), while low-cost and legacy pilots get offers from opposite-track
- * majors. A deterministic roll per pilot and employer keeps each offer stable until accepted.
+ * majors. The roll is deterministic per pilot, employer, track and refresh window (one window per
+ * 10 career sectors), so offers stay stable between refreshes. No offers open while the
+ * switch-back cooldown runs, and declined offers stay hidden until the next refresh.
  */
 export function getTrackOffers(
   state: CareerState,
@@ -873,18 +898,26 @@ export function getTrackOffers(
   const pilot = state.pilot;
   const current = getAirline(pilot.employerId);
   if (!current) return [];
+  if (trackSwitchCooldownRemaining(pilot) > 0) return [];
   const toFocus: CareerFocus = pilot.focus === 'cargo' ? 'passenger' : 'cargo';
   const toCargo = toFocus === 'cargo';
   const tiers: AirlineTier[] =
     current.tier === 'regional' ? ['regional'] : current.tier === 'lcc' ? (toCargo ? ['major'] : ['lcc']) : ['major'];
   const chance = TRACK_OFFER_CHANCE[current.tier];
-  const seedBase = `${pilot.createdAt}|${current.id}|${pilot.focus}`;
+  const refreshIndex = trackOfferRefreshIndex(pilot);
+  const declinedIds = new Set(
+    (pilot.declinedTrackOffers ?? [])
+      .filter((entry) => entry.refreshIndex === refreshIndex)
+      .map((entry) => entry.airlineId),
+  );
+  const seedBase = `${pilot.createdAt}|${current.id}|${pilot.focus}|${refreshIndex}`;
   return AIRLINES.filter((airline) => airline.cargo === toCargo && tiers.includes(airline.tier) && airline.id !== current.id)
     .map((airline) => ({ airline, requiredRatingId: switchRequiredRatingId(pilot, current, airline) }))
     .filter(
       (entry): entry is { airline: Airline; requiredRatingId: string } =>
         Boolean(entry.requiredRatingId) && getAirlineRoutes(entry.airline.id).length > 0,
     )
+    .filter((entry) => !declinedIds.has(entry.airline.id))
     .map((entry) => ({
       ...entry,
       roll: options.roll ? options.roll(entry.airline) : seededRoll(`${seedBase}|${entry.airline.id}`),
@@ -894,6 +927,19 @@ export function getTrackOffers(
     .slice(0, TRACK_OFFER_LIMIT)
     .map((entry) => buildTrackOffer(pilot, current, entry.airline, toFocus, entry.requiredRatingId))
     .sort((a, b) => b.payDifference - a.payDifference || b.signingBonus - a.signingBonus);
+}
+
+/** Decline a track offer. It stays hidden until the next sector refresh. */
+export function declineTrackOffer(state: CareerState, airlineId: string): CareerState {
+  const offer = getTrackOffers(state).find((item) => item.airlineId === airlineId);
+  if (!offer) throw new Error('That track offer is no longer available.');
+  const next = structuredClone(state);
+  const refreshIndex = trackOfferRefreshIndex(next.pilot);
+  const kept = (next.pilot.declinedTrackOffers ?? []).filter(
+    (entry) => entry.refreshIndex === refreshIndex && entry.airlineId !== airlineId,
+  );
+  next.pilot.declinedTrackOffers = [...kept, { airlineId, refreshIndex }];
+  return next;
 }
 
 /** Accept a cross-track offer. The pilot must already hold the required licence. */
@@ -919,6 +965,14 @@ export function acceptTrackOffer(
   next.pilot.focus = offer.toFocus;
   next.pilot.baseIata = award.baseIata;
   next.pilot.hiredAt = nowIso;
+  next.pilot.lastTrackSwitch = {
+    airlineId,
+    fromFocus: state.pilot.focus,
+    toFocus: offer.toFocus,
+    at: nowIso,
+    flights: next.pilot.flights,
+  };
+  next.pilot.declinedTrackOffers = [];
   next.pilot.baseHistory = [
     ...(next.pilot.baseHistory ?? []),
     {

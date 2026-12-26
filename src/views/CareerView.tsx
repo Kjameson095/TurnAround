@@ -37,9 +37,12 @@ import {
 import {
   BASE_HIGH_SENIORITY,
   BASE_MEDIUM_SENIORITY,
+  TRACK_OFFER_REFRESH_SECTORS,
+  TRACK_SWITCH_COOLDOWN_SECTORS,
   acceptOffer,
   acceptTrackOffer,
   applyToAirlines,
+  declineTrackOffer,
   baseDemandFor,
   baseDemandLabel,
   baseSeniorityRequirement,
@@ -54,6 +57,8 @@ import {
   requestBaseTransfer,
   roleTitleFor,
   seniorityPoints,
+  trackOfferRefreshIn,
+  trackSwitchCooldownRemaining,
   updatePreferredRegions,
 } from '../lib/career';
 import { AirlineMark, EmptyState, Modal, PageHeader } from '../components/ui';
@@ -93,6 +98,8 @@ export function CareerView({
   const next = nextRankInfo(pilot);
   const offers = useMemo(() => getOffers(career), [career]);
   const trackOffers = useMemo(() => getTrackOffers(career), [career]);
+  const switchCooldown = trackSwitchCooldownRemaining(pilot);
+  const refreshIn = trackOfferRefreshIn(pilot);
   const eligible = offers.filter((offer) => offer.eligible);
   const targets = offers.filter((offer) => !offer.eligible);
   const performance = useMemo(() => pilotPerformance(pilot), [pilot]);
@@ -229,12 +236,28 @@ export function CareerView({
       const result = acceptTrackOffer(career, selectedSwitch.airlineId);
       onCareerChange(result.state);
       toast(
-        `Signed with ${airline?.name ?? 'your new airline'}. You are now on the ${result.state.pilot.focus} track. ${result.baseAward.message} Signing bonus ${formatMoney(result.offer.signingBonus)} is in your balance.`,
+        `Signed with ${airline?.name ?? 'your new airline'}. You are now on the ${result.state.pilot.focus} track. ${result.baseAward.message} Signing bonus ${formatMoney(result.offer.signingBonus)} is in your balance. New track offers open after ${TRACK_SWITCH_COOLDOWN_SECTORS} sectors at your new airline.`,
         'success',
       );
       setSelectedSwitch(null);
     } catch (error) {
       setSwitchError(error instanceof Error ? error.message : 'Could not accept this track offer.');
+    }
+  }
+
+  function handleDeclineSwitch() {
+    if (!selectedSwitch) return;
+    try {
+      const airline = getAirline(selectedSwitch.airlineId);
+      const next = declineTrackOffer(career, selectedSwitch.airlineId);
+      onCareerChange(next);
+      toast(
+        `Offer from ${airline?.name ?? 'this airline'} declined. It stays hidden until offers refresh.`,
+        'info',
+      );
+      setSelectedSwitch(null);
+    } catch (error) {
+      setSwitchError(error instanceof Error ? error.message : 'Could not decline this track offer.');
     }
   }
 
@@ -517,8 +540,9 @@ export function CareerView({
         )}
         {tab === 'switch' && (
           <span className="career-tabs-row__note">
-            {trackOffers.filter((offer) => offer.eligible).length} ready ·{' '}
-            {trackOffers.filter((offer) => !offer.eligible).length} licence needed
+            {switchCooldown > 0
+              ? `Next offers in ${switchCooldown} sector${switchCooldown === 1 ? '' : 's'}`
+              : `${trackOffers.filter((offer) => offer.eligible).length} ready · ${trackOffers.filter((offer) => !offer.eligible).length} licence needed · refresh in ${refreshIn}`}
           </span>
         )}
       </div>
@@ -813,7 +837,9 @@ export function CareerView({
               <strong>Switch tracks through an airline offer.</strong> Regional pilots get offers from opposite-track
               regionals, including cargo feeders. Low-cost and legacy pilots get offers from opposite-track major carriers.
               You must buy the listed type rating licence in the Academy before you can accept an offer. Your rank, hours,
-              ratings, logbook and balance stay with you. Company seniority starts again at the new airline.
+              ratings, logbook and balance stay with you. Company seniority starts again at the new airline. New offers
+              are rolled every {TRACK_OFFER_REFRESH_SECTORS} career sectors, and each switch starts a{' '}
+              {TRACK_SWITCH_COOLDOWN_SECTORS}-sector wait before new offers open.
             </span>
           </div>
           {trackOffers.length === 0 ? (
@@ -822,7 +848,11 @@ export function CareerView({
                 icon={Award}
                 tone="brand"
                 title="You currently don't have any offers."
-                text="No airline on the other track has made you an offer yet. Keep flying and building your record, then check this tab again as your career grows."
+                text={
+                  switchCooldown > 0
+                    ? `You recently switched tracks. To stop quick switches back, new offers open after you fly ${switchCooldown} more sector${switchCooldown === 1 ? '' : 's'}.`
+                    : `No airline on the other track has made you an offer yet. Offers refresh every ${TRACK_OFFER_REFRESH_SECTORS} career sectors. Next refresh in ${refreshIn} sector${refreshIn === 1 ? '' : 's'}.`
+                }
                 action={
                   <button type="button" className="btn btn--outline" onClick={() => onTabChange('offers')}>
                     View airline contracts
@@ -843,7 +873,9 @@ export function CareerView({
                   </h2>
                   <p className="section-head__sub">
                     Each offer moves you to the other track if you accept. Pay estimates show monthly salary plus 16
-                    sectors at your current rank.
+                    sectors at your current rank. Fresh offers arrive every {TRACK_OFFER_REFRESH_SECTORS} career sectors;
+                    next refresh in {refreshIn} sector{refreshIn === 1 ? '' : 's'}. Decline an offer to hide it until the
+                    next refresh.
                   </p>
                 </div>
               </div>
@@ -1118,6 +1150,14 @@ export function CareerView({
         size="md"
         footer={
           <>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              style={{ marginRight: 'auto' }}
+              onClick={handleDeclineSwitch}
+            >
+              Decline offer
+            </button>
             <button type="button" className="btn btn--outline" onClick={() => setSelectedSwitch(null)}>
               Not now
             </button>

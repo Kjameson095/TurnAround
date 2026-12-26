@@ -1,4 +1,4 @@
-import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, startFreeFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds, getTrackOffers, acceptTrackOffer, estimatedMonthlyPayFor } from '../src/lib/career';
+import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, startFreeFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds, getTrackOffers, acceptTrackOffer, declineTrackOffer, trackOfferRefreshIn, trackSwitchCooldownRemaining, TRACK_OFFER_REFRESH_SECTORS, TRACK_SWITCH_COOLDOWN_SECTORS, estimatedMonthlyPayFor } from '../src/lib/career';
 import { ALL_ROUTES, AIRLINE_ROUTES, blockMinutesFor, getRoute } from '../src/data/networks';
 import { AIRLINES, airlineRatingIds, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS, matchSimAircraftTitle } from '../src/data/fleet';
@@ -292,6 +292,74 @@ if (!s.pilot.baseIata || s.pilot.baseHistory?.length !== 1 || s.pilot.baseHistor
   }
   serverRules.validateCareerEconomics(switched.state, (message: string) => {
     throw new Error(`Track switch state failed server economics checks: ${message}`);
+  });
+
+  // Cooldown stops quick switch-backs: no offers until enough sectors are flown at the new airline.
+  if (trackSwitchCooldownRemaining(switched.state.pilot) !== TRACK_SWITCH_COOLDOWN_SECTORS) {
+    throw new Error('A track switch should start the full switch-back cooldown.');
+  }
+  if (getTrackOffers(switched.state, { roll: () => 0 }).length !== 0) {
+    throw new Error('A pilot should not get track offers right after a track switch.');
+  }
+  const cooling = structuredClone(switched.state);
+  cooling.pilot.flights += TRACK_SWITCH_COOLDOWN_SECTORS - 1;
+  if (getTrackOffers(cooling, { roll: () => 0 }).length !== 0) {
+    throw new Error('Track offers should stay closed until the switch cooldown ends.');
+  }
+  cooling.pilot.flights += 1;
+  if (getTrackOffers(cooling, { roll: () => 0 }).length === 0) {
+    throw new Error('Track offers should open again after the switch cooldown ends.');
+  }
+
+  // Offers refresh every TRACK_OFFER_REFRESH_SECTORS career sectors and declined offers return later.
+  const refreshBase = structuredClone(cadetBase);
+  Object.assign(refreshBase.pilot, {
+    employerId: 'skywest',
+    focus: 'passenger' as const,
+    baseIata: 'SLC',
+    rankIndex: 2,
+    ratingIds: ['e175'],
+    flights: 0,
+    hiredAt: '2025-01-01T00:00:00.000Z',
+    createdAt: '2025-01-01T00:00:00.000Z',
+  });
+  if (trackOfferRefreshIn(refreshBase.pilot) !== TRACK_OFFER_REFRESH_SECTORS) {
+    throw new Error('A fresh pilot should see the full sector count before the next offer refresh.');
+  }
+  const baseOfferIds = getTrackOffers(refreshBase).map((item) => item.airlineId).join(',');
+  if (!baseOfferIds) throw new Error('Expected track offers for the refresh check.');
+  let refreshed = false;
+  for (let window = 1; window <= 12 && !refreshed; window += 1) {
+    const probe = structuredClone(refreshBase);
+    probe.pilot.flights = window * TRACK_OFFER_REFRESH_SECTORS;
+    refreshed = getTrackOffers(probe).map((item) => item.airlineId).join(',') !== baseOfferIds;
+  }
+  if (!refreshed) throw new Error('Track offers did not change after flying more career sectors.');
+  const firstOfferId = baseOfferIds.split(',')[0];
+  const onlyRoll = (airline: { id: string }) => (airline.id === firstOfferId ? 0 : 0.99);
+  const isolated = getTrackOffers(refreshBase, { roll: onlyRoll });
+  if (isolated.length !== 1 || isolated[0].airlineId !== firstOfferId) {
+    throw new Error('The roll option should isolate one track offer.');
+  }
+  const declined = declineTrackOffer(refreshBase, firstOfferId);
+  if (getTrackOffers(declined, { roll: onlyRoll }).length !== 0) {
+    throw new Error('A declined track offer should stay hidden until the next refresh.');
+  }
+  let declinedBlocked = false;
+  try {
+    acceptTrackOffer(declined, firstOfferId);
+  } catch (error) {
+    declinedBlocked = /no longer available/i.test(error instanceof Error ? error.message : '');
+  }
+  if (!declinedBlocked) throw new Error('A declined track offer should not be accepted.');
+  const nextWindow = structuredClone(declined);
+  nextWindow.pilot.flights = TRACK_OFFER_REFRESH_SECTORS;
+  const returned = getTrackOffers(nextWindow, { roll: onlyRoll });
+  if (returned.length !== 1 || returned[0].airlineId !== firstOfferId) {
+    throw new Error('A declined track offer should return after the next refresh.');
+  }
+  serverRules.validateCareerEconomics(declined, (message: string) => {
+    throw new Error(`Declining a track offer failed server economics checks: ${message}`);
   });
 
   const lcc = structuredClone(cadetBase);

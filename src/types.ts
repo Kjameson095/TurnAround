@@ -160,6 +160,16 @@ export interface Pilot {
   baseHistory?: BaseAssignment[];
   preferredRegions?: string[];
   applications?: AirlineApplication[];
+  /** Last accepted track switch. New track offers wait for a sector cooldown after this. */
+  lastTrackSwitch?: {
+    airlineId: string;
+    fromFocus: CareerFocus;
+    toFocus: CareerFocus;
+    at: string;
+    flights: number;
+  };
+  /** Declined track offers. Hidden until the offer refresh window moves on. */
+  declinedTrackOffers?: { airlineId: string; refreshIndex: number }[];
 }
 
 export type LedgerType =
