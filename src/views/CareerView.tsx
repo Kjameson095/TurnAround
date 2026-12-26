@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle,
   Circle,
+  Crown,
   Globe,
   GraduationCap,
   Lock,
@@ -17,8 +18,12 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Timer,
   TrendingUp,
+  Trophy,
   Users,
+  Wallet,
+  type LucideIcon,
 } from 'lucide-react';
 import type { Airline, CareerState, Offer, TrackOffer, ViewId } from '../types';
 import { getAirport } from '../data/airports';
@@ -61,16 +66,30 @@ import {
   trackSwitchCooldownRemaining,
   updatePreferredRegions,
 } from '../lib/career';
+import { getAchievements, unlockedAchievementCount, type AchievementIcon } from '../lib/achievements';
 import { AirlineMark, EmptyState, Modal, PageHeader } from '../components/ui';
 
 interface CareerViewProps {
   career: CareerState;
   onCareerChange: (state: CareerState) => void;
-  tab: 'offers' | 'switch' | 'ranks';
-  onTabChange: (tab: 'offers' | 'switch' | 'ranks') => void;
+  tab: 'offers' | 'switch' | 'ranks' | 'achievements';
+  onTabChange: (tab: 'offers' | 'switch' | 'ranks' | 'achievements') => void;
   onNavigate: (view: ViewId) => void;
   toast: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
+
+const ACHIEVEMENT_ICONS: Record<AchievementIcon, LucideIcon> = {
+  license: GraduationCap,
+  contract: Briefcase,
+  plane: PlaneTakeoff,
+  sectors: Award,
+  hours: Timer,
+  rank: TrendingUp,
+  captain: Crown,
+  landing: Sparkles,
+  switch: ArrowLeftRight,
+  pay: Wallet,
+};
 
 const TIER_STEPS: Record<'passenger' | 'cargo', { value: number; label: string; sub: string }[]> = {
   passenger: [
@@ -98,6 +117,8 @@ export function CareerView({
   const next = nextRankInfo(pilot);
   const offers = useMemo(() => getOffers(career), [career]);
   const trackOffers = useMemo(() => getTrackOffers(career), [career]);
+  const achievements = useMemo(() => getAchievements(career), [career]);
+  const unlockedAchievements = useMemo(() => unlockedAchievementCount(career), [career]);
   const switchCooldown = trackSwitchCooldownRemaining(pilot);
   const refreshIn = trackOfferRefreshIn(pilot);
   const eligible = offers.filter((offer) => offer.eligible);
@@ -532,10 +553,25 @@ export function CareerView({
             <TrendingUp size={14} /> Rank ladder
             <span className="seg__count">{rank.short} · {pilot.rankIndex + 1}/{RANKS.length}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'achievements'}
+            className={`seg__btn ${tab === 'achievements' ? 'seg__btn--active' : ''}`}
+            onClick={() => onTabChange('achievements')}
+          >
+            <Trophy size={14} /> Achievements
+            <span className="seg__count">{unlockedAchievements}/{achievements.length}</span>
+          </button>
         </div>
         {tab === 'offers' && (
           <span className="career-tabs-row__note">
             {eligible.length} ready · {targets.length} target{targets.length === 1 ? '' : 's'}
+          </span>
+        )}
+        {tab === 'achievements' && (
+          <span className="career-tabs-row__note">
+            {unlockedAchievements} earned · {achievements.length - unlockedAchievements} to go
           </span>
         )}
         {tab === 'switch' && (
@@ -890,6 +926,71 @@ export function CareerView({
               </div>
             </section>
           )}
+        </div>
+      )}
+
+      {tab === 'achievements' && (
+        <div className="career-panel page-enter" role="tabpanel">
+          <div className="callout callout--info rank-intro">
+            <Trophy size={16} />
+            <span>
+              <strong>Little wins along the way.</strong> Achievements unlock by themselves as your career grows. They
+              give no pay, XP or rank. Only career sectors count; free flights do not count.
+            </span>
+          </div>
+          <section className="career-section">
+            <div className="section-head">
+              <div>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Milestones</div>
+                <h2 className="section-title" style={{ marginTop: 8 }}>
+                  {unlockedAchievements} of {achievements.length} unlocked
+                </h2>
+                <p className="section-head__sub">
+                  Keep flying to fill the bars on locked achievements. Each new achievement shows a short message and
+                  stays on this list.
+                </p>
+              </div>
+            </div>
+            <div className="achievement-grid">
+              {achievements.map((item) => {
+                const Icon = ACHIEVEMENT_ICONS[item.icon];
+                const pct = Math.round((item.current / item.target) * 100);
+                return (
+                  <article
+                    key={item.id}
+                    className={`card achievement-card ${item.unlocked ? 'achievement-card--unlocked' : ''}`}
+                  >
+                    <span className="achievement-card__icon"><Icon size={18} /></span>
+                    <div className="achievement-card__body">
+                      <div className="achievement-card__head">
+                        <h3>{item.title}</h3>
+                        {item.unlocked ? (
+                          <span className="tag tag--good"><Check size={11} /> Unlocked</span>
+                        ) : item.target > 1 ? (
+                          <span className="tag tag--neutral mono">{item.current}/{item.target}</span>
+                        ) : (
+                          <span className="tag tag--neutral"><Lock size={10} /> Locked</span>
+                        )}
+                      </div>
+                      <p>{item.description}</p>
+                      {item.target > 1 && (
+                        <div
+                          className="achievement-card__progress"
+                          role="progressbar"
+                          aria-label={item.title}
+                          aria-valuemin={0}
+                          aria-valuemax={item.target}
+                          aria-valuenow={item.current}
+                        >
+                          <i style={{ width: `${pct}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
         </div>
       )}
 

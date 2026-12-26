@@ -929,6 +929,14 @@ export function getTrackOffers(
     .sort((a, b) => b.payDifference - a.payDifference || b.signingBonus - a.signingBonus);
 }
 
+/** Offers the pilot can sign right now: same-track and cross-track. Used by the sidebar badge. */
+export function readyOfferCount(state: CareerState): number {
+  return (
+    getOffers(state).filter((offer) => offer.eligible).length +
+    getTrackOffers(state).filter((offer) => offer.eligible).length
+  );
+}
+
 /** Decline a track offer. It stays hidden until the next sector refresh. */
 export function declineTrackOffer(state: CareerState, airlineId: string): CareerState {
   const offer = getTrackOffers(state).find((item) => item.airlineId === airlineId);

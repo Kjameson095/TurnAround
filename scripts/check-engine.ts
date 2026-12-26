@@ -6,7 +6,8 @@ import { RANKS } from '../src/data/ranks';
 import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents, logbookTotals } from '../src/lib/aviation';
 import { buildRoster, rosterWeekStart } from '../src/lib/roster';
 import { buildTimetable, localDateAt, localTimeAt, nextTimetableDeparture, plannedDepartureUtcFor, reservationMinutesUntil, zonedDateTimeToUtc } from '../src/lib/timetable';
-import { getRank } from '../src/lib/career';
+import { getRank, readyOfferCount } from '../src/lib/career';
+import { ACHIEVEMENTS, getAchievements, syncAchievements, unlockedAchievementCount } from '../src/lib/achievements';
 import { buildSimBriefDispatchUrl, simbriefAircraftType } from '../src/lib/simbrief';
 import { liveFlightStatus, realismChecks, TAXI_SPEED_LIMIT_KT } from '../src/lib/live-flight';
 import { getAirport } from '../src/data/airports';
@@ -421,6 +422,18 @@ if (!s.pilot.baseIata || s.pilot.baseHistory?.length !== 1 || s.pilot.baseHistor
   ) {
     throw new Error('Cargo regional track offers should come from passenger regionals.');
   }
+  // The sidebar badge counts only offers the pilot can sign right now.
+  if (readyOfferCount(cadetBase) !== 0) {
+    throw new Error('A free agent should have no ready offers for the badge.');
+  }
+  const badgeExpected = getOffers(rated).filter((item) => item.eligible).length + getTrackOffers(rated).filter((item) => item.eligible).length;
+  if (readyOfferCount(rated) !== badgeExpected || badgeExpected < 1) {
+    throw new Error('The ready offer badge should count same-track and cross-track offers the pilot can sign.');
+  }
+  if (readyOfferCount(switched.state) !== getOffers(switched.state).filter((item) => item.eligible).length) {
+    throw new Error('Track offers in cooldown should not count toward the ready offer badge.');
+  }
+
   console.log('track switch offers', {
     regional: regionalOffers.length,
     lcc: lccOffers.length,
@@ -431,6 +444,85 @@ if (!s.pilot.baseIata || s.pilot.baseHistory?.length !== 1 || s.pilot.baseHistor
       difference: offer.payDifference,
     },
   });
+}
+
+// Achievements: unlock from career progress, store once, and stay cosmetic.
+{
+  const start = createCareer({ name: 'Badge Pilot', focus: 'passenger', path: 'cadet' });
+  const startBadges = getAchievements(start);
+  if (startBadges.length !== ACHIEVEMENTS.length) throw new Error('Not every achievement is listed.');
+  if (unlockedAchievementCount(start) !== 0) throw new Error('A new cadet should not hold any achievements.');
+  const quiet = syncAchievements(start, '2026-12-26T00:00:00.000Z');
+  if (quiet.state !== start || quiet.unlocked.length !== 0) {
+    throw new Error('An unchanged career should not record achievements.');
+  }
+
+  const rated = completeTypeRating(start, 'a320').state;
+  const ratingBadge = getAchievements(rated).find((item) => item.id === 'first-rating');
+  if (!ratingBadge?.unlocked || ratingBadge.current !== 1 || ratingBadge.unlockedAt !== null) {
+    throw new Error('A type rating should unlock the Type rated achievement.');
+  }
+  const stamped = syncAchievements(rated, '2026-12-26T00:00:00.000Z');
+  if (stamped.unlocked.length !== 1 || stamped.unlocked[0].id !== 'first-rating') {
+    throw new Error('The first achievement sync should report the new Type rated achievement.');
+  }
+  if (
+    stamped.state.pilot.achievements?.length !== 1 ||
+    stamped.state.pilot.achievements[0].at !== '2026-12-26T00:00:00.000Z' ||
+    getAchievements(stamped.state).find((item) => item.id === 'first-rating')?.unlockedAt !== '2026-12-26T00:00:00.000Z'
+  ) {
+    throw new Error('A new achievement was not stored on the pilot with its unlock time.');
+  }
+  const repeat = syncAchievements(stamped.state);
+  if (repeat.state !== stamped.state || repeat.unlocked.length !== 0) {
+    throw new Error('An already earned achievement should not unlock again.');
+  }
+  if (rated.pilot.achievements !== undefined) throw new Error('Syncing achievements should not change the input state.');
+  serverRules.validateCareerEconomics(stamped.state, (message: string) => {
+    throw new Error(`A career with achievements failed server economics checks: ${message}`);
+  });
+
+  const flown = structuredClone(stamped.state);
+  flown.pilot.flights = 10;
+  flown.pilot.hours = 100;
+  flown.pilot.rankIndex = 4;
+  const progress = getAchievements(flown);
+  for (const id of ['ten-sectors', 'hundred-hours', 'first-promotion', 'captain']) {
+    if (!progress.find((item) => item.id === id)?.unlocked) {
+      throw new Error(`${id} should unlock from the tuned career progress.`);
+    }
+  }
+  const fifty = progress.find((item) => item.id === 'fifty-sectors');
+  if (!fifty || fifty.unlocked || fifty.current !== 10) {
+    throw new Error('A locked achievement should show capped progress toward its target.');
+  }
+
+  // Free flight hours and free flights do not count toward achievements.
+  const freeHours = structuredClone(flown);
+  freeHours.pilot.freeHours = 90;
+  freeHours.pilot.hours = 500;
+  if (getAchievements(freeHours).find((item) => item.id === 'five-hundred-hours')?.unlocked) {
+    throw new Error('Free-flight hours should not unlock the 500 hours achievement.');
+  }
+  const poorLogs = structuredClone(stamped.state);
+  poorLogs.log = [{ freeFlight: true, landing: { overall: 99 } } as unknown as (typeof poorLogs.log)[number]];
+  if (getAchievements(poorLogs).find((item) => item.id === 'smooth-landing')?.unlocked) {
+    throw new Error('A free flight landing should not unlock Silk smooth.');
+  }
+  const goodLogs = structuredClone(stamped.state);
+  goodLogs.log = [
+    { landing: { overall: 94 } } as unknown as (typeof goodLogs.log)[number],
+    { landing: { overall: 95 } } as unknown as (typeof goodLogs.log)[number],
+  ];
+  if (!getAchievements(goodLogs).find((item) => item.id === 'smooth-landing')?.unlocked) {
+    throw new Error('A career landing of 95 should unlock Silk smooth.');
+  }
+  const paid = structuredClone(stamped.state);
+  paid.ledger.push({ id: 'led_salary', timestamp: '2026-12-26T00:00:00.000Z', type: 'salary', description: 'Monthly salary', amount: 0 });
+  if (!getAchievements(paid).find((item) => item.id === 'first-payday')?.unlocked) {
+    throw new Error('A salary payment should unlock First payday.');
+  }
+  console.log('achievements', { listed: ACHIEVEMENTS.length, unlocked: unlockedAchievementCount(demo) });
 }
 
 // Regional fast-start: top choices, LCC chance and denied-all fallback.

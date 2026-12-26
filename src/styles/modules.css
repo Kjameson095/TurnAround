@@ -396,6 +396,77 @@
 .career-more {
   margin-top: 12px;
 }
+.achievement-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.achievement-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  opacity: 0.72;
+}
+.achievement-card--unlocked {
+  opacity: 1;
+}
+.achievement-card__icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 11px;
+  background: rgba(12, 26, 37, 0.06);
+  color: var(--muted);
+}
+.achievement-card--unlocked .achievement-card__icon {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.achievement-card__body {
+  flex: 1;
+  min-width: 0;
+}
+.achievement-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.achievement-card__head h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.05rem;
+  line-height: 1.1;
+  color: var(--ink-900);
+}
+.achievement-card__head .tag {
+  flex: none;
+}
+.achievement-card__body p {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.achievement-card__progress {
+  height: 5px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: rgba(12, 26, 37, 0.08);
+  overflow: hidden;
+}
+.achievement-card__progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
+}
+.achievement-card--unlocked .achievement-card__progress i {
+  background: var(--good);
+}
 .target-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2667,6 +2738,7 @@
 
 @media (max-width: 900px) {
   .offer-grid,
+  .achievement-grid,
   .target-grid,
   .rating-grid,
   .int-grid,

@@ -170,6 +170,8 @@ export interface Pilot {
   };
   /** Declined track offers. Hidden until the offer refresh window moves on. */
   declinedTrackOffers?: { airlineId: string; refreshIndex: number }[];
+  /** Earned achievements, in the order they were unlocked. */
+  achievements?: { id: string; at: string }[];
 }
 
 export type LedgerType =

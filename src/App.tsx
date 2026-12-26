@@ -44,6 +44,7 @@ import {
   createDemoCareer,
   getRank,
   prepareCareerForStorage,
+  readyOfferCount,
   roleTitleFor,
   startFlight,
   type CompleteFlightResult,
@@ -58,6 +59,7 @@ import {
   saveCareer,
   saveSettings,
 } from './lib/storage';
+import { syncAchievements } from './lib/achievements';
 import { plannedDepartureUtcFor, reservationMinutesUntil } from './lib/timetable';
 import { planMatchesRoute } from './lib/weather';
 import {
@@ -124,7 +126,7 @@ export default function App() {
   const [view, setView] = useState<ViewId>(boot.career?.activeFlight ? 'active' : 'overview');
   const [result, setResult] = useState<CompleteFlightResult | null>(null);
   const [pendingRouteId, setPendingRouteId] = useState<string | null>(null);
-  const [careerTab, setCareerTab] = useState<'offers' | 'switch' | 'ranks'>('offers');
+  const [careerTab, setCareerTab] = useState<'offers' | 'switch' | 'ranks' | 'achievements'>('offers');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [simbrief, setSimbrief] = useState<SimBriefUiState>({ plan: null, loading: false, error: null });
@@ -139,6 +141,7 @@ export default function App() {
   const autoFiledRef = useRef<string | null>(null);
   const careerRef = useRef<CareerState | null>(career);
   const lastSyncedRef = useRef<string | null>(null);
+  const achievementsPrimedRef = useRef(false);
   const pendingSaveRef = useRef<{ state: CareerState | null; serialized: string } | null>(null);
   const savingRef = useRef(false);
   activeFlightRef.current = career?.activeFlight ?? null;
@@ -248,6 +251,22 @@ export default function App() {
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
+
+  const readyOffers = useMemo(() => (career ? readyOfferCount(career) : 0), [career]);
+
+  // Record new achievements on the pilot. The first sync after load is silent, so old
+  // progress does not flood the screen with toasts. Achievements give no pay, XP or rank.
+  useEffect(() => {
+    if (!careerReady || !career) return;
+    const first = !achievementsPrimedRef.current;
+    achievementsPrimedRef.current = true;
+    const { state, unlocked } = syncAchievements(career);
+    if (unlocked.length === 0) return;
+    setCareer(state);
+    if (!first) {
+      for (const item of unlocked) toast(`Achievement unlocked: ${item.title}.`, 'success');
+    }
+  }, [career, careerReady, toast]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 15000);
@@ -538,7 +557,7 @@ export default function App() {
   }, []);
 
   const openCareerTab = useCallback(
-    (tab: 'offers' | 'switch' | 'ranks') => {
+    (tab: 'offers' | 'switch' | 'ranks' | 'achievements') => {
       setCareerTab(tab);
       navigate('career');
     },
@@ -699,6 +718,7 @@ export default function App() {
     setView('overview');
     setPendingRouteId(null);
     setCareerTab('offers');
+    achievementsPrimedRef.current = false;
     setMobileOpen(false);
     setDismissedReminderKey(null);
     notifiedReminderRef.current = null;
@@ -792,8 +812,8 @@ export default function App() {
   }
   flightOps.push({ id: 'logbook', label: 'Logbook', icon: BookOpen });
 
-  const careerOps: { id: ViewId; label: string; icon: LucideIcon }[] = [
-    { id: 'career', label: 'Airline office', icon: Briefcase },
+  const careerOps: { id: ViewId; label: string; icon: LucideIcon; badge?: number }[] = [
+    { id: 'career', label: 'Airline office', icon: Briefcase, badge: readyOffers },
     { id: 'training', label: 'Academy', icon: GraduationCap },
     { id: 'finances', label: 'Finances', icon: Wallet },
     { id: 'integrations', label: 'Integrations', icon: Plug },
@@ -889,6 +909,15 @@ export default function App() {
             >
               <item.icon size={17} />
               <span>{item.label}</span>
+              {item.badge ? (
+                <span
+                  className="side-link__badge"
+                  title={`${item.badge} offer${item.badge === 1 ? '' : 's'} ready to sign`}
+                  aria-label={`${item.badge} offer${item.badge === 1 ? '' : 's'} ready to sign`}
+                >
+                  {item.badge}
+                </span>
+              ) : null}
             </button>
           ))}
         </nav>

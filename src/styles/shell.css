@@ -923,6 +923,24 @@
   height: 5px;
   background: currentColor;
 }
+.side-link__badge {
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.side-link--active .side-link__badge {
+  background: var(--brand-strong);
+}
 .side-link__soon {
   margin-left: auto;
   font-family: var(--font-mono);
