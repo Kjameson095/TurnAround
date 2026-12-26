@@ -231,6 +231,14 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
     joinedInFlight = telemetry.joinedInFlight;
   }
 
+  let maxSimRate = null;
+  if (telemetry.maxSimRate !== undefined && telemetry.maxSimRate !== null) {
+    if (!isFiniteNumber(telemetry.maxSimRate) || telemetry.maxSimRate < 1 || telemetry.maxSimRate > 16) {
+      throw new Error('Telemetry verification maxSimRate is invalid.');
+    }
+    maxSimRate = telemetry.maxSimRate;
+  }
+
   let realism = null;
   if (telemetry.realism !== undefined && telemetry.realism !== null) {
     try {
@@ -265,6 +273,7 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
             aircraftRatingId: telemetry.aircraftRatingId.trim(),
           }),
       ...(joinedInFlight ? { joinedInFlight: true } : {}),
+      ...(maxSimRate !== null ? { maxSimRate } : {}),
       runway: {
         airport: runway.airport,
         icao: runway.icao,

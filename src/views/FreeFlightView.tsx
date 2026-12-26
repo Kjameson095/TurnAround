@@ -13,7 +13,7 @@ import type { CareerState, ViewId } from '../types';
 import { getAirport } from '../data/airports';
 import { getAirline } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
-import { ALL_ROUTES } from '../data/networks';
+import { ALL_ROUTES, blockMinutesFor, cruiseAltitudeFor } from '../data/networks';
 import { formatAltitude, formatDuration, formatHours } from '../lib/aviation';
 import { startFreeFlight } from '../lib/career';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
@@ -40,10 +40,7 @@ const FREE_AIRLINES = Array.from(new Set(ALL_ROUTES.map((route) => route.airline
   .filter((airline): airline is NonNullable<typeof airline> => Boolean(airline))
   .sort((a, b) => a.name.localeCompare(b.name));
 
-const FREE_AIRCRAFT = Array.from(new Set(ALL_ROUTES.map((route) => route.aircraftCode)))
-  .map((code) => AIRCRAFT[code])
-  .filter((aircraft): aircraft is NonNullable<typeof aircraft> => Boolean(aircraft))
-  .sort((a, b) => a.name.localeCompare(b.name));
+const ALL_AIRCRAFT = Object.values(AIRCRAFT).sort((a, b) => a.name.localeCompare(b.name));
 
 function matchesLength(blockMinutes: number, filter: LengthFilter): boolean {
   if (filter === 'all') return true;
@@ -56,7 +53,7 @@ function matchesLength(blockMinutes: number, filter: LengthFilter): boolean {
 export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlightViewProps) {
   const pilot = career.pilot;
   const [airlineId, setAirlineId] = useState('all');
-  const [aircraftCode, setAircraftCode] = useState('all');
+  const [aircraftCode, setAircraftCode] = useState('route');
   const [length, setLength] = useState<LengthFilter>('all');
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(25);
@@ -64,13 +61,16 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
 
   const hasActiveFlight = Boolean(career.activeFlight);
   const activeFlight = career.activeFlight;
+  const selectedAircraft = aircraftCode === 'route' ? null : AIRCRAFT[aircraftCode] ?? null;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ALL_ROUTES.filter((route) => {
       if (airlineId !== 'all' && route.airlineId !== airlineId) return false;
-      if (aircraftCode !== 'all' && route.aircraftCode !== aircraftCode) return false;
-      if (!matchesLength(route.blockMinutes, length)) return false;
+      const effectiveMinutes = selectedAircraft
+        ? blockMinutesFor(route.distanceNm, selectedAircraft.cruiseKt)
+        : route.blockMinutes;
+      if (!matchesLength(effectiveMinutes, length)) return false;
       if (!q) return true;
       const airline = getAirline(route.airlineId);
       const aircraft = AIRCRAFT[route.aircraftCode];
@@ -86,6 +86,8 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
         airline?.icao,
         aircraft?.name,
         aircraft?.code,
+        selectedAircraft?.name,
+        selectedAircraft?.code,
         route.cargo ? 'cargo' : 'passenger',
       ]
         .filter(Boolean)
@@ -93,10 +95,10 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [airlineId, aircraftCode, length, query]);
+  }, [airlineId, selectedAircraft, length, query]);
 
   const visible = filtered.slice(0, visibleCount);
-  const filtersDirty = airlineId !== 'all' || aircraftCode !== 'all' || length !== 'all' || query.trim() !== '';
+  const filtersDirty = airlineId !== 'all' || aircraftCode !== 'route' || length !== 'all' || query.trim() !== '';
 
   function resetPaging() {
     setVisibleCount(25);
@@ -104,7 +106,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
 
   function clearFilters() {
     setAirlineId('all');
-    setAircraftCode('all');
+    setAircraftCode('route');
     setLength('all');
     setQuery('');
     setVisibleCount(25);
@@ -115,7 +117,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
     if (hasActiveFlight) return;
     try {
       setStartError(null);
-      onStartFlight(startFreeFlight(career, routeId));
+      onStartFlight(startFreeFlight(career, routeId, selectedAircraft?.code));
     } catch (error) {
       setStartError(error instanceof Error ? error.message : 'Could not start this free flight.');
     }
@@ -126,7 +128,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
       <PageHeader
         kicker={`Free flight · ${ALL_ROUTES.length.toLocaleString('en-US')} routes`}
         title="Free flight board"
-        subtitle="Pick any airline, aircraft type and flight length. No type rating or airline job is needed."
+        subtitle="Pick any airline, route and aircraft. Fly any aircraft on any airline route. No type rating or airline job is needed."
         actions={
           <div className="board-summary">
             <div>
@@ -246,19 +248,20 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
               ))}
             </select>
             <label className="sr-only" htmlFor="free-aircraft-filter">
-              Filter by aircraft type
+              Aircraft to fly
             </label>
             <select
               id="free-aircraft-filter"
               className="input select board-select"
+              aria-label="Aircraft to fly"
               value={aircraftCode}
               onChange={(event) => {
                 setAircraftCode(event.target.value);
                 resetPaging();
               }}
             >
-              <option value="all">All aircraft types</option>
-              {FREE_AIRCRAFT.map((aircraft) => (
+              <option value="route">Aircraft to fly: route default</option>
+              {ALL_AIRCRAFT.map((aircraft) => (
                 <option key={aircraft.code} value={aircraft.code}>
                   {aircraft.name} ({aircraft.code})
                 </option>
@@ -297,11 +300,17 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
         <div className="route-list">
           {visible.map((route) => {
             const airline = getAirline(route.airlineId);
-            const aircraft = AIRCRAFT[route.aircraftCode];
+            const aircraft = selectedAircraft ?? AIRCRAFT[route.aircraftCode];
             const origin = getAirport(route.origin);
             const destination = getAirport(route.destination);
             if (!airline || !aircraft) return null;
             const ratingName = RATINGS_BY_ID[aircraft.ratingId]?.name ?? aircraft.ratingId;
+            const blockMinutes = selectedAircraft
+              ? blockMinutesFor(route.distanceNm, selectedAircraft.cruiseKt)
+              : route.blockMinutes;
+            const cruiseAltFt = selectedAircraft
+              ? cruiseAltitudeFor(route.distanceNm, selectedAircraft.rangeNm, selectedAircraft.cruiseKt)
+              : route.cruiseAltFt;
             return (
               <button
                 key={route.id}
@@ -309,7 +318,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                 className={`route-card freeflight-route ${hasActiveFlight ? 'route-card--locked' : ''}`}
                 disabled={hasActiveFlight}
                 onClick={() => handleFly(route.id)}
-                aria-label={`Fly ${route.flightNo} ${route.origin} to ${route.destination} free`}
+                aria-label={`Fly ${route.flightNo} ${route.origin} to ${route.destination} free in a ${aircraft.name}`}
               >
                 <span className="route-card__top">
                   <AirlineMark airline={airline} size="xs" />
@@ -319,7 +328,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                   <span className="route-card__ac">
                     <Plane size={11} /> {aircraft.name} ({aircraft.code})
                   </span>
-                  {route.cargo ? (
+                  {aircraft.cargo ? (
                     <span className="tag tag--neutral">
                       <Package size={11} /> Cargo
                     </span>
@@ -329,7 +338,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                     </span>
                   )}
                   <span className="route-card__top-spacer" />
-                  <span className="tag tag--outline">{formatDuration(route.blockMinutes)}</span>
+                  <span className="tag tag--outline">{formatDuration(blockMinutes)}</span>
                 </span>
 
                 <span className="route-card__route">
@@ -349,11 +358,11 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                 </span>
 
                 <span className="route-card__meta">
-                  <span><Clock size={12} /> {formatDuration(route.blockMinutes)} block</span>
+                  <span><Clock size={12} /> {formatDuration(blockMinutes)} block</span>
                   <span>{route.distanceNm.toLocaleString('en-US')} nm</span>
-                  <span>{formatAltitude(route.cruiseAltFt)}</span>
+                  <span>{formatAltitude(cruiseAltFt)}</span>
                   <span>{ratingName}</span>
-                  <span>{route.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>
+                  <span>{aircraft.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>
                   <span className="route-card__pay">
                     <strong>{hasActiveFlight ? 'Sector active' : 'Fly free flight'} {!hasActiveFlight && <ArrowRight size={12} />}</strong>
                     <small>No pay, XP or seniority</small>

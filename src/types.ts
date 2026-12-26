@@ -211,6 +211,8 @@ export interface LandingResult {
   windSummary?: string;
   stabilityPenalty?: number;
   stabilitySummary?: string;
+  timeAccelPenalty?: number;
+  timeAccelMaxRate?: number;
 }
 
 export interface ApproachData {
@@ -697,6 +699,8 @@ export interface TelemetryVerification {
   aircraftRatingId?: string;
   /** True when tracking started after takeoff and only the remaining flight was verified. */
   joinedInFlight?: boolean;
+  /** Highest simulator time rate seen in flight. Absent on legacy receipts and 1 means normal speed. */
+  maxSimRate?: number;
   runway: TelemetryRunway;
   pathNm: number;
   directNm: number;
@@ -732,6 +736,7 @@ export interface TelemetrySession {
   goArounds: number;
   bounces: number;
   linkLosses: number;
+  maxSimRate?: number;
   runway: TelemetryRunway | null;
   metrics: TelemetryMetrics | null;
   verification: TelemetryVerification | null;

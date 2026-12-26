@@ -26,6 +26,7 @@ import {
   formatMoney,
   formatSignedMoney,
   gradeClass,
+  hoursFlownFor,
   logbookTotals,
 } from '../lib/aviation';
 import { landingAverage } from '../lib/career';
@@ -220,6 +221,8 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
           {[
             ['Total time', formatHours(totals.totalHours, 1)],
+            ['Hours flown', formatHours(totals.flownHours, 1)],
+            ['Scheduled hours', formatHours(totals.scheduledHours, 1)],
             ['PIC time', formatHours(totals.picHours, 1)],
             ['Day', formatHours(totals.dayHours, 1)],
             ['Night', formatHours(totals.nightHours, 1)],
@@ -370,6 +373,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                     <th>Flight</th>
                     <th>Route</th>
                     <th>Aircraft</th>
+                    <th>Hours flown / sched</th>
                     <th>FPM</th>
                     <th>Speed</th>
                     <th>Center</th>
@@ -399,6 +403,10 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                           <small>{getAirport(log.origin)?.city} to {getAirport(log.destination)?.city}</small>
                         </td>
                         <td data-label="Aircraft" className="mono">{log.aircraftCode}</td>
+                        <td data-label="Hours">
+                          <strong className="mono">{formatHours(hoursFlownFor(log), 1)}</strong>
+                          <small className="mono">of {formatHours(log.blockMinutes / 60, 1)} scheduled</small>
+                        </td>
                         <td data-label="FPM" className="mono">{Math.round(log.metrics.fpm)}</td>
                         <td data-label="Speed" className="mono">{log.metrics.speed} kt</td>
                         <td data-label="Center" className="mono">{log.metrics.centerlineFt.toFixed(1)} ft</td>
@@ -580,9 +588,15 @@ function LandingDetail({ log }: { log: FlightLog }) {
           </div>
         )}
         {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong><small>{log.comfort.notes[0]}</small></div>}
-        {log.flightTimes && (
-          <div><span>Flight times</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.airborneMinutes ?? 0))} airborne</strong><small>{formatDuration(Math.round(log.flightTimes.blockMinutes))} gate to gate</small></div>
-        )}
+        <div>
+          <span>Hours flown / scheduled</span>
+          <strong className="mono">{formatHours(hoursFlownFor(log), 1)} / {formatHours(log.blockMinutes / 60, 1)}</strong>
+          <small>
+            {log.flightTimes
+              ? `${formatDuration(Math.round(log.flightTimes.airborneMinutes ?? 0))} airborne · ${formatDuration(Math.round(log.flightTimes.blockMinutes))} gate to gate`
+              : 'Flown time was not recorded on this legacy PIREP'}
+          </small>
+        </div>
         {log.approachType && <div><span>Approach</span><strong>{log.approachType}</strong><small>{log.landingContext?.flightCategory ?? 'Weather category not saved'}</small></div>}
         {realism && <div><span>Realism</span><strong>{realism.score}/100 · {realism.label}</strong><small>Lights, taxi speed &amp; gear</small></div>}
       </div>
@@ -619,6 +633,16 @@ function LandingDetail({ log }: { log: FlightLog }) {
                 <span>
                   <strong>Bounce penalty -{log.landing.bouncePenalty}.</strong> {log.metrics.bounces} bounce
                   {log.metrics.bounces === 1 ? '' : 's'} after touchdown (8 points each, maximum 30).
+                </span>
+              </div>
+            )}
+            {(log.landing.timeAccelPenalty ?? 0) > 0 && (
+              <div className="callout callout--warn">
+                <Gauge size={15} />
+                <span>
+                  <strong>Time acceleration penalty -{log.landing.timeAccelPenalty}.</strong> Peak simulator rate{' '}
+                  {log.landing.timeAccelMaxRate ?? log.telemetry?.maxSimRate ?? 'above 1'}×. The flight is still verified and counts
+                  toward your landing average and hours.
                 </span>
               </div>
             )}

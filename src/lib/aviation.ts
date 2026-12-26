@@ -290,11 +290,18 @@ function stabilityPenaltyFor(approach: ApproachData | null): { penalty: number; 
   return { penalty, summary: notes.join(' · ') };
 }
 
+/** Small landing score cut for simulator time acceleration. It never fails the flight. */
+export function timeAccelPenaltyFor(maxSimRate: number | null | undefined): number {
+  if (!Number.isFinite(maxSimRate) || (maxSimRate as number) <= 1.05) return 0;
+  return Math.max(0, Math.min(5, Math.round(((maxSimRate as number) - 1) * 2)));
+}
+
 export function gradeLanding(
   metrics: LandingMetrics,
   aircraft: Aircraft,
   context: LandingContext | null = null,
   approach: ApproachData | null = null,
+  maxSimRate: number | null | undefined = 1,
 ): LandingResult {
   const fpm = metrics.fpm;
   const speedDev = Math.abs(metrics.speed - metrics.vref);
@@ -311,6 +318,7 @@ export function gradeLanding(
   const bouncePenalty = Math.min(30, bounces * 8);
   const wind = windPenaltyFor(context);
   const stability = stabilityPenaltyFor(approach);
+  const timeAccelPenalty = timeAccelPenaltyFor(maxSimRate);
 
   const subscores: LandingSubscore[] = [
     {
@@ -379,7 +387,7 @@ export function gradeLanding(
     centerScore * 0.2 +
     rollScore * 0.18 +
     tdzScore * 0.1;
-  const overall = Math.round(clamp(weighted - bouncePenalty - wind.penalty - stability.penalty, 0, 100));
+  const overall = Math.round(clamp(weighted - bouncePenalty - wind.penalty - stability.penalty - timeAccelPenalty, 0, 100));
   const { grade, label } = gradeFor(overall);
 
   const weakest = [...subscores].sort((a, b) => a.score - b.score)[0];
@@ -404,6 +412,10 @@ export function gradeLanding(
   if (approach) {
     result.stabilityPenalty = stability.penalty;
     result.stabilitySummary = stability.summary;
+  }
+  if (timeAccelPenalty > 0) {
+    result.timeAccelPenalty = timeAccelPenalty;
+    result.timeAccelMaxRate = Math.round((maxSimRate as number) * 100) / 100;
   }
   return result;
 }
@@ -656,6 +668,8 @@ export function tailNumberFor(country: string | undefined, seed: string): string
 
 export interface LogbookTotals {
   totalHours: number;
+  flownHours: number;
+  scheduledHours: number;
   picHours: number;
   dayHours: number;
   nightHours: number;
@@ -666,6 +680,12 @@ export interface LogbookTotals {
 }
 
 /** Derived pilot log totals. All sectors in TurnAround are flown by you as pilot flying. */
+/** Gate-to-gate hours from verified telemetry, or scheduled block hours for legacy logs. */
+export function hoursFlownFor(log: FlightLog): number {
+  const block = log.flightTimes?.blockMinutes;
+  return Number.isFinite(block) && (block as number) > 0 ? (block as number) / 60 : log.blockMinutes / 60;
+}
+
 export function logbookTotals(logs: FlightLog[]): LogbookTotals {
   let dayHours = 0;
   let nightHours = 0;
@@ -700,8 +720,10 @@ export function logbookTotals(logs: FlightLog[]): LogbookTotals {
     if (log.telemetry?.verified && log.unverified !== true) verifiedLandings += 1;
     else if (log.unverified === true) manualLandings += 1;
   }
-  const totalHours = logs.reduce((sum, log) => sum + log.blockMinutes / 60, 0);
-  return { totalHours, picHours: totalHours, dayHours, nightHours, crosswindLandings, instrumentApproaches, verifiedLandings, manualLandings };
+  const scheduledHours = logs.reduce((sum, log) => sum + log.blockMinutes / 60, 0);
+  const flownHours = logs.reduce((sum, log) => sum + hoursFlownFor(log), 0);
+  const totalHours = scheduledHours;
+  return { totalHours, flownHours, scheduledHours, picHours: totalHours, dayHours, nightHours, crosswindLandings, instrumentApproaches, verifiedLandings, manualLandings };
 }
 
 export function routeTier(route: RouteDef, overall: number): 'elite' | 'standard' | 'review' {

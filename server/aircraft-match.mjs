@@ -10,22 +10,44 @@ const DATA = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
 const RATINGS = DATA.ratings || [];
 const AIRCRAFT = DATA.aircraft || {};
 
-/** Normalise an aircraft title the same way as the app matcher. */
+function titleTokens(value) {
+  return String(value)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function phraseScore(phrase, tokens) {
+  const parts = titleTokens(phrase);
+  if (parts.length === 0) return 0;
+  for (const part of parts) {
+    const matched = tokens.some((token) => token === part || (part.length >= 3 && token.startsWith(part)));
+    if (!matched) return 0;
+  }
+  return parts.reduce((sum, part) => sum + part.length, 0) + parts.length * 10;
+}
+
+/** Normalise and match a title the same way as the app matcher. Extra livery words and word order do not matter. */
 export function matchAircraftTitle(title) {
   if (typeof title !== 'string' || !title.trim()) return null;
-  const normalized = ` ${title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
-  if (!normalized.trim()) return null;
+  const tokens = titleTokens(title);
+  if (tokens.length === 0) return null;
+  let best = null;
   for (const rating of RATINGS) {
     for (const model of rating.simModels || []) {
-      if ((model.match || []).some((phrase) => normalized.includes(` ${String(phrase).toLowerCase()} `))) {
-        return {
-          ratingId: rating.id,
-          ratingName: rating.name,
-        };
+      for (const phrase of model.match || []) {
+        const score = phraseScore(phrase, tokens);
+        if (score > 0 && (!best || score > best.score)) {
+          best = { ratingId: rating.id, ratingName: rating.name, score };
+        }
       }
     }
   }
-  return null;
+  return best ? { ratingId: best.ratingId, ratingName: best.ratingName } : null;
 }
 
 /** Type rating required for a TurnAround aircraft code (for example A320 -> a320). */

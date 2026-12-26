@@ -1,7 +1,7 @@
 import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, startFreeFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds } from '../src/lib/career';
-import { ALL_ROUTES, AIRLINE_ROUTES, getRoute } from '../src/data/networks';
+import { ALL_ROUTES, AIRLINE_ROUTES, blockMinutesFor, getRoute } from '../src/data/networks';
 import { AIRLINES, airlineRatingIds, getAirline } from '../src/data/airlines';
-import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
+import { AIRCRAFT, TYPE_RATINGS, matchSimAircraftTitle } from '../src/data/fleet';
 import { RANKS } from '../src/data/ranks';
 import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents, logbookTotals } from '../src/lib/aviation';
 import { buildRoster, rosterWeekStart } from '../src/lib/roster';
@@ -11,6 +11,7 @@ import { buildSimBriefDispatchUrl, simbriefAircraftType } from '../src/lib/simbr
 import { liveFlightStatus, realismChecks, TAXI_SPEED_LIMIT_KT } from '../src/lib/live-flight';
 import { getAirport } from '../src/data/airports';
 import * as serverRules from '../server/career-rules.mjs';
+import { matchAircraftTitle as serverMatchAircraftTitle } from '../server/aircraft-match.mjs';
 import { realismChecksFor as serverRealismChecks, realismPhase as serverRealismPhase } from '../server/realism.mjs';
 import type { TelemetryLive, TelemetrySession, TelemetryVerification } from '../src/types';
 
@@ -435,30 +436,54 @@ serverRules.validateCareerEconomics(verifiedResult.state, (message: string) => {
 });
 console.log('telemetry PIREP', verifiedResult.log.telemetry.source, verifiedResult.log.telemetry.runway.ident, verifiedResult.log.landing.grade);
 
-// Free flights also require verified telemetry.
-const freeStart = startFreeFlight(verifiedResult.state, rr.id);
+// Free flights also require verified telemetry, and may use any aircraft on any airline route.
+const freeAircraft = AIRCRAFT.A320;
+const freeMetrics = sampleLandingMetrics(freeAircraft);
+const freeStart = startFreeFlight(verifiedResult.state, rr.id, freeAircraft.code);
+if (
+  !freeStart.activeFlight ||
+  freeStart.activeFlight.aircraftCode !== freeAircraft.code ||
+  freeStart.activeFlight.blockMinutes !== blockMinutesFor(rr.distanceNm, freeAircraft.cruiseKt)
+) {
+  throw new Error('Free flight did not use the selected aircraft and its scheduled block time.');
+}
 let manualFreeThrew = false;
 try {
-  completeFlight(freeStart, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Free manual');
+  completeFlight(freeStart, freeMetrics, 'Free manual');
 } catch (error) {
   manualFreeThrew = /verified MSFS telemetry/i.test(error instanceof Error ? error.message : '');
 }
 if (!manualFreeThrew) throw new Error('Manual free flight PIREP was not rejected.');
 const freeBefore = verifiedResult.state.pilot;
-const freeResult = completeFlight(freeStart, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), '', {
+const freeTelemetry: TelemetryVerification = {
   ...telemetry,
   sessionId: 'test-session-free',
+  flightId: freeStart.activeFlight!.id,
   logId: 'log_test_free',
   receipt: 'test-payload-free.test-signature',
-});
+  aircraftTitle: 'FlyByWire A32NX',
+  aircraftRatingId: 'a320',
+  metrics: {
+    fpm: freeMetrics.fpm,
+    speed: freeMetrics.speed,
+    centerlineFt: freeMetrics.centerlineFt,
+    rollFt: freeMetrics.rollFt,
+    touchdownZoneFt: freeMetrics.touchdownZoneFt,
+    bounces: freeMetrics.bounces,
+  },
+};
+const freeResult = completeFlight(freeStart, freeMetrics, '', freeTelemetry);
 if (freeResult.log.freeFlight !== true || freeResult.log.telemetry?.verified !== true) {
   throw new Error('Verified free flight was not saved as a verified free flight.');
+}
+if (freeResult.log.aircraftCode !== freeAircraft.code || freeResult.log.cargo !== freeAircraft.cargo) {
+  throw new Error('Free flight did not keep the selected aircraft and its cargo type.');
 }
 if (freeResult.log.pay.total !== 0 || freeResult.log.xpEarned !== 0) {
   throw new Error('Verified free flight earned pay or XP.');
 }
-if (freeResult.state.pilot.landingCount !== freeBefore.landingCount) {
-  throw new Error('Free flight changed the landing average.');
+if (freeResult.state.pilot.landingCount !== freeBefore.landingCount || freeResult.state.pilot.flights !== freeBefore.flights) {
+  throw new Error('Free flight changed the landing average or career flight count.');
 }
 if (!(freeResult.state.pilot.freeHours! > (freeBefore.freeHours ?? 0))) {
   throw new Error('Verified free flight did not add free-flight hours.');
@@ -466,7 +491,83 @@ if (!(freeResult.state.pilot.freeHours! > (freeBefore.freeHours ?? 0))) {
 serverRules.validateCareerEconomics(freeResult.state, (message: string) => {
   throw new Error(`Verified free flight state failed server economics checks: ${message}`);
 });
-console.log('manual free flight PIREP rejected and verified free flight accepted', { hours: freeResult.log.blockMinutes / 60 });
+console.log('manual free flight PIREP rejected and verified free flight accepted', {
+  aircraft: freeResult.log.aircraftCode,
+  routeAircraft: rr.aircraftCode,
+  hours: freeResult.log.blockMinutes / 60,
+});
+
+// Time acceleration cuts a few landing points but the flight stays verified and rated.
+{
+  const baseFlight = startFlight(r, rr.id);
+  const baseTelemetry: TelemetryVerification = {
+    ...telemetry,
+    sessionId: 'test-session-rate-base',
+    flightId: baseFlight.activeFlight!.id,
+    logId: 'log_test_rate_base',
+    receipt: 'rate-base.payload.sig',
+  };
+  const baseResult = completeFlight(baseFlight, verifiedMetrics, '', baseTelemetry);
+  const accelFlight = startFlight(r, rr.id);
+  const accelTelemetry: TelemetryVerification = {
+    ...baseTelemetry,
+    sessionId: 'test-session-rate-4',
+    flightId: accelFlight.activeFlight!.id,
+    logId: 'log_test_rate_4',
+    receipt: 'rate-4.payload.sig',
+    maxSimRate: 4,
+  };
+  const accelResult = completeFlight(accelFlight, verifiedMetrics, '', accelTelemetry);
+  const expectedPenalty = 5;
+  if (accelResult.log.landing.timeAccelPenalty !== expectedPenalty || accelResult.log.landing.timeAccelMaxRate !== 4) {
+    throw new Error(`Time acceleration penalty was not recorded (${accelResult.log.landing.timeAccelPenalty}, ${accelResult.log.landing.timeAccelMaxRate}).`);
+  }
+  if (accelResult.log.landing.overall !== baseResult.log.landing.overall - expectedPenalty) {
+    throw new Error(`Time acceleration should cut ${expectedPenalty} points: ${baseResult.log.landing.overall} -> ${accelResult.log.landing.overall}.`);
+  }
+  if (accelResult.state.pilot.landingCount !== baseResult.state.pilot.landingCount) {
+    throw new Error('Time-accelerated flight did not count toward the landing average.');
+  }
+  serverRules.validateCareerEconomics(accelResult.state, (message: string) => {
+    throw new Error(`Time acceleration state failed server economics checks: ${message}`);
+  });
+  console.log('time acceleration penalty', {
+    base: baseResult.log.landing.overall,
+    accelerated: accelResult.log.landing.overall,
+    penalty: accelResult.log.landing.timeAccelPenalty,
+  });
+}
+
+// Aircraft title matching ignores livery text, word order and punctuation, on the app and server.
+{
+  const cases: [string, string | null][] = [
+    ['FlyByWire A32NX', 'a320'],
+    ['Airbus A320neo British Airways', 'a320'],
+    ['FenixSim A320 IAE', 'a320'],
+    ['A20N easyJet', 'a320'],
+    ['PMDG 737-800NGXu KLM', 'b737'],
+    ['Boeing 737-900ER', 'b737'],
+    ['737-800 Ryanair', 'b737'],
+    ['B738 Southwest', 'b737'],
+    ['Headwind A330-900 Lufthansa', 'a330'],
+    ['Asobo Studio 787-10', 'b787'],
+    ['Boeing 767-300ER Delta', 'b767f'],
+    ['A220-300 JetBlue', 'a220'],
+    ['Cessna 208B Grand Caravan', 'c208'],
+    ['Unknown Plane 123', null],
+  ];
+  for (const [title, expected] of cases) {
+    const client = matchSimAircraftTitle(title);
+    const server = serverMatchAircraftTitle(title);
+    if ((client?.ratingId ?? null) !== expected) {
+      throw new Error(`Client title match for "${title}" was ${client?.ratingId ?? 'none'}, expected ${expected}.`);
+    }
+    if ((server?.ratingId ?? null) !== expected) {
+      throw new Error(`Server title match for "${title}" was ${server?.ratingId ?? 'none'}, expected ${expected}.`);
+    }
+  }
+  console.log('aircraft title matching checks passed', { titles: cases.length });
+}
 
 let mismatchThrew = false;
 try {
@@ -745,6 +846,22 @@ console.log('telemetry verification checks passed');
   const totals = logbookTotals([dayLog, nightLog]);
   if (totals.dayHours !== 2 || totals.nightHours !== 2) {
     throw new Error(`Logbook day/night totals did not follow the planned local departure time (${totals.dayHours}/${totals.nightHours}).`);
+  }
+  const acceleratedLog = {
+    ...plannedResult.log,
+    blockMinutes: 120,
+    flightTimes: {
+      startedAt: '2026-12-23T12:00:00.000Z',
+      takeoffAt: null,
+      touchdownAt: null,
+      rolloutAt: null,
+      airborneMinutes: 50,
+      blockMinutes: 60,
+    },
+  };
+  const acceleratedTotals = logbookTotals([acceleratedLog]);
+  if (acceleratedTotals.flownHours !== 1 || acceleratedTotals.scheduledHours !== 2) {
+    throw new Error(`Logbook did not show flown versus scheduled hours (${acceleratedTotals.flownHours}/${acceleratedTotals.scheduledHours}).`);
   }
   console.log('timetable and reservation checks passed', {
     nextDeparture: `${nextDeparture.departureLocal} local`,

@@ -238,7 +238,32 @@ const BASE_TYPE_RATINGS: TypeRating[] = [
   ...EXTRA_TYPE_RATINGS,
 ];
 
-export const TYPE_RATINGS: TypeRating[] = BASE_TYPE_RATINGS;
+// Broad family names for common add-ons and default MSFS titles. The token matcher
+// ignores livery words, prefixes and word order around these phrases.
+const GENERIC_SIM_MODELS: Record<string, { name: string; match: string[] }> = {
+  atr72: { name: 'ATR 42/72 family names', match: ['atr 42', 'atr 72', 'atr42', 'atr72'] },
+  crj: { name: 'Bombardier CRJ family names', match: ['canadair crj', 'bombardier crj', 'crj 200', 'crj 550', 'crj 700', 'crj 900', 'crj 1000', 'crj2', 'crj7', 'crj9'] },
+  e175: { name: 'Embraer E-Jet family names', match: ['embraer 170', 'embraer 175', 'embraer 190', 'embraer 195', 'embraer e170', 'embraer e175', 'embraer e190', 'embraer e195'] },
+  b737: { name: 'Boeing 737 family names', match: ['boeing 737', '737 700', '737 800', '737 900', '737 max', 'b738', 'b739', 'b38m'] },
+  a320: { name: 'Airbus A320 family names', match: ['airbus a319', 'airbus a320', 'airbus a321', 'airbus a319neo', 'airbus a320neo', 'airbus a321neo', 'a20n', 'a21n'] },
+  a220: { name: 'Airbus A220 family names', match: ['airbus a220', 'a220 100', 'a220 300'] },
+  b767f: { name: 'Boeing 767 family names', match: ['boeing 767', '767 300er', '767 300f', '767 300', '767 freighter'] },
+  a330: { name: 'Airbus A330 family names', match: ['airbus a330', 'a330 200', 'a330 300', 'a330 900', 'a330 200f'] },
+  b787: { name: 'Boeing 787 family names', match: ['boeing 787', '787 8', '787 9', '787 10'] },
+  b777: { name: 'Boeing 777 family names', match: ['boeing 777', '777 200', '777 200er', '777 200lr', '777 300', '777 300er', '777f'] },
+  a350: { name: 'Airbus A350 family names', match: ['airbus a350', 'a350 900', 'a350 1000'] },
+  b747: { name: 'Boeing 747 family names', match: ['boeing 747', '747 400', '747 400f', '747 8', '747 8i', '747 8f'] },
+  a380: { name: 'Airbus A380 family names', match: ['airbus a380', 'a380 800', 'a380x'] },
+};
+
+export const TYPE_RATINGS: TypeRating[] = BASE_TYPE_RATINGS.map((rating) => {
+  const generic = GENERIC_SIM_MODELS[rating.id];
+  if (!generic) return rating;
+  return {
+    ...rating,
+    simModels: [...rating.simModels, { name: generic.name, source: 'any', match: generic.match }],
+  };
+});
 
 export const RATINGS_BY_ID: Record<string, TypeRating> = Object.fromEntries(
   TYPE_RATINGS.map((rating) => [rating.id, rating]),
@@ -615,19 +640,45 @@ export interface SimAircraftMatch {
   model: SimAircraftModel;
 }
 
+function titleTokens(value: string): string[] {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** Score a phrase against a title. Extra words such as liveries are ignored, and word order does not matter. */
+function phraseScore(phrase: string, tokens: string[]): number {
+  const parts = titleTokens(phrase);
+  if (parts.length === 0) return 0;
+  for (const part of parts) {
+    const matched = tokens.some((token) => token === part || (part.length >= 3 && token.startsWith(part)));
+    if (!matched) return 0;
+  }
+  return parts.reduce((sum, part) => sum + part.length, 0) + parts.length * 10;
+}
+
 /** Match an MSFS aircraft title to a TurnAround type rating, including freeware add-ons. */
 export function matchSimAircraftTitle(title: string | null | undefined): SimAircraftMatch | null {
   if (!title) return null;
-  const normalized = ` ${title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
-  if (!normalized.trim()) return null;
+  const tokens = titleTokens(title);
+  if (tokens.length === 0) return null;
+  let best: { match: SimAircraftMatch; score: number } | null = null;
   for (const rating of TYPE_RATINGS) {
     for (const model of rating.simModels) {
-      if (model.match.some((phrase) => normalized.includes(` ${phrase.toLowerCase()} `))) {
-        return { ratingId: rating.id, ratingName: rating.name, model };
+      for (const phrase of model.match) {
+        const score = phraseScore(phrase, tokens);
+        if (score > 0 && (!best || score > best.score)) {
+          best = { match: { ratingId: rating.id, ratingName: rating.name, model }, score };
+        }
       }
     }
   }
-  return null;
+  return best ? best.match : null;
 }
 
 export const PASSENGER_RATINGS = TYPE_RATINGS.filter((r) => r.uses.includes('passenger'));

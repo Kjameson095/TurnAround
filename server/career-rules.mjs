@@ -114,6 +114,38 @@ function fpmNote(fpm) {
   return 'Very hard landing. A go-around is the safer choice.';
 }
 
+/** Mirror of src/lib/aviation.ts timeAccelPenaltyFor. */
+function timeAccelPenaltyFor(maxSimRate) {
+  if (!isFiniteNumber(maxSimRate) || maxSimRate <= 1.05) return 0;
+  return Math.max(0, Math.min(5, Math.round((maxSimRate - 1) * 2)));
+}
+
+/** Mirror of src/data/networks.ts blockMinutesFor. */
+function blockMinutesFor(distanceNm, cruiseKt) {
+  const airborne = (distanceNm / cruiseKt) * 60;
+  const total = Math.max(35, airborne + 34);
+  return Math.round(total / 5) * 5;
+}
+
+/** Mirror of src/data/networks.ts cruiseAltitudeFor. */
+function cruiseAltitudeFor(distanceNm, rangeNm, cruiseKt) {
+  if (cruiseKt < 330) {
+    if (distanceNm < 150) return 12000;
+    if (distanceNm < 300) return 18000;
+    return 24000;
+  }
+  let alt;
+  if (distanceNm < 250) alt = 20000;
+  else if (distanceNm < 450) alt = 28000;
+  else if (distanceNm < 800) alt = 33000;
+  else if (distanceNm < 1500) alt = 35000;
+  else if (distanceNm < 3000) alt = 37000;
+  else if (distanceNm < 4500) alt = 39000;
+  else alt = 41000;
+  const ceiling = rangeNm >= 5500 ? 41000 : 39000;
+  return Math.min(alt, ceiling);
+}
+
 function gradeFor(overall) {
   if (overall >= 97) return { grade: 'A+', label: 'Butter' };
   if (overall >= 93) return { grade: 'A', label: 'Textbook' };
@@ -193,7 +225,7 @@ function stabilityPenaltyFor(approach) {
   return { penalty, summary: notes.join(' · ') };
 }
 
-export function gradeLanding(metrics, aircraft, context = null, approach = null) {
+export function gradeLanding(metrics, aircraft, context = null, approach = null, maxSimRate = 1) {
   const fpm = metrics.fpm;
   const speedDev = Math.abs(metrics.speed - metrics.vref);
   const centerlineFt = Math.abs(metrics.centerlineFt);
@@ -209,6 +241,7 @@ export function gradeLanding(metrics, aircraft, context = null, approach = null)
   const bouncePenalty = Math.min(30, bounces * 8);
   const wind = windPenaltyFor(context);
   const stability = stabilityPenaltyFor(approach);
+  const timeAccelPenalty = timeAccelPenaltyFor(maxSimRate);
 
   const subscores = [
     {
@@ -277,7 +310,7 @@ export function gradeLanding(metrics, aircraft, context = null, approach = null)
     centerScore * 0.2 +
     rollScore * 0.18 +
     tdzScore * 0.1;
-  const overall = Math.round(clamp(weighted - bouncePenalty - wind.penalty - stability.penalty, 0, 100));
+  const overall = Math.round(clamp(weighted - bouncePenalty - wind.penalty - stability.penalty - timeAccelPenalty, 0, 100));
   const { grade, label } = gradeFor(overall);
 
   const weakest = [...subscores].sort((a, b) => a.score - b.score)[0];
@@ -302,6 +335,10 @@ export function gradeLanding(metrics, aircraft, context = null, approach = null)
   if (approach) {
     result.stabilityPenalty = stability.penalty;
     result.stabilitySummary = stability.summary;
+  }
+  if (timeAccelPenalty > 0) {
+    result.timeAccelPenalty = timeAccelPenalty;
+    result.timeAccelMaxRate = Math.round(maxSimRate * 100) / 100;
   }
   return result;
 }
@@ -813,7 +850,8 @@ export function validateCareerEconomics(career, fail) {
       fail(`${label}: realism summary is missing from the PIREP.`);
     }
 
-    const expectedLanding = gradeLanding(entry.metrics, aircraft, landingContext, approach);
+    const telemetryMaxSimRate = verified && isFiniteNumber(telemetry.maxSimRate) ? telemetry.maxSimRate : 1;
+    const expectedLanding = gradeLanding(entry.metrics, aircraft, landingContext, approach, telemetryMaxSimRate);
     if (!isDeepStrictEqual(entry.landing, expectedLanding)) {
       fail(`${label}: landing grade was edited or does not match the landing metrics.`);
     }
@@ -851,9 +889,21 @@ export function validateCareerEconomics(career, fail) {
       if (!isNonEmptyString(raw.divertedAt) || !Number.isFinite(Date.parse(raw.divertedAt))) fail(`${label}: diversion time is invalid.`);
       diversion = { alternateIata: raw.alternateIata, originalDestination: raw.originalDestination, divertedAt: raw.divertedAt };
     }
-    for (const key of ['airlineId', 'origin', 'destination', 'aircraftCode', 'flightNo', 'callsign', 'cargo', 'distanceNm', 'blockMinutes', 'cruiseAltFt']) {
-      if (key === 'destination' && diversion) continue;
-      if (entry[key] !== route[key]) fail(`${label}: ${key} does not match the route.`);
+    if (isFree) {
+      // Free flights may use any TurnAround aircraft with any airline route.
+      for (const key of ['airlineId', 'origin', 'destination', 'flightNo', 'callsign', 'distanceNm']) {
+        if (entry[key] !== route[key]) fail(`${label}: ${key} does not match the route.`);
+      }
+      if (entry.cargo !== aircraft.cargo) fail(`${label}: cargo type does not match the aircraft.`);
+      const expectedBlock = blockMinutesFor(route.distanceNm, aircraft.cruiseKt);
+      const expectedCruise = cruiseAltitudeFor(route.distanceNm, aircraft.rangeNm, aircraft.cruiseKt);
+      if (entry.blockMinutes !== expectedBlock) fail(`${label}: block time does not match the chosen aircraft.`);
+      if (entry.cruiseAltFt !== expectedCruise) fail(`${label}: cruise altitude does not match the chosen aircraft.`);
+    } else {
+      for (const key of ['airlineId', 'origin', 'destination', 'aircraftCode', 'flightNo', 'callsign', 'cargo', 'distanceNm', 'blockMinutes', 'cruiseAltFt']) {
+        if (key === 'destination' && diversion) continue;
+        if (entry[key] !== route[key]) fail(`${label}: ${key} does not match the route.`);
+      }
     }
     if (!diversion && entry.destination !== route.destination) fail(`${label}: destination does not match the route.`);
     const airline = AIRLINES[route.airlineId];

@@ -28,6 +28,8 @@ const data = {
         code: aircraft.code,
         ratingId: aircraft.ratingId,
         cargo: aircraft.cargo,
+        rangeNm: aircraft.rangeNm,
+        cruiseKt: aircraft.cruiseKt,
         vref: aircraft.vref,
         landingRollRef: aircraft.landingRollRef,
         payFactor: aircraft.payFactor,

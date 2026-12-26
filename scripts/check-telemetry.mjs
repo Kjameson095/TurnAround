@@ -172,7 +172,7 @@ function buildFlight({
   const samples = [];
   let t = Date.parse('2026-12-23T12:00:00Z');
   const push = (dtSeconds, sample) => {
-    samples.push({ aircraftTitle, t, ...sample });
+    samples.push({ aircraftTitle, simRate: timeScale, t, ...sample });
     t += (dtSeconds * 1000) / timeScale;
   };
 
@@ -410,6 +410,7 @@ near(normal.session.metrics.touchdownZoneFt, 1200, 8, 'touchdown zone measured f
   eq(normal.session.verification.wind.gustKt, null, 'verification wind has a null gust when the simulator gives no gust');
 eq(normal.session.verification.aircraftTitle, 'FlyByWire A32NX', 'verification records the MSFS aircraft title from takeoff');
 eq(normal.session.verification.aircraftRatingId, 'a320', 'verification records the matched aircraft type rating');
+  eq(normal.session.verification.maxSimRate, 1, 'normal-speed flights record a simulator rate of 1');
 ok(normal.session.metrics.rollFt >= 500 && normal.session.metrics.rollFt <= 12000, 'rollout distance is in range');
 ok(normal.session.verification.pathNm >= 0.85 * normal.session.verification.directNm, 'tracked distance covers the route');
 near(normal.session.verification.maxAglFt, 30000, 600, 'max AGL recorded from cruise');
@@ -535,8 +536,12 @@ console.log('Approach stability');
 // ── 3b. Time acceleration should not look like a position jump ─────────────
 console.log('Time acceleration');
 const accelerated = runFlight({ timeScale: 4 });
+const normalRate = runFlight({ timeScale: 1 });
 eq(accelerated.session.state, 'complete', '4x time acceleration completes without a jump failure');
 ok(accelerated.session.metrics.centerlineFt <= 200, 'accelerated landing still produces metrics');
+eq(accelerated.session.maxSimRate, 4, 'session records the highest simulator rate in flight');
+eq(accelerated.session.verification.maxSimRate, 4, 'verification signs the highest simulator rate');
+eq(normalRate.session.verification.maxSimRate, 1, 'normal-speed verification still records a rate of 1');
 
 // ── 3c. Latched touchdown coordinates override a late sample ────────────────
 console.log('Latched touchdown position');
@@ -1311,6 +1316,8 @@ function claimRequest(session, overrides = {}) {
   );
   eq(claimed.verification.aircraftTitle, 'FlyByWire A32NX', 'receipt covers the MSFS aircraft title from takeoff');
   eq(claimed.verification.aircraftRatingId, 'a320', 'receipt covers the matched aircraft type rating');
+  eq(claimed.verification.maxSimRate, 1, 'receipt covers the simulator rate');
+  ok(!receipts.verify({ ...claimed.verification, maxSimRate: 4 }), 'edited simulator rate in a stored PIREP breaks the receipt');
   ok(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(claimed.verification.receipt), 'claim returns a server-signed receipt');
   ok(receipts.verify(claimed.verification), 'server receipt verifies against the signing key');
   ok(!receipts.verify({ ...claimed.verification, aircraftTitle: 'PMDG 737-800' }), 'edited aircraft title in a stored PIREP breaks the receipt');

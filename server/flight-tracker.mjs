@@ -212,6 +212,7 @@ export class FlightTracker {
       goArounds: 0,
       jumpCount: 0,
       linkLosses: 0,
+      maxSimRate: 1,
       failure: null,
       metrics: null,
       verification: null,
@@ -293,6 +294,7 @@ export class FlightTracker {
       goArounds: session.goArounds,
       bounces: session.bounces,
       linkLosses: session.linkLosses,
+      maxSimRate: session.maxSimRate,
       runway: session.touchdown?.runway ?? null,
       metrics: session.metrics,
       verification: session.state === 'complete' ? session.verification : null,
@@ -404,6 +406,11 @@ export class FlightTracker {
 
     const session = this.session;
     if (!session || session.state === 'complete' || session.state === 'failed') return;
+
+    if (session.state === 'airborne' || session.state === 'rollout') {
+      const rate = Math.round(clamp(sample.simRate, 1, 16) * 100) / 100;
+      if (rate > session.maxSimRate) session.maxSimRate = rate;
+    }
 
     if (sample.slew && (session.state === 'airborne' || session.state === 'rollout')) {
       this._fail(session, 'Slew mode was active during the flight. Telemetry cannot verify this flight.', sample.t);
@@ -1047,6 +1054,7 @@ export class FlightTracker {
       maxAglFt: Math.round(session.maxAglFt),
       goArounds: session.goArounds,
       linkLosses: session.linkLosses,
+      maxSimRate: session.maxSimRate,
       touchdownLat: Number(touchdown.lat.toFixed(6)),
       touchdownLon: Number(touchdown.lon.toFixed(6)),
     };

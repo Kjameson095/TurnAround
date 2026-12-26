@@ -43,6 +43,7 @@ import {
   formatMoney,
   formatSignedMoney,
   gradeClass,
+  hoursFlownFor,
 } from '../lib/aviation';
 import { getRank, type CompleteFlightResult } from '../lib/career';
 import { formatSimBriefWeight, planMatchesRoute } from '../lib/weather';
@@ -103,6 +104,17 @@ function hmmZ(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   return `${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}z`;
+}
+
+function aircraftReportUrl(title: string, expectedRating: string): string {
+  const issueTitle = `Unrecognized MSFS aircraft: ${title}`;
+  const body = [
+    `MSFS aircraft title: ${title}`,
+    `Expected TurnAround type rating: ${expectedRating}`,
+    '',
+    'Please add this aircraft title to the recognized add-on list.',
+  ].join('\n');
+  return `https://github.com/Kjameson095/TurnAround/issues/new?title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(body)}`;
 }
 
 export function ActiveFlightView({
@@ -605,17 +617,29 @@ export function ActiveFlightView({
                   {telemetry?.simAircraftTitle && (
                     <p className="telemetry-note telemetry-aircraft">
                       <Info size={13} /> MSFS aircraft: <strong>{telemetry.simAircraftTitle}</strong>
-                      {simAircraftMatch
-                        ? ` · recognized as ${simAircraftMatch.ratingName} (${simAircraftMatch.model.name}, ${
-                            simAircraftMatch.model.source === 'freeware'
-                              ? 'freeware'
-                              : simAircraftMatch.model.source === 'payware'
-                                ? 'payware'
-                                : simAircraftMatch.model.source === 'included'
-                                  ? 'included'
-                                  : 'MSFS add-on'
-                          }).`
-                        : ' · not in the recognized add-on list.'}
+                      {simAircraftMatch ? (
+                        ` · recognized as ${simAircraftMatch.ratingName} (${simAircraftMatch.model.name}, ${
+                          simAircraftMatch.model.source === 'freeware'
+                            ? 'freeware'
+                            : simAircraftMatch.model.source === 'payware'
+                              ? 'payware'
+                              : simAircraftMatch.model.source === 'included'
+                                ? 'included'
+                                : 'MSFS add-on'
+                        }).`
+                      ) : (
+                        <>
+                          {' · not in the recognized add-on list. '}
+                          <a
+                            className="text-link"
+                            href={aircraftReportUrl(telemetry.simAircraftTitle, TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Report this aircraft <ExternalLink size={12} />
+                          </a>
+                        </>
+                      )}
                     </p>
                   )}
 
@@ -801,6 +825,7 @@ function Debrief({
   const aircraft = AIRCRAFT[log.aircraftCode];
   const bonusPct = Math.round(log.pay.landingBonusRate * 100);
   const hoursAdded = log.blockMinutes / 60;
+  const hoursFlown = hoursFlownFor(log);
   const landingTone = gradeClass(landing.overall);
   const totalCredited = pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0);
   const runwayLabel = log.landingContext?.runwayIdent ?? log.telemetry?.runway.ident ?? null;
@@ -966,6 +991,20 @@ function Debrief({
                   </div>
                 </div>
               )}
+              {(landing.timeAccelPenalty ?? 0) > 0 && (
+                <div className="score-row score-row--penalty">
+                  <div className="score-row__head">
+                    <div>
+                      <strong>Time acceleration penalty</strong>
+                      <span className="mono">Peak simulator rate {landing.timeAccelMaxRate ?? log.telemetry?.maxSimRate ?? 'above 1'}×</span>
+                    </div>
+                    <div className="score-row__score">
+                      <strong className="mono">-{landing.timeAccelPenalty}</strong>
+                      <small>Still verified and rated</small>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
             {(log.comfort || windLabel) && (
               <div className="debrief-conditions">
@@ -1058,6 +1097,10 @@ function Debrief({
                   <dt>Hours added to total time</dt>
                   <dd className="mono">+{formatHours(hoursAdded, 1)}</dd>
                 </div>
+                <div>
+                  <dt>Hours flown / scheduled</dt>
+                  <dd className="mono">{formatHours(hoursFlown, 1)} / {formatHours(hoursAdded, 1)}</dd>
+                </div>
               </dl>
               <div className="debrief-meta">
                 <div><span>Total flight hours</span><strong className="mono">{formatHours(state.pilot.hours, 1)}</strong></div>
@@ -1147,6 +1190,7 @@ function Debrief({
               <div><span>Rank</span><strong>{newRank.name}</strong></div>
               <div><span>XP earned</span><strong className="mono">+{log.xpEarned.toLocaleString('en-US')}</strong></div>
               <div><span>Hours added</span><strong className="mono">+{formatHours(hoursAdded, 1)}</strong></div>
+              <div><span>Hours flown / scheduled</span><strong className="mono">{formatHours(hoursFlown, 1)} / {formatHours(hoursAdded, 1)}</strong></div>
               {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
               {log.flightTimes && <div><span>Airborne</span><strong className="mono">{formatDuration(Math.round((log.flightTimes.airborneMinutes ?? 0)))}</strong></div>}
               {log.flightTimes && <div><span>Gate to gate</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.blockMinutes))}</strong></div>}

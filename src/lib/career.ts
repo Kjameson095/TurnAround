@@ -36,7 +36,7 @@ import {
 } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID, TYPE_RATINGS, matchSimAircraftTitle } from '../data/fleet';
 import { STARTER_DEFAULT_LICENSE, STARTER_LICENSES, STARTER_PATH_FOCUS, airlineMatchesStarter } from '../data/starting';
-import { getAirlineRoutes, getRoute } from '../data/networks';
+import { blockMinutesFor, cruiseAltitudeFor, getAirlineRoutes, getRoute } from '../data/networks';
 import { RANKS, TIER_VALUE } from '../data/ranks';
 import {
   computeComfort,
@@ -1023,14 +1023,17 @@ export function startFlight(state: CareerState, routeId: string, intel: FlightIn
   return next;
 }
 
-/** Start a free flight. It skips airline, rating, currency and duty rules, and never touches the roster or a reservation. */
-export function startFreeFlight(state: CareerState, routeId: string): CareerState {
+/** Start a free flight. It skips airline, rating, currency and duty rules, and never touches the roster or a reservation. The player may choose any aircraft, even one the airline does not fly. */
+export function startFreeFlight(state: CareerState, routeId: string, aircraftCode?: string): CareerState {
   if (state.activeFlight) throw new Error('Finish or abort your active sector before starting another.');
   const route = getRoute(routeId);
   if (!route) throw new Error('That route is no longer in the schedule.');
   const airline = getAirline(route.airlineId);
-  const aircraft = AIRCRAFT[route.aircraftCode];
-  if (!airline || !aircraft) throw new Error('That route is incomplete.');
+  const chosenCode = typeof aircraftCode === 'string' && aircraftCode.trim() ? aircraftCode.trim().toUpperCase() : route.aircraftCode;
+  const aircraft = AIRCRAFT[chosenCode];
+  if (!airline || !aircraft) throw new Error('That route or aircraft is incomplete.');
+  const blockMinutes = blockMinutesFor(route.distanceNm, aircraft.cruiseKt);
+  const cruiseAltFt = cruiseAltitudeFor(route.distanceNm, aircraft.rangeNm, aircraft.cruiseKt);
   const nowIso = new Date().toISOString();
   const flightId = uid('flt');
   const next = structuredClone(state);
@@ -1043,11 +1046,11 @@ export function startFreeFlight(state: CareerState, routeId: string): CareerStat
     origin: route.origin,
     destination: route.destination,
     alternateIata: getAlternateIata(route.destination),
-    aircraftCode: route.aircraftCode,
-    cargo: route.cargo,
+    aircraftCode: aircraft.code,
+    cargo: aircraft.cargo,
     distanceNm: route.distanceNm,
-    blockMinutes: route.blockMinutes,
-    cruiseAltFt: route.cruiseAltFt,
+    blockMinutes,
+    cruiseAltFt,
     startedAt: nowIso,
     weatherSource: null,
     conditions: null,
@@ -1238,7 +1241,7 @@ export function completeFlight(
   const next = structuredClone(state);
   const rankBefore = getRank(next.pilot.rankIndex);
   const now = new Date().toISOString();
-  const hoursFlown = route.blockMinutes / 60;
+  const hoursFlown = active.blockMinutes / 60;
   const expectedVref = vrefForPayload(aircraft, active.payloadFactor ?? null);
   cleanMetrics.vref = expectedVref;
 
@@ -1259,7 +1262,7 @@ export function completeFlight(
       }
     : null;
   const approach = telemetry?.approach ?? null;
-  const landing = gradeLanding(cleanMetrics, aircraft, landingContext, approach);
+  const landing = gradeLanding(cleanMetrics, aircraft, landingContext, approach, telemetry?.maxSimRate ?? 1);
   const freePay: PayBreakdown = { basePay: 0, landingBonusRate: 0, landingBonus: 0, reviewFee: 0, total: 0 };
   let basePay = isFree
     ? freePay
