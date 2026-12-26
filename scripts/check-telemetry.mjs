@@ -56,6 +56,16 @@ function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, s
     sample.windDirection ?? 0,
     sample.windSpeedKt ?? 0,
     zulu.seconds,
+    -(sample.pitchDeg ?? 0),
+    sample.velocityXFps ?? 0,
+    sample.velocityZFps ?? 0,
+    sample.accelYFps2 ?? 0,
+    sample.weightKg ?? 50000,
+    sample.flapsIndex ?? 3,
+    sample.flapsPositions ?? 5,
+    sample.slew ? 1 : 0,
+    sample.simRate ?? 1,
+    sample.simTime ?? sample.t / 1000,
   ];
   const ints = [
     sample.onGround ? 1 : 0,
@@ -137,6 +147,7 @@ function buildFlight({
   fpm = 135,
   speed = 140,
   bounces = 0,
+  bounceFpm = null,
   takeoffAway = false,
   skipOriginGround = false,
   wrongLanding = false,
@@ -265,6 +276,7 @@ function buildFlight({
   });
 
   // Optional bounces after the first touchdown.
+  const bounceRate = bounceFpm ?? fpm;
   let along = alongFt;
   for (let b = 0; b < bounces; b += 1) {
     for (let k = 1; k <= 2; k += 1) {
@@ -289,7 +301,7 @@ function buildFlight({
       vsFpm: -80,
       heading: landEnd.heading,
       onGround: true,
-      tdNormalVelocityFps: -(fpm / 60),
+      tdNormalVelocityFps: -(bounceRate / 60),
     });
   }
 
@@ -313,7 +325,9 @@ function buildFlight({
     groundSpeed = gs;
     if (gs <= 24) break;
   }
+  const simBase = samples[0].t;
   for (const sample of samples) {
+    sample.simTime = (sample.t - simBase) / 1000;
     if (sample.windDirection === undefined) sample.windDirection = windDirection;
     if (sample.windSpeedKt === undefined) sample.windSpeedKt = windSpeedKt;
   }
@@ -594,6 +608,13 @@ console.log('Bounces');
 const bounced = runFlight({ bounces: 2 });
 eq(bounced.session.state, 'complete', 'bouncy landing still completes');
 eq(bounced.session.metrics.bounces, 2, 'two bounces counted after touchdown');
+{
+  const worstBounce = runFlight({ bounces: 1, bounceFpm: 260 });
+  eq(worstBounce.session.state, 'complete', 'bounce with a firm second contact completes');
+  near(worstBounce.session.metrics.fpm, 260, 1, 'touchdown rate is the worst contact, including a bounce');
+  ok(worstBounce.session.verification.landingData?.contacts.length === 2, 'verification signs every landing contact');
+  eq(worstBounce.session.verification.landingData?.rateSource, 'touchdown', 'verification signs the rate source of the worst contact');
+}
 
 // ── 6. Touchdown rate and speed limits clamp into grading range ────────────
 console.log('Clamping');
@@ -708,6 +729,27 @@ console.log('Anti-cheat and verification failures');
 }
 {
   const built = buildFlight();
+  const flightIndex = built.samples.findIndex((sample) => !sample.onGround && sample.aglFt > 50);
+  built.samples[flightIndex + 2].slew = true;
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_slew', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'failed', 'slew during the flight fails verification');
+  ok(/Slew/i.test(session.failure?.message ?? ''), 'slew failure explains the reason');
+}
+{
+  const built = buildFlight();
+  const flightIndex = built.samples.findIndex((sample) => !sample.onGround && sample.aglFt > 50);
+  built.samples[flightIndex + 2].simTime -= 100;
+  const tracker = new FlightTracker({ airports, now: () => built.samples[0].t });
+  tracker.arm({ flightId: 'flt_rewind', origin: 'LHR', destination: 'CDG', startedAt: '2026-12-23T11:55:00.000Z', expectedRatingId: 'a320' });
+  for (const sample of built.samples) tracker.sample(sample);
+  const session = tracker.getSession();
+  eq(session.state, 'complete', 'simulator clock change resets the detector and the landing still completes');
+}
+{
+  const built = buildFlight();
   const noRunways = {
     ...airports,
     CDG: { ...airports.CDG, runways: [] },
@@ -780,10 +822,11 @@ console.log('Telemetry manager');
   const connected = manager.getStatus();
   ok(connected.connected && connected.sim === 'MSFS Test', 'manager connects and reports the simulator name');
   eq(connected.phase, 'connected', 'phase is connected');
-  eq(fakeHandle.definitions.length, 29, '29 SimConnect variables are registered, including lights, the UTC clock read-back and aircraft title');
+  eq(fakeHandle.definitions.length, 39, '39 SimConnect variables are registered, including landing detector and aircraft title');
   eq(fakeHandle.definitions[18][1], 'LIGHT TAXI', 'taxi light variable is registered');
   eq(fakeHandle.definitions[21][1], 'LIGHT NAV', 'nav light variable is registered');
-  eq(fakeHandle.definitions[28][1], 'TITLE', 'aircraft title variable is registered');
+  eq(fakeHandle.definitions[37][1], 'ABSOLUTE TIME', 'absolute simulator time is registered');
+  eq(fakeHandle.definitions[38][1], 'TITLE', 'aircraft title variable is registered');
   eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
   eq(fakeHandle.subscribedEvents.length, 1, 'the simulator flight-state system event is subscribed on connect');
   eq(fakeHandle.subscribedEvents[0][1], 'Sim', 'the Sim system event tracks when a flight is active');
@@ -795,7 +838,7 @@ console.log('Telemetry manager');
   );
   eq(fakeHandle.transmittedEvents.length, 0, 'no time event is sent before a planned time is armed');
   const { SimConnectPeriod, SimConnectConstants, EventFlag } = await import('node-simconnect');
-  eq(fakeHandle.requests[0][3], SimConnectPeriod.SECOND, 'data is requested once per second');
+  eq(fakeHandle.requests[0][3], SimConnectPeriod.SIM_FRAME, 'data is requested every simulator frame');
   eq(fakeHandle.requests[0][2], SimConnectConstants.OBJECT_ID_USER, 'data is requested for the user aircraft');
 
   const armResult = manager.arm({
@@ -1147,6 +1190,16 @@ console.log('Telemetry manager');
     0,
     0,
     0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
   ];
   const ints = [
     badTitleFlight.samples[0].onGround ? 1 : 0,
@@ -1205,7 +1258,7 @@ console.log('Telemetry manager');
   });
   eq(
     shortPacketManager.getStatus().error,
-    'Telemetry data could not be read: the aircraft data packet was shorter than the expected 184 bytes.',
+    'Telemetry data could not be read: the aircraft data packet was shorter than the expected 264 bytes.',
     'a packet that is short before TITLE shows a clear error',
   );
   shortPacketManager.stop();
@@ -1251,6 +1304,11 @@ function claimRequest(session, overrides = {}) {
   eq(claimed.verification.flightId, 'flt_test', 'receipt covers the tracked flight ID');
   eq(claimed.verification.sessionId, session.id, 'receipt covers the tracked session ID');
   eq(claimed.verification.metrics.fpm, session.metrics.fpm, 'receipt covers the tracked landing metrics');
+  ok(claimed.verification.landingData?.contacts?.length >= 1, 'receipt covers the landing contact details');
+  ok(
+    !receipts.verify({ ...claimed.verification, landingData: { ...claimed.verification.landingData, peakG: 9.99 } }),
+    'edited landing contact data in a stored PIREP breaks the receipt',
+  );
   eq(claimed.verification.aircraftTitle, 'FlyByWire A32NX', 'receipt covers the MSFS aircraft title from takeoff');
   eq(claimed.verification.aircraftRatingId, 'a320', 'receipt covers the matched aircraft type rating');
   ok(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(claimed.verification.receipt), 'claim returns a server-signed receipt');

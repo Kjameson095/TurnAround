@@ -338,7 +338,10 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onStartRe
           <span className="stat-card__icon"><Clock size={18} /></span>
           <span className="stat-card__label">Flight hours</span>
           <strong className="stat-card__value">{formatHours(pilot.hours, 1)}</strong>
-          <span className="stat-card__sub">{pilot.flights} sectors total · {career.log.length} in logbook</span>
+          <span className="stat-card__sub">
+            {pilot.flights} career sectors · {career.log.filter((log) => log.freeFlight === true).length} free flight
+            {career.log.filter((log) => log.freeFlight === true).length === 1 ? '' : 's'}
+          </span>
         </div>
         <div className="stat-card card">
           <span className="stat-card__icon"><Gauge size={18} /></span>
@@ -433,13 +436,16 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onStartRe
                     <span className="recent-row__date mono">{formatShortDate(log.date)}</span>
                     <span className="recent-row__flight">
                       <strong>{log.origin} → {log.destination}</strong>
-                      <small>{getAirline(log.airlineId)?.iata ?? ''} {log.flightNo} · {log.aircraftCode} · {log.cargo ? 'Cargo' : 'Passenger'}</small>
+                      <small>
+                        {getAirline(log.airlineId)?.iata ?? ''} {log.flightNo} · {log.aircraftCode} · {log.cargo ? 'Cargo' : 'Passenger'}
+                        {log.freeFlight ? ' · Free flight' : ''}
+                      </small>
                     </span>
                     <span className="recent-row__grade">
                       <GradeBadge grade={log.landing.grade} overall={log.landing.overall} size="sm" />
                       <span className="mono">{log.landing.overall}</span>
                     </span>
-                    <span className="recent-row__pay mono">{formatMoney(log.pay.total)}</span>
+                    <span className="recent-row__pay mono">{log.freeFlight ? '—' : formatMoney(log.pay.total)}</span>
                   </button>
                 ))}
               </div>

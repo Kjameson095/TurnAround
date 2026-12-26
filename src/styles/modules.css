@@ -2827,9 +2827,6 @@
 }
 
 @media (max-width: 560px) {
-  .pirep-form {
-    grid-template-columns: 1fr;
-  }
   .offer-modal__grid,
   .enrol__grid {
     grid-template-columns: 1fr;
@@ -2930,9 +2927,6 @@
   }
   .board-summary {
     width: 100%;
-  }
-  .pirep-preview__top {
-    align-items: flex-start;
   }
   .debrief-grade__ring {
     align-self: center;

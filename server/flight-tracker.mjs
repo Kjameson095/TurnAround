@@ -21,10 +21,19 @@ const ORIGIN_RUNWAY_RADIUS_NM = 2.5;
 const JUMP_SPEED_KT = 3600;
 const JUMP_FAIL_NM = 50;
 const MAX_JUMPS = 3;
-const BOUNCE_MAX_MS = 30000;
 const BOUNCE_MAX_AGL_FT = 400;
 const ROLLOUT_MAX_MS = 180000;
-const TAXI_SPEED_KT = 30;
+// Landing detector thresholds, adapted from Butter (MIT, abaza738/butter).
+const ARM_AIRBORNE_S = 5;
+const ARM_AGL_FT = 50;
+const G_WINDOW_S = 1;
+const VS_LOOKBACK_S = 0.5;
+const BOUNCE_MIN_AIR_S = 0.4;
+const BOUNCE_WINDOW_S = 10;
+const GO_AROUND_AIR_S = 10;
+const FULL_STOP_KT = 30;
+const MAX_CONTACTS = 8;
+const RING_SIZE = 128;
 const TOUCHDOWN_MAX_CENTERLINE_FT = 250;
 const TOUCHDOWN_EDGE_MARGIN_FT = 200;
 const MIN_AIRBORNE_AGL_FT = 100;
@@ -64,7 +73,28 @@ export function offsetFromThreshold(end, lat, lon) {
   const heading = toRad(end.heading);
   const alongNm = eastNm * Math.sin(heading) + northNm * Math.cos(heading);
   const crossNm = eastNm * Math.cos(heading) - northNm * Math.sin(heading);
-  return { alongFt: alongNm * NM_TO_FT, centerlineFt: Math.abs(crossNm) * NM_TO_FT };
+  return {
+    alongFt: alongNm * NM_TO_FT,
+    centerlineFt: Math.abs(crossNm) * NM_TO_FT,
+    signedCenterlineFt: crossNm * NM_TO_FT,
+  };
+}
+
+function angleDifference(a, b) {
+  let d = (a - b) % 360;
+  if (d <= -180) d += 360;
+  if (d > 180) d -= 360;
+  return d;
+}
+
+function distanceFt(lat1, lon1, lat2, lon2) {
+  return haversineNm(lat1, lon1, lat2, lon2) * NM_TO_FT;
+}
+
+function roundTo(value, digits) {
+  const factor = 10 ** digits;
+  const rounded = Math.round(value * factor) / factor;
+  return rounded === 0 ? 0 : rounded;
 }
 
 function nearAirport(airport, lat, lon) {
@@ -90,7 +120,7 @@ function headingDifference(a, b) {
 export function matchRunway(airport, lat, lon, aircraftHeading = null) {
   const ends = [];
   for (const runway of airport?.runways || []) {
-    for (const end of runway.ends || []) ends.push({ ...end, lengthFt: runway.lengthFt });
+    for (const end of runway.ends || []) ends.push({ ...end, lengthFt: runway.lengthFt, widthFt: runway.widthFt ?? 150 });
   }
   if (ends.length === 0) return { ok: false, reason: 'no-runway-data' };
   let best = null;
@@ -114,7 +144,12 @@ export function matchRunway(airport, lat, lon, aircraftHeading = null) {
     ident: best.ident,
     heading: best.heading,
     lengthFt: best.lengthFt,
+    widthFt: best.widthFt,
+    thresholdLat: best.thresholdLat,
+    thresholdLon: best.thresholdLon,
+    displacedFt: best.displacedFt ?? 0,
     centerlineFt: best.centerlineFt,
+    signedCenterlineFt: best.signedCenterlineFt,
     alongFt: best.alongFt,
   };
 }
@@ -187,12 +222,15 @@ export class FlightTracker {
       _lastLon: null,
       _prevOnGround: null,
       _lastAirborneVsFpm: 0,
-      _latchTdFps: null,
       _linkLost: false,
       _sawGround: false,
       _firstAirborneOriginNm: null,
-      _offGroundT: null,
-      _offGroundMaxAgl: 0,
+      _landingArmed: false,
+      _airborneSimT: null,
+      _airborneAglReached: false,
+      _landing: null,
+      _ring: [],
+      _simTLast: null,
       _approach: {
         seen: false,
         gearDown: true,
@@ -312,6 +350,18 @@ export class FlightTracker {
       tdLonDeg: finiteNumber(input.tdLonDeg),
       tdHeading: finiteNumber(input.tdHeading),
       bankDeg: Math.abs(finiteNumber(input.bankDeg) ?? 0),
+      bankSignedDeg: -(finiteNumber(input.bankDeg) ?? 0),
+      pitchDeg: finiteNumber(input.pitchDeg) ?? 0,
+      velocityXFps: finiteNumber(input.velocityXFps) ?? 0,
+      velocityZFps: finiteNumber(input.velocityZFps) ?? 0,
+      accelYFps2: finiteNumber(input.accelYFps2) ?? 0,
+      weightKg: finiteNumber(input.weightKg),
+      flapsIndex: finiteNumber(input.flapsIndex),
+      flapsPositions: finiteNumber(input.flapsPositions),
+      slew: Boolean(input.slew),
+      simRate: Math.max(1, finiteNumber(input.simRate) ?? 1),
+      simTime: finiteNumber(input.simTime) ?? t / 1000,
+      hasSimTime: finiteNumber(input.simTime) !== null,
       gForce: finiteNumber(input.gForce) ?? 1,
       flapsPercent: clamp(finiteNumber(input.flapsPercent) ?? 100, 0, 100),
       spoilersPercent: clamp(finiteNumber(input.spoilersPercent) ?? 0, 0, 100),
@@ -325,6 +375,11 @@ export class FlightTracker {
       windSpeedKt: finiteNumber(input.windSpeedKt),
       aircraftTitle: typeof input.aircraftTitle === 'string' ? input.aircraftTitle : null,
     };
+    const vx = finiteNumber(input.velocityXFps);
+    const vz = finiteNumber(input.velocityZFps);
+    sample.trackDeg = vx !== null && vz !== null && vx * vx + vz * vz > 1
+      ? ((Math.atan2(vx, vz) * 180) / Math.PI + 360) % 360
+      : sample.heading;
 
     this.sampleCount += 1;
     this.lastSampleAt = t;
@@ -349,6 +404,32 @@ export class FlightTracker {
 
     const session = this.session;
     if (!session || session.state === 'complete' || session.state === 'failed') return;
+
+    if (sample.slew && (session.state === 'airborne' || session.state === 'rollout')) {
+      this._fail(session, 'Slew mode was active during the flight. Telemetry cannot verify this flight.', sample.t);
+      return;
+    }
+    if (session._simTLast !== null && sample.simTime < session._simTLast - 0.05) {
+      // The simulator clock moved back: a time-of-day change or a replay rewind.
+      if (session.state === 'rollout') {
+        this._fail(session, 'Simulator time changed during landing rollout. Telemetry cannot verify this landing. Restart tracking.', sample.t);
+        return;
+      }
+      // Drop the landing detector state and re-arm from the current frame.
+      session._ring = [];
+      session._landing = null;
+      session._landingArmed = false;
+      session._airborneSimT = sample.simTime;
+      session._airborneAglReached = sample.aglFt >= ARM_AGL_FT;
+    }
+    if (session._simTLast !== null && sample.hasSimTime && sample.simTime === session._simTLast) {
+      // Paused simulator: repeated identical frames do not move the flight forward.
+      return;
+    }
+    session._simTLast = sample.simTime;
+    if (session.state === 'airborne' || session.state === 'rollout') {
+      this._pushRing(session, sample);
+    }
 
     const phase = realismPhase({
       live: sample,
@@ -445,6 +526,11 @@ export class FlightTracker {
     session._lastLon = sample.lon;
     session._prevOnGround = false;
     session._lastAirborneVsFpm = sample.vsFpm;
+    session._airborneSimT = sample.simTime;
+    session._airborneAglReached = sample.aglFt >= ARM_AGL_FT;
+    session._landingArmed = false;
+    session._landing = null;
+    session._ring = [];
   }
 
   _checkAircraftTitle(session, sample, stage) {
@@ -479,6 +565,118 @@ export class FlightTracker {
     return { title, matched };
   }
 
+  _currentLatchFpm(sample) {
+    if (sample.tdNormalVelocityFps === null || !Number.isFinite(sample.tdNormalVelocityFps)) return 0;
+    return Math.abs(sample.tdNormalVelocityFps) * 60;
+  }
+
+  _pushRing(session, sample) {
+    session._ring.push({ simT: sample.simTime, vsFpm: sample.vsFpm, latchFpm: this._currentLatchFpm(sample) });
+    if (session._ring.length > RING_SIZE) session._ring.shift();
+  }
+
+  _minVsSince(session, t0) {
+    let minimum = 0;
+    for (let i = session._ring.length - 1; i >= 0; i -= 1) {
+      if (session._ring[i].simT < t0) break;
+      minimum = Math.min(minimum, session._ring[i].vsFpm);
+    }
+    return minimum;
+  }
+
+  _latchAt(session, t0) {
+    const ring = session._ring;
+    if (ring.length === 0) return -1;
+    for (let i = ring.length - 1; i >= 0; i -= 1) {
+      if (ring[i].simT <= t0) return ring[i].latchFpm;
+    }
+    return ring[0].latchFpm;
+  }
+
+  _takeRate(session, sample, contact) {
+    if (!contact._ratePending) return;
+    const current = this._currentLatchFpm(sample);
+    // A fresh simulator touchdown latch is positive, plausible, and different from
+    // the value held 0.5 s before contact. Otherwise the vertical-speed fallback stands.
+    if (current > 0.05 && current <= 6000 && Math.abs(current - contact._latchBefore) > 0.05) {
+      contact.rateFpm = current;
+      contact.rateSource = 'touchdown';
+      contact._ratePending = false;
+    }
+  }
+
+  _closeGWindow(session) {
+    const landing = session._landing;
+    if (!landing || !landing.gWindowOpen) return;
+    const contact = landing.contacts[landing.contacts.length - 1];
+    if (contact && contact._ratePending) {
+      contact.rateFpm = contact._vsFallback;
+      contact.rateSource = 'vs';
+      contact._ratePending = false;
+    }
+    landing.gWindowOpen = false;
+  }
+
+  _beginContact(session, sample, airBefore, runwayEnd, touchdownPoint = null) {
+    const landing = session._landing;
+    const lat = touchdownPoint ? touchdownPoint.lat : sample.lat;
+    const lon = touchdownPoint ? touchdownPoint.lon : sample.lon;
+    const headingTrue = touchdownPoint ? touchdownPoint.heading : sample.heading;
+    let pastThresholdFt = null;
+    let centrelineOffsetFt = null;
+    if (runwayEnd) {
+      const offset = offsetFromThreshold(runwayEnd, lat, lon);
+      const withinHeading = Math.abs(angleDifference(headingTrue, runwayEnd.heading)) <= 30;
+      const withinRunway =
+        offset.alongFt >= -TOUCHDOWN_EDGE_MARGIN_FT &&
+        offset.alongFt <= runwayEnd.lengthFt + TOUCHDOWN_EDGE_MARGIN_FT &&
+        Math.abs(offset.signedCenterlineFt) <= Math.max(100, (runwayEnd.widthFt ?? 150) / 2);
+      if ((withinHeading && withinRunway) || touchdownPoint) {
+        pastThresholdFt = offset.alongFt - (runwayEnd.displacedFt ?? 0);
+        centrelineOffsetFt = offset.signedCenterlineFt;
+      }
+    }
+    const windDirection = sample.windDirection;
+    const windSpeedKt = sample.windSpeedKt;
+    let headwindKt = 0;
+    let crosswindKt = 0;
+    if (windDirection !== null && windSpeedKt !== null) {
+      const windAngle = toRad(windDirection - headingTrue);
+      headwindKt = windSpeedKt * Math.cos(windAngle);
+      crosswindKt = windSpeedKt * Math.sin(windAngle);
+    }
+    const contact = {
+      _simT: sample.simTime,
+      airBeforeS: airBefore === null ? null : roundTo(airBefore, 2),
+      rateFpm: 0,
+      rateSource: 'vs',
+      _ratePending: true,
+      _latchBefore: this._latchAt(session, sample.simTime - VS_LOOKBACK_S),
+      _vsFallback: Math.max(0, -this._minVsSince(session, sample.simTime - VS_LOOKBACK_S)),
+      g: sample.gForce,
+      accelYFps2: sample.accelYFps2,
+      pitchDeg: sample.pitchDeg,
+      bankDeg: sample.bankSignedDeg,
+      crabDeg: angleDifference(sample.heading, sample.trackDeg),
+      iasKt: sample.iasKt,
+      gsKt: sample.gsKt,
+      headwindKt,
+      crosswindKt,
+      lat,
+      lon,
+      headingTrue,
+      pastThresholdFt,
+      centrelineOffsetFt,
+      windDirection,
+      windSpeedKt,
+    };
+    landing.contacts.push(contact);
+    landing.gWindowOpen = true;
+    landing.lastContactSimT = sample.simTime;
+    this._takeRate(session, sample, contact);
+    return contact;
+  }
+
   _sampleAirborne(session, sample) {
     // Check the aircraft title on every airborne sample, not only at takeoff and touchdown.
     if (!sample.onGround && !this._checkAircraftTitle(session, sample, 'in flight')) return;
@@ -487,11 +685,17 @@ export class FlightTracker {
     session.maxAglFt = Math.max(session.maxAglFt, sample.aglFt);
 
     if (!sample.onGround) {
+      if (session._airborneSimT === null) session._airborneSimT = sample.simTime;
+      if (sample.aglFt >= ARM_AGL_FT) session._airborneAglReached = true;
+      if (
+        !session._landingArmed &&
+        session._airborneAglReached &&
+        sample.simTime - session._airborneSimT >= ARM_AIRBORNE_S
+      ) {
+        session._landingArmed = true;
+      }
       session._prevOnGround = false;
       session._lastAirborneVsFpm = sample.vsFpm;
-      // PLANE TOUCHDOWN NORMAL VELOCITY latches the last landing, so remember its
-      // airborne value. A new value at touchdown is the fresh contact rate.
-      session._latchTdFps = sample.tdNormalVelocityFps;
       if (sample.aglFt <= 1000) {
         const approach = session._approach;
         approach.seen = true;
@@ -505,8 +709,16 @@ export class FlightTracker {
       return;
     }
 
-    if (session._prevOnGround) return;
-    this._handleTouchdown(session, sample);
+    if (session._landingArmed) {
+      this._handleTouchdown(session, sample);
+      return;
+    }
+    // Ground contact before the detector is armed is not a valid landing attempt.
+    this._fail(
+      session,
+      'Touchdown occurred before the landing detector was armed. Fly at least 5 seconds above 50 ft AGL before landing. Restart tracking.',
+      sample.t,
+    );
   }
 
   _handleTouchdown(session, sample) {
@@ -539,30 +751,52 @@ export class FlightTracker {
       return;
     }
 
-    let fpm = null;
-    const freshTouchdownRate =
-      sample.tdNormalVelocityFps !== null &&
-      Math.abs(sample.tdNormalVelocityFps) > 0.05 &&
-      Math.abs(sample.tdNormalVelocityFps) <= 100 &&
-      (session._latchTdFps === null || Math.abs(sample.tdNormalVelocityFps - session._latchTdFps) > 0.05);
-    if (freshTouchdownRate) {
-      fpm = Math.abs(sample.tdNormalVelocityFps) * 60;
-    }
-    if (fpm === null || !Number.isFinite(fpm) || fpm <= 0) {
-      const vs = sample.vsFpm < 0 ? sample.vsFpm : session._lastAirborneVsFpm < 0 ? session._lastAirborneVsFpm : sample.vsFpm;
-      fpm = Math.abs(vs);
-    }
+    session.state = 'rollout';
+    session.touchdownAt = iso(sample.t);
+    session.rollFt = 0;
+    session.bounces = 0;
+    session._prevOnGround = true;
+    session._landingArmed = false;
+    session._airborneSimT = null;
+    session._airborneAglReached = false;
+    session._landing = {
+      end,
+      firstSimT: sample.simTime,
+      firstGs: sample.gsKt,
+      firstLat: touchdownLat,
+      firstLon: touchdownLon,
+      contacts: [],
+      gWindowOpen: false,
+      lastContactSimT: null,
+      airSinceSim: null,
+      airMaxAgl: 0,
+    };
+    const contact = this._beginContact(session, sample, null, end, {
+      lat: touchdownLat,
+      lon: touchdownLon,
+      heading: touchdownHeading,
+    });
+    const wind =
+      sample.windDirection !== null && sample.windSpeedKt !== null
+        ? {
+            direction: Math.round(((sample.windDirection % 360) + 360) % 360) % 360,
+            speedKt: Math.round(Math.max(0, sample.windSpeedKt) * 10) / 10,
+            gustKt: null,
+          }
+        : null;
     const speed = sample.iasKt > 0 ? sample.iasKt : sample.gsKt;
-
     session.touchdown = {
       t: sample.t,
       at: iso(sample.t),
       lat: touchdownLat,
       lon: touchdownLon,
-      fpm: clamp(fpm, 1, 3000),
+      fpm: Math.max(1, contact.rateFpm || contact._vsFallback),
       speed: clamp(speed, 60, 220),
-      centerlineFt: end.centerlineFt,
-      tdzFt: clamp(end.alongFt, 0, 10000),
+      centerlineFt: contact.centrelineOffsetFt !== null ? Math.abs(contact.centrelineOffsetFt) : end.centerlineFt,
+      tdzFt: contact.pastThresholdFt !== null
+        ? clamp(contact.pastThresholdFt, 0, 10000)
+        : clamp(end.alongFt - (end.displacedFt ?? 0), 0, 10000),
+      wind,
       runway: {
         airport: destination.iata,
         icao: destination.icao,
@@ -571,59 +805,86 @@ export class FlightTracker {
         lengthFt: end.lengthFt,
       },
     };
-    session.state = 'rollout';
-    session.touchdownAt = iso(sample.t);
-    session.rollFt = 0;
-    session.bounces = 0;
-    session._offGroundT = null;
-    session._offGroundMaxAgl = 0;
-    session._prevOnGround = true;
   }
 
   _sampleRollout(session, sample) {
     if (!this._checkAircraftTitle(session, sample, 'in flight')) return;
     const step = this._step(session, sample, 'rollFt');
     if (step.failed) return;
+    const landing = session._landing;
+    if (!landing) return;
+
+    if (landing.gWindowOpen) {
+      if (sample.simTime - landing.lastContactSimT <= G_WINDOW_S) {
+        const contact = landing.contacts[landing.contacts.length - 1];
+        contact.g = Math.max(contact.g, sample.gForce);
+        contact.accelYFps2 = Math.max(contact.accelYFps2, sample.accelYFps2);
+        this._takeRate(session, sample, contact);
+      } else {
+        this._closeGWindow(session);
+      }
+    }
 
     if (!sample.onGround) {
-      if (session._offGroundT === null) {
-        session._offGroundT = sample.t;
-        session._offGroundMaxAgl = sample.aglFt;
+      if (landing.airSinceSim === null) {
+        landing.airSinceSim = sample.simTime;
+        landing.airMaxAgl = sample.aglFt;
+      } else {
+        landing.airMaxAgl = Math.max(landing.airMaxAgl, sample.aglFt);
       }
-      session._offGroundMaxAgl = Math.max(session._offGroundMaxAgl, sample.aglFt);
-      const offMs = sample.t - session._offGroundT;
-      if (offMs > BOUNCE_MAX_MS || session._offGroundMaxAgl > BOUNCE_MAX_AGL_FT) {
-        // A real go-around: discard this landing attempt and keep tracking the flight.
-        session.goArounds += 1;
-        session.state = 'airborne';
-        session.touchdown = null;
-        session.touchdownAt = null;
-        session.rollFt = 0;
-        session.bounces = 0;
-        session._offGroundT = null;
-        session._offGroundMaxAgl = 0;
-        session._prevOnGround = false;
-        session._lastAirborneVsFpm = sample.vsFpm;
+      const airS = sample.simTime - landing.airSinceSim;
+      if (airS >= GO_AROUND_AIR_S || landing.airMaxAgl > BOUNCE_MAX_AGL_FT) {
+        this._goAround(session, sample);
         return;
       }
       session._prevOnGround = false;
       return;
     }
 
-    if (session._prevOnGround === false && session._offGroundT !== null) {
-      const offMs = sample.t - session._offGroundT;
-      if (offMs <= BOUNCE_MAX_MS && session._offGroundMaxAgl <= BOUNCE_MAX_AGL_FT) {
-        session.bounces += 1;
+    if (session._prevOnGround === false && landing.airSinceSim !== null) {
+      const airS = sample.simTime - landing.airSinceSim;
+      landing.airSinceSim = null;
+      landing.airMaxAgl = 0;
+      if (
+        airS >= BOUNCE_MIN_AIR_S &&
+        sample.simTime - landing.firstSimT <= BOUNCE_WINDOW_S &&
+        landing.contacts.length < MAX_CONTACTS
+      ) {
+        this._closeGWindow(session);
+        this._beginContact(session, sample, airS, landing.end);
+        session.bounces = Math.max(0, landing.contacts.length - 1);
       }
-      session._offGroundT = null;
-      session._offGroundMaxAgl = 0;
     }
     session._prevOnGround = true;
 
+    if (!landing.gWindowOpen) {
+      const fullStopKt = Math.min(FULL_STOP_KT, Math.max(5, landing.firstGs / 2));
+      if (sample.gsKt < fullStopKt) {
+        this._finish(session, sample);
+        return;
+      }
+    }
     const elapsedMs = sample.t - session.touchdown.t;
-    if (sample.gsKt <= TAXI_SPEED_KT || elapsedMs >= ROLLOUT_MAX_MS) {
+    if (elapsedMs >= ROLLOUT_MAX_MS) {
+      this._closeGWindow(session);
       this._finish(session, sample);
     }
+  }
+
+  _goAround(session, sample) {
+    this._closeGWindow(session);
+    session.goArounds += 1;
+    session.state = 'airborne';
+    session.touchdown = null;
+    session.touchdownAt = null;
+    session.rollFt = 0;
+    session.bounces = 0;
+    session._landing = null;
+    session._landingArmed = false;
+    session._airborneSimT = null;
+    session._airborneAglReached = false;
+    session._prevOnGround = false;
+    session._lastAirborneVsFpm = sample.vsFpm;
   }
 
   _step(session, sample, bucket) {
@@ -641,7 +902,7 @@ export class FlightTracker {
       const dtSeconds = (sample.t - previousT) / 1000;
       const distanceNm = haversineNm(session._lastLat, session._lastLon, sample.lat, sample.lon);
       const impliedKt = distanceNm / (dtSeconds / 3600);
-      if (distanceNm > JUMP_FAIL_NM || (distanceNm > 0.05 && impliedKt > JUMP_SPEED_KT)) {
+      if (distanceNm > JUMP_FAIL_NM || (distanceNm > 0.05 && impliedKt > JUMP_SPEED_KT * sample.simRate)) {
         session.jumpCount += 1;
         if (distanceNm > JUMP_FAIL_NM || session.jumpCount >= MAX_JUMPS) {
           this._fail(
@@ -689,28 +950,56 @@ export class FlightTracker {
       return;
     }
 
-    const rollFt = session.rollFt;
+    if (session._landing?.gWindowOpen) this._closeGWindow(session);
+    const landing = session._landing;
+    const contacts = landing?.contacts ?? [];
+    let worstContact = null;
+    for (const contact of contacts) {
+      if (!worstContact || contact.rateFpm > worstContact.rateFpm) worstContact = contact;
+    }
+    const worstRate = worstContact ? worstContact.rateFpm : touchdown.fpm;
+    const rollFt = landing && contacts.length
+      ? distanceFt(landing.firstLat, landing.firstLon, sample.lat, sample.lon)
+      : session.rollFt;
+    const bounces = contacts.length > 0 ? contacts.length - 1 : session.bounces;
     const metrics = {
-      fpm: Math.round(clamp(touchdown.fpm, 1, 3000)),
+      fpm: Math.round(clamp(worstRate, 1, 3000)),
       speed: Math.round(clamp(touchdown.speed, 60, 220) * 10) / 10,
       centerlineFt: Math.round(clamp(touchdown.centerlineFt, 0, 200) * 10) / 10,
       rollFt: Math.round(clamp(rollFt, 500, 12000)),
       touchdownZoneFt: Math.round(clamp(touchdown.tdzFt, 0, 10000)),
-      bounces: Math.round(clamp(session.bounces, 0, 5)),
+      bounces: Math.round(clamp(bounces, 0, 5)),
     };
+    const landingData = contacts.length > 0
+      ? {
+          peakG: roundTo(Math.max(...contacts.map((contact) => contact.g)), 2),
+          rateSource: worstContact?.rateSource ?? contacts[0].rateSource,
+          contacts: contacts.map((contact) => ({
+            tS: roundTo(contact._simT - landing.firstSimT, 2),
+            airBeforeS: contact.airBeforeS,
+            rateFpm: Math.round(contact.rateFpm),
+            rateSource: contact.rateSource,
+            g: roundTo(contact.g, 2),
+            accelYFps2: roundTo(contact.accelYFps2, 1),
+            pitchDeg: roundTo(contact.pitchDeg, 1),
+            bankDeg: roundTo(contact.bankDeg, 1),
+            crabDeg: roundTo(contact.crabDeg, 1),
+            iasKt: Math.round(contact.iasKt),
+            gsKt: Math.round(contact.gsKt),
+            headwindKt: Math.round(contact.headwindKt),
+            crosswindKt: Math.round(contact.crosswindKt),
+            pastThresholdFt: contact.pastThresholdFt === null ? null : Math.round(contact.pastThresholdFt),
+            centrelineOffsetFt: contact.centrelineOffsetFt === null ? null : Math.round(contact.centrelineOffsetFt),
+          })),
+        }
+      : null;
 
     session.rolloutAt = iso(sample.t);
     session.completedAt = iso(sample.t);
     session.metrics = metrics;
-    let wind = null;
-    if (sample.windDirection !== null && sample.windSpeedKt !== null && sample.windDirection !== undefined && sample.windSpeedKt !== undefined) {
-      const direction = ((sample.windDirection % 360) + 360) % 360;
-      wind = {
-        direction: Math.round(direction) % 360,
-        speedKt: Math.round(Math.max(0, sample.windSpeedKt) * 10) / 10,
-        gustKt: null,
-      };
-    }
+    session.bounces = metrics.bounces;
+    // Wind is signed at the touchdown contact, not at the end of rollout.
+    let wind = touchdown.wind && typeof touchdown.wind === 'object' ? { ...touchdown.wind } : null;
     const rawApproach = session._approach;
     const approach = rawApproach.seen
       ? {
@@ -751,6 +1040,7 @@ export class FlightTracker {
       ...(wind ? { wind } : {}),
       realism,
       runway: touchdown.runway,
+      ...(landingData ? { landingData } : {}),
       pathNm: Math.round(pathNm * 10) / 10,
       directNm: Math.round(directNm * 10) / 10,
       flightMinutes: Math.round(((touchdown.t - session.takeoffT) / 60000) * 10) / 10,

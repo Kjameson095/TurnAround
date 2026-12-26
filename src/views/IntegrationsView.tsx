@@ -619,10 +619,10 @@ export function IntegrationsView({
           </div>
         )}
         <ul className="int-feature-list">
-          <li><CheckCircle size={14} /> Reads position, speed, vertical speed and ground contact directly from MSFS over SimConnect</li>
+          <li><CheckCircle size={14} /> Reads every simulator frame over SimConnect, including G-load, pitch, track and ground contact</li>
           <li><CheckCircle size={14} /> Verifies takeoff at the departure airport, touchdown on a destination runway, tracked distance and position jumps</li>
-          <li><CheckCircle size={14} /> Measures touchdown rate, landing speed, centerline offset, rollout and touchdown zone, then files the PIREP automatically</li>
-          <li><CheckCircle size={14} /> Manual PIREP entry unlocks only while MSFS is not connected and is marked unverified</li>
+          <li><CheckCircle size={14} /> Measures every landing contact, scores the worst touchdown rate and files the PIREP automatically</li>
+          <li><CheckCircle size={14} /> Requires MSFS telemetry for every PIREP; manual landing reports are not accepted</li>
         </ul>
       </section>
 

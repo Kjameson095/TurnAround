@@ -85,6 +85,11 @@ export function landingAverage(pilot: Pilot): number {
   return pilot.landingSum / pilot.landingCount;
 }
 
+/** Flight hours that count for career progress. Free-flight hours are in pilot.hours only. */
+export function careerHours(pilot: Pilot): number {
+  return Math.max(0, pilot.hours - Math.max(0, pilot.freeHours ?? 0));
+}
+
 export interface RequirementStatus {
   key: string;
   label: string;
@@ -102,15 +107,16 @@ export function getRankRequirements(pilot: Pilot, targetRankIndex: number): Requ
   const hasLanding = pilot.landingCount > 0;
   const ratingCount = pilot.ratingIds.length;
 
+  const hours = careerHours(pilot);
   const reqs: RequirementStatus[] = [
     {
       key: 'hours',
-      label: 'Flight hours',
-      met: pilot.hours >= rank.minHours,
-      current: pilot.hours,
+      label: 'Career flight hours',
+      met: hours >= rank.minHours,
+      current: hours,
       target: rank.minHours,
-      ratio: rank.minHours === 0 ? 1 : Math.min(1, pilot.hours / rank.minHours),
-      detail: `${pilot.hours.toFixed(1)} / ${rank.minHours} h`,
+      ratio: rank.minHours === 0 ? 1 : Math.min(1, hours / rank.minHours),
+      detail: `${hours.toFixed(1)} / ${rank.minHours} h`,
     },
     {
       key: 'flights',
@@ -241,8 +247,8 @@ function lateralRegionalEligible(
 // ───────────────────────────── Bases, seniority and performance ─────────────────────────────
 
 // Popular bases need more company seniority. Seniority grows with time on property,
-// flight hours and rank. These points are company-specific and reset when a pilot
-// signs with a new airline.
+// career flight hours and rank. Free-flight hours do not count. These points are
+// company-specific and reset when a pilot signs with a new airline.
 export const BASE_HIGH_SENIORITY = 18;
 export const BASE_MEDIUM_SENIORITY = 10;
 
@@ -279,7 +285,7 @@ export function baseSeniorityRequirement(airline: Airline, baseIata: string): nu
 export function seniorityPoints(pilot: Pilot, nowMs = Date.now()): number {
   const startMs = Date.parse(pilot.hiredAt ?? pilot.createdAt ?? '');
   const months = Number.isFinite(startMs) ? Math.max(0, (nowMs - startMs) / (30.4375 * 86400000)) : 0;
-  return Math.max(0, Math.floor(months + Math.max(0, pilot.hours) / 100 + Math.max(0, pilot.rankIndex) * 2));
+  return Math.max(0, Math.floor(months + careerHours(pilot) / 100 + Math.max(0, pilot.rankIndex) * 2));
 }
 
 export interface BaseAward {
@@ -392,7 +398,7 @@ export function pilotPerformance(pilot: Pilot): PilotPerformance {
   const avg = landingAverage(pilot);
   const landingScore = pilot.landingCount > 0 ? avg : 50;
   const ratingScore = Math.min(100, 25 + Math.max(0, pilot.ratingIds.length - 1) * 35 + (pilot.ratingIds.length > 0 ? 10 : 0));
-  const hoursScore = Math.min(100, (Math.max(0, pilot.hours) / 200) * 100);
+  const hoursScore = Math.min(100, (Math.max(0, careerHours(pilot)) / 200) * 100);
   const rankScore = Math.min(100, 20 + Math.max(0, pilot.rankIndex) * 20);
   const score = Math.round(0.55 * landingScore + 0.25 * ratingScore + 0.12 * hoursScore + 0.08 * rankScore);
   if (score >= 82) {
@@ -585,8 +591,8 @@ export function buildOffer(pilot: Pilot, airline: Airline, performance: PilotPer
       },
       {
         label: `${thresholds.hours}+ flight hours`,
-        met: pilot.hours >= thresholds.hours,
-        detail: `${pilot.hours.toFixed(1)} / ${thresholds.hours} h · ${partnerFastTrack ? 'partner' : performance.label} fast-track path`,
+        met: careerHours(pilot) >= thresholds.hours,
+        detail: `${careerHours(pilot).toFixed(1)} / ${thresholds.hours} h · ${partnerFastTrack ? 'partner' : performance.label} fast-track path`,
       },
       {
         label: `Two type ratings`,
@@ -1017,6 +1023,50 @@ export function startFlight(state: CareerState, routeId: string, intel: FlightIn
   return next;
 }
 
+/** Start a free flight. It skips airline, rating, currency and duty rules, and never touches the roster or a reservation. */
+export function startFreeFlight(state: CareerState, routeId: string): CareerState {
+  if (state.activeFlight) throw new Error('Finish or abort your active sector before starting another.');
+  const route = getRoute(routeId);
+  if (!route) throw new Error('That route is no longer in the schedule.');
+  const airline = getAirline(route.airlineId);
+  const aircraft = AIRCRAFT[route.aircraftCode];
+  if (!airline || !aircraft) throw new Error('That route is incomplete.');
+  const nowIso = new Date().toISOString();
+  const flightId = uid('flt');
+  const next = structuredClone(state);
+  next.activeFlight = {
+    id: flightId,
+    routeId: route.id,
+    flightNo: route.flightNo,
+    callsign: route.callsign,
+    airlineId: route.airlineId,
+    origin: route.origin,
+    destination: route.destination,
+    alternateIata: getAlternateIata(route.destination),
+    aircraftCode: route.aircraftCode,
+    cargo: route.cargo,
+    distanceNm: route.distanceNm,
+    blockMinutes: route.blockMinutes,
+    cruiseAltFt: route.cruiseAltFt,
+    startedAt: nowIso,
+    weatherSource: null,
+    conditions: null,
+    simbriefUsed: false,
+    simbriefPlan: null,
+    tailNumber: tailNumberFor(airline.country, flightId),
+    arrivalWind: null,
+    flightCategory: null,
+    payloadFactor: null,
+    delayMinutes: 0,
+    delayReason: null,
+    diversion: null,
+    plannedDate: null,
+    plannedDepartureLocal: null,
+    freeFlight: true,
+  };
+  return next;
+}
+
 export function divertFlight(state: CareerState): CareerState {
   if (!state.activeFlight) throw new Error('There is no active flight to divert.');
   if (state.activeFlight.diversion) throw new Error('This sector is already diverting.');
@@ -1127,6 +1177,9 @@ export function completeFlight(
   const airline = getAirline(active.airlineId);
   const aircraft = AIRCRAFT[active.aircraftCode];
   if (!route || !airline || !aircraft) throw new Error('The active flight data is incomplete.');
+  if (!telemetry) {
+    throw new Error('Career sectors and free flights need verified MSFS telemetry. Manual PIREPs are not accepted.');
+  }
   if (telemetry) {
     if (telemetry.verified !== true || telemetry.source !== 'simconnect') {
       throw new Error('Only verified MSFS telemetry can be attached to a PIREP.');
@@ -1181,6 +1234,7 @@ export function completeFlight(
   }
 
   const verified = telemetry !== null;
+  const isFree = active.freeFlight === true;
   const next = structuredClone(state);
   const rankBefore = getRank(next.pilot.rankIndex);
   const now = new Date().toISOString();
@@ -1189,8 +1243,7 @@ export function completeFlight(
   cleanMetrics.vref = expectedVref;
 
   const telemetryRunway = telemetry?.runway ?? null;
-  // Verified flights use the wind signed in the telemetry receipt. The briefing wind is
-  // only used for manual PIREPs, where it cannot be trusted by the server.
+  // Verified flights use the wind signed in the telemetry receipt.
   const wind: LandingWind | null = telemetry ? (telemetry.wind ?? null) : (active.arrivalWind ?? null);
   const hasContext = Boolean(telemetryRunway || wind || active.flightCategory);
   const components = crosswindComponents(wind?.direction ?? null, wind?.speedKt ?? null, telemetryRunway?.heading ?? null);
@@ -1207,8 +1260,11 @@ export function completeFlight(
     : null;
   const approach = telemetry?.approach ?? null;
   const landing = gradeLanding(cleanMetrics, aircraft, landingContext, approach);
-  let basePay = computePay(route, airline, aircraft, rankBefore, landing.overall, pathwayPayMultiplier(next.pilot));
-  const diversion = active.diversion ?? null;
+  const freePay: PayBreakdown = { basePay: 0, landingBonusRate: 0, landingBonus: 0, reviewFee: 0, total: 0 };
+  let basePay = isFree
+    ? freePay
+    : computePay(route, airline, aircraft, rankBefore, landing.overall, pathwayPayMultiplier(next.pilot));
+  const diversion = isFree ? null : active.diversion ?? null;
   if (diversion) {
     basePay = {
       ...basePay,
@@ -1217,20 +1273,23 @@ export function completeFlight(
     };
     basePay.total = basePay.basePay + basePay.landingBonus - basePay.reviewFee;
   }
-  // Unverified manual PIREPs are a fallback only: base sector pay, no landing bonus,
-  // capped XP, and the landing does not count toward the pilot's landing average.
-  const pay: PayBreakdown = verified
-    ? basePay
-    : {
-        ...basePay,
-        landingBonusRate: 0,
-        landingBonus: 0,
-        total: basePay.basePay - basePay.reviewFee,
-      };
-  const xpEarned = verified ? computeXp(route, landing.overall) : computeXp(route, 70);
-  const perDiem = perDiemFor(route, airline, aircraft);
-  const payloadFactor = typeof active.payloadFactor === 'number' ? active.payloadFactor : null;
-  const payloadBonus = payloadBonusFor(pay.basePay, payloadFactor);
+  // Legacy unverified PIREPs from older saves keep base sector pay only, no landing
+  // bonus, capped XP, and do not count toward the pilot's landing average. New career
+  // flights need verified telemetry. Free flights record hours and the logbook only.
+  const pay: PayBreakdown = isFree
+    ? freePay
+    : verified
+      ? basePay
+      : {
+          ...basePay,
+          landingBonusRate: 0,
+          landingBonus: 0,
+          total: basePay.basePay - basePay.reviewFee,
+        };
+  const xpEarned = isFree ? 0 : verified ? computeXp(route, landing.overall) : computeXp(route, 70);
+  const perDiem = isFree ? 0 : perDiemFor(route, airline, aircraft);
+  const payloadFactor = isFree ? null : typeof active.payloadFactor === 'number' ? active.payloadFactor : null;
+  const payloadBonus = isFree ? 0 : payloadBonusFor(pay.basePay, payloadFactor);
   const comfort = computeComfort(cleanMetrics, aircraft, approach);
   const flightTimes = telemetry
     ? {
@@ -1246,12 +1305,17 @@ export function completeFlight(
   const approachType = ['MVFR', 'IFR', 'LIFR'].includes(category) ? 'Instrument' : 'Visual';
 
   next.pilot.hours = Math.round((next.pilot.hours + hoursFlown) * 100) / 100;
-  next.pilot.flights += 1;
-  if (verified) {
-    next.pilot.landingSum += landing.overall;
-    next.pilot.landingCount += 1;
+  if (isFree) {
+    // Free flights add total time only. Airline seniority, rank, offers, landing average and XP stay unchanged.
+    next.pilot.freeHours = Math.round(((next.pilot.freeHours ?? 0) + hoursFlown) * 100) / 100;
+  } else {
+    next.pilot.flights += 1;
+    if (verified) {
+      next.pilot.landingSum += landing.overall;
+      next.pilot.landingCount += 1;
+    }
+    next.pilot.xp += xpEarned;
   }
-  next.pilot.xp += xpEarned;
 
   const log: FlightLog = {
     id: telemetry ? telemetry.logId : uid('log'),
@@ -1272,6 +1336,7 @@ export function completeFlight(
     landing,
     pay,
     xpEarned,
+    ...(isFree ? { freeFlight: true } : {}),
     remarks: remarks.trim().slice(0, 400),
     weatherSource: active.weatherSource,
     conditions: active.conditions,
@@ -1280,8 +1345,7 @@ export function completeFlight(
     telemetry: telemetry ? structuredClone(telemetry) : null,
     ...(verified ? {} : { unverified: true }),
     tailNumber: active.tailNumber ?? tailNumberFor(airline.country, telemetry ? telemetry.logId : active.id),
-    perDiem,
-    payloadBonus,
+    ...(isFree ? {} : { perDiem, payloadBonus }),
     ...(payloadFactor !== null ? { payloadFactor } : {}),
     ...(landingContext ? { landingContext } : {}),
     comfort,
@@ -1294,19 +1358,21 @@ export function completeFlight(
   };
 
   next.log.unshift(log);
-  addLedger(
-    next,
-    'flight',
-    `${active.flightNo} · ${active.origin} → ${active.destination} · Sector pay`,
-    pay.basePay + pay.landingBonus + perDiem + payloadBonus,
-    now,
-  );
-  if (pay.reviewFee > 0) {
-    addLedger(next, 'fee', `Landing review — ${active.flightNo} (unsatisfactory arrival)`, -pay.reviewFee, now);
+  if (!isFree) {
+    addLedger(
+      next,
+      'flight',
+      `${active.flightNo} · ${active.origin} → ${active.destination} · Sector pay`,
+      pay.basePay + pay.landingBonus + perDiem + payloadBonus,
+      now,
+    );
+    if (pay.reviewFee > 0) {
+      addLedger(next, 'fee', `Landing review — ${active.flightNo} (unsatisfactory arrival)`, -pay.reviewFee, now);
+    }
   }
   next.activeFlight = null;
 
-  const promoted = applyPromotions(next);
+  const promoted = isFree ? { state: next, promotions: [] as Rank[] } : applyPromotions(next);
   const finalLog = promoted.state.log[0] ?? log;
   return { state: promoted.state, log: finalLog, landing, pay, promotions: promoted.promotions };
 }

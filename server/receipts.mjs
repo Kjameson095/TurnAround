@@ -159,6 +159,70 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
     };
   }
 
+  let landingData = null;
+  if (telemetry.landingData !== undefined && telemetry.landingData !== null) {
+    const raw = telemetry.landingData;
+    if (
+      typeof raw !== 'object' ||
+      Array.isArray(raw) ||
+      !isFiniteNumber(raw.peakG) ||
+      raw.peakG < 0 ||
+      raw.peakG > 20 ||
+      (raw.rateSource !== 'touchdown' && raw.rateSource !== 'vs') ||
+      !Array.isArray(raw.contacts) ||
+      raw.contacts.length < 1 ||
+      raw.contacts.length > 8
+    ) {
+      throw new Error('Telemetry verification landingData is invalid.');
+    }
+    const contacts = raw.contacts.map((contact) => {
+      if (!contact || typeof contact !== 'object' || Array.isArray(contact)) {
+        throw new Error('Telemetry verification landing contact is invalid.');
+      }
+      const finiteOrNull = (value) => value === null || isFiniteNumber(value);
+      const bounded = (value, min, max) => isFiniteNumber(value) && value >= min && value <= max;
+      if (
+        !bounded(contact.tS, 0, 60) ||
+        !(contact.airBeforeS === null || bounded(contact.airBeforeS, 0, 60)) ||
+        !bounded(contact.rateFpm, 0, 6000) ||
+        (contact.rateSource !== 'touchdown' && contact.rateSource !== 'vs') ||
+        !bounded(contact.g, 0, 20) ||
+        !bounded(contact.accelYFps2, -1000, 1000) ||
+        !bounded(contact.pitchDeg, -90, 90) ||
+        !bounded(contact.bankDeg, -180, 180) ||
+        !bounded(contact.crabDeg, -180, 180) ||
+        !bounded(contact.iasKt, 0, 500) ||
+        !bounded(contact.gsKt, 0, 700) ||
+        !bounded(contact.headwindKt, -200, 200) ||
+        !bounded(contact.crosswindKt, -200, 200) ||
+        !finiteOrNull(contact.pastThresholdFt) ||
+        !finiteOrNull(contact.centrelineOffsetFt) ||
+        (contact.pastThresholdFt !== null && Math.abs(contact.pastThresholdFt) > 100000) ||
+        (contact.centrelineOffsetFt !== null && Math.abs(contact.centrelineOffsetFt) > 1000)
+      ) {
+        throw new Error('Telemetry verification landing contact is invalid.');
+      }
+      return {
+        tS: contact.tS,
+        airBeforeS: contact.airBeforeS,
+        rateFpm: contact.rateFpm,
+        rateSource: contact.rateSource,
+        g: contact.g,
+        accelYFps2: contact.accelYFps2,
+        pitchDeg: contact.pitchDeg,
+        bankDeg: contact.bankDeg,
+        crabDeg: contact.crabDeg,
+        iasKt: contact.iasKt,
+        gsKt: contact.gsKt,
+        headwindKt: contact.headwindKt,
+        crosswindKt: contact.crosswindKt,
+        pastThresholdFt: contact.pastThresholdFt,
+        centrelineOffsetFt: contact.centrelineOffsetFt,
+      };
+    });
+    landingData = { peakG: raw.peakG, rateSource: raw.rateSource, contacts };
+  }
+
   let joinedInFlight = false;
   if (telemetry.joinedInFlight !== undefined && telemetry.joinedInFlight !== null) {
     if (typeof telemetry.joinedInFlight !== 'boolean') {
@@ -212,6 +276,7 @@ export function canonicalReceiptPayload(telemetry, { legacy = false } = {}) {
       ...(approach ? { approach } : {}),
       ...(wind ? { wind } : {}),
       ...(realism ? { realism } : {}),
+      ...(landingData ? { landingData } : {}),
       pathNm: telemetry.pathNm,
       directNm: telemetry.directNm,
       flightMinutes: telemetry.flightMinutes,

@@ -6,6 +6,7 @@ export type WeatherSourceId = 'auto' | 'sayintentions' | 'beyondatc' | 'vatsim' 
 export type ViewId =
   | 'overview'
   | 'flights'
+  | 'freeflight'
   | 'career'
   | 'training'
   | 'logbook'
@@ -141,7 +142,11 @@ export interface Pilot {
   employerId: string | null;
   baseIata: string;
   rankIndex: number;
+  /** Total flight time, including free flights. */
   hours: number;
+  /** The part of hours from free flights. It does not count for seniority, rank or offers. */
+  freeHours?: number;
+  /** Career sectors only. Free flights are in the logbook and freeHours, not here. */
   flights: number;
   priorHours: number;
   priorFlights: number;
@@ -353,6 +358,8 @@ export interface FlightLog {
   plannedDate?: string | null;
   plannedDepartureLocal?: string | null;
   realism?: RealismSummary;
+  /** True for a free flight. It counts for total hours and logbook only. */
+  freeFlight?: boolean;
 }
 
 export interface ActiveFlight {
@@ -383,6 +390,7 @@ export interface ActiveFlight {
   diversion?: Diversion | null;
   plannedDate?: string | null;
   plannedDepartureLocal?: string | null;
+  freeFlight?: boolean;
 }
 
 export type BaseDemandLevel = 'high' | 'medium' | 'low';
@@ -635,12 +643,38 @@ export interface TelemetryMetrics {
   bounces: number;
 }
 
+export interface LandingContactData {
+  tS: number;
+  airBeforeS: number | null;
+  rateFpm: number;
+  rateSource: 'touchdown' | 'vs';
+  g: number;
+  accelYFps2: number;
+  pitchDeg: number;
+  bankDeg: number;
+  crabDeg: number;
+  iasKt: number;
+  gsKt: number;
+  headwindKt: number;
+  crosswindKt: number;
+  pastThresholdFt: number | null;
+  centrelineOffsetFt: number | null;
+}
+
+export interface LandingData {
+  peakG: number;
+  rateSource: 'touchdown' | 'vs';
+  contacts: LandingContactData[];
+}
+
 export interface TelemetryVerification {
   verified: true;
   source: 'simconnect';
   approach?: ApproachData;
   wind?: LandingWind;
   realism?: RealismSummary;
+  /** Frame-accurate contact records signed in newer receipts (absent on legacy receipts). */
+  landingData?: LandingData;
   sessionId: string;
   flightId: string;
   logId: string;

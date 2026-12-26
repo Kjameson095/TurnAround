@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Menu,
   Navigation,
+  Plane,
   PlaneTakeoff,
   Plug,
   Wallet,
@@ -25,7 +26,6 @@ import type {
   LandingMetrics,
   SimBriefPlan,
   TelemetryStatus,
-  TelemetryVerification,
   ViewId,
 } from './types';
 import { getAirport } from './data/airports';
@@ -42,7 +42,6 @@ import {
   completeFlight,
   createCareer,
   createDemoCareer,
-  divertFlight,
   getRank,
   prepareCareerForStorage,
   roleTitleFor,
@@ -78,6 +77,7 @@ import { AirlineMark, BrandMark } from './components/ui';
 import { Onboarding } from './views/Onboarding';
 import { Overview } from './views/Overview';
 import { FlightBoard } from './views/FlightBoard';
+import { FreeFlightView } from './views/FreeFlightView';
 import { ActiveFlightView } from './views/ActiveFlightView';
 import { CareerView } from './views/CareerView';
 import { TrainingView } from './views/TrainingView';
@@ -107,6 +107,7 @@ interface SimBriefUiState {
 const VIEW_TITLES: Record<ViewId, string> = {
   overview: 'Overview',
   flights: 'Flight board',
+  freeflight: 'Free flight',
   active: 'Active sector',
   career: 'Airline office',
   training: 'Academy',
@@ -375,11 +376,6 @@ export default function App() {
         const aircraft = AIRCRAFT[current.activeFlight.aircraftCode];
         const metrics: LandingMetrics = { ...trackedMetrics, vref: aircraft.vref };
         const completed = completeFlight(current, metrics, '', claimed.verification);
-        try {
-          window.sessionStorage.removeItem(`turnaround.pirepDraft.${active.startedAt}`);
-        } catch {
-          // Ignore storage errors.
-        }
         setCareer(completed.state);
         setResult(completed);
         setTelemetry(claimed.status);
@@ -607,8 +603,12 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
       const active = nextState.activeFlight;
       if (active) {
-        const planned = active.plannedDepartureLocal ? ` Planned departure ${active.plannedDepartureLocal} local.` : '';
-        toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}.${planned} Telemetry tracks the flight and files the PIREP after landing.`, 'success');
+        if (active.freeFlight) {
+          toast(`Free flight started: ${active.flightNo} ${active.origin} → ${active.destination}. It counts toward total flight time and the logbook only.`, 'success');
+        } else {
+          const planned = active.plannedDepartureLocal ? ` Planned departure ${active.plannedDepartureLocal} local.` : '';
+          toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}.${planned} Telemetry tracks the flight and files the PIREP after landing.`, 'success');
+        }
       }
     },
     [toast],
@@ -648,39 +648,6 @@ export default function App() {
     }
   }, [handleStartFlight, simbrief.plan, toast]);
 
-  const handleCompleteFlight = useCallback(
-    (metrics: LandingMetrics, remarks: string, verification?: TelemetryVerification | null): CompleteFlightResult => {
-      if (!career) throw new Error('There is no career loaded.');
-      const completed = completeFlight(career, metrics, remarks, verification ?? null);
-      setCareer(completed.state);
-      setResult(completed);
-      if (!verification) {
-        // Manual filing ends the sector; clear the server-side tracking session too.
-        void cancelTelemetry()
-          .then((status) => setTelemetry(status))
-          .catch(() => undefined);
-      }
-      return completed;
-    },
-    [career],
-  );
-
-  const handleDivertFlight = useCallback(() => {
-    if (!career) return;
-    try {
-      const next = divertFlight(career);
-      setCareer(next);
-      setResult(null);
-      void cancelTelemetry()
-        .then((status) => setTelemetry(status))
-        .catch(() => undefined);
-      const alt = next.activeFlight?.destination ?? 'alternate';
-      toast(`Diverting to ${alt}. File a manual PIREP after landing; diversion pay is 80% of sector pay.`, 'info');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not divert this sector.', 'error');
-    }
-  }, [career, toast]);
-
   const handleRestartTelemetry = useCallback(async () => {
     if (!career?.activeFlight) return;
     const active = career.activeFlight;
@@ -704,18 +671,19 @@ export default function App() {
 
   const handleAbortFlight = useCallback(() => {
     if (!career) return;
+    const wasFree = career.activeFlight?.freeFlight === true;
     setCareer(abortFlight(career));
     setResult(null);
-    setView('flights');
+    setView(wasFree ? 'freeflight' : 'flights');
     setMobileOpen(false);
     void cancelTelemetry()
       .then((status) => setTelemetry(status))
       .catch(() => undefined);
-    toast('Sector aborted. No pay, hours or logbook entry were recorded.', 'info');
+    toast(wasFree ? 'Free flight aborted. No hours or logbook entry were recorded.' : 'Sector aborted. No pay, hours or logbook entry were recorded.', 'info');
   }, [career, toast]);
 
   const handleFinishDebrief = useCallback(
-    (nextView: 'overview' | 'logbook' | 'flights') => {
+    (nextView: 'overview' | 'logbook' | 'flights' | 'freeflight') => {
       setResult(null);
       setPendingRouteId(null);
       setView(nextView);
@@ -817,6 +785,7 @@ export default function App() {
   const flightOps: { id: ViewId; label: string; icon: LucideIcon; live?: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'flights', label: 'Flight board', icon: PlaneTakeoff },
+    { id: 'freeflight', label: 'Free flight', icon: Plane },
   ];
   if (activeFlight) {
     flightOps.push({ id: 'active', label: 'Active sector', icon: Navigation, live: true });
@@ -1039,14 +1008,19 @@ export default function App() {
               onRefreshSimbrief={refreshSimbrief}
             />
           )}
+          {effectiveView === 'freeflight' && (
+            <FreeFlightView
+              career={career}
+              onStartFlight={handleStartFlight}
+              onNavigate={navigate}
+            />
+          )}
           {effectiveView === 'active' && (career.activeFlight || result) && (
             <ActiveFlightView
               career={career}
               simbrief={simbrief}
               result={result}
               telemetry={telemetry}
-              onCompleteFlight={handleCompleteFlight}
-              onDivertFlight={handleDivertFlight}
               onRestartTelemetry={handleRestartTelemetry}
               onAbortFlight={handleAbortFlight}
               onFinishDebrief={handleFinishDebrief}

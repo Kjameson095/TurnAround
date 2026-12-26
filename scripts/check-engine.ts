@@ -1,4 +1,4 @@
-import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds } from '../src/lib/career';
+import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, startFreeFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds } from '../src/lib/career';
 import { ALL_ROUTES, AIRLINE_ROUTES, getRoute } from '../src/data/networks';
 import { AIRLINES, airlineRatingIds, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS } from '../src/data/fleet';
@@ -359,18 +359,14 @@ const flyable = routes.find(r => s.pilot.ratingIds.includes(AIRCRAFT[r.aircraftC
 console.log('route', flyable.flightNo, flyable.origin, flyable.destination, flyable.aircraftCode, flyable.distanceNm, flyable.blockMinutes, flyable.cruiseAltFt);
 s = startFlight(s, flyable.id, { weatherSource: 'VATSIM' });
 const ac = AIRCRAFT[flyable.aircraftCode];
-const res = completeFlight(s, sampleLandingMetrics(ac), 'Test landing');
-s = res.state;
-console.log('completed', res.landing.grade, res.landing.overall, 'base', res.pay.basePay, 'total', res.pay.total, 'xp', res.log.xpEarned, 'promotions', res.promotions.map(p=>p.name));
-if (res.log.unverified !== true) throw new Error('Manual PIREP was not marked unverified.');
-if (res.pay.landingBonus !== 0 || res.pay.total !== res.pay.basePay - res.pay.reviewFee) {
-  throw new Error('Unverified PIREP should not earn a landing bonus.');
+let manualCareerThrew = false;
+try {
+  completeFlight(s, sampleLandingMetrics(ac), 'Test landing');
+} catch (error) {
+  manualCareerThrew = /verified MSFS telemetry/i.test(error instanceof Error ? error.message : '');
 }
-if (res.state.pilot.landingCount !== 0) throw new Error('Unverified landing counted toward landing average.');
-serverRules.validateCareerEconomics(res.state, (message: string) => {
-  throw new Error(`Manual PIREP state failed server economics checks: ${message}`);
-});
-console.log('unverified PIREP', { unverified: res.log.unverified, landingBonus: res.pay.landingBonus, landingCount: res.state.pilot.landingCount });
+if (!manualCareerThrew) throw new Error('Manual career PIREP was not rejected.');
+console.log('manual career PIREP rejected', { flight: s.activeFlight?.flightNo, balance: s.pilot.balance, hours: s.pilot.hours });
 console.log('ledger vs balance', s.pilot.balance, s.ledger.reduce((a,e)=>a+e.amount,0), 'hours', s.pilot.hours, 'flights', s.pilot.flights, 'avg', landingAverage(s.pilot));
 
 // Regional flow
@@ -438,6 +434,40 @@ serverRules.validateCareerEconomics(verifiedResult.state, (message: string) => {
   throw new Error(`Verified PIREP state failed server economics checks: ${message}`);
 });
 console.log('telemetry PIREP', verifiedResult.log.telemetry.source, verifiedResult.log.telemetry.runway.ident, verifiedResult.log.landing.grade);
+
+// Free flights also require verified telemetry.
+const freeStart = startFreeFlight(verifiedResult.state, rr.id);
+let manualFreeThrew = false;
+try {
+  completeFlight(freeStart, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Free manual');
+} catch (error) {
+  manualFreeThrew = /verified MSFS telemetry/i.test(error instanceof Error ? error.message : '');
+}
+if (!manualFreeThrew) throw new Error('Manual free flight PIREP was not rejected.');
+const freeBefore = verifiedResult.state.pilot;
+const freeResult = completeFlight(freeStart, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), '', {
+  ...telemetry,
+  sessionId: 'test-session-free',
+  logId: 'log_test_free',
+  receipt: 'test-payload-free.test-signature',
+});
+if (freeResult.log.freeFlight !== true || freeResult.log.telemetry?.verified !== true) {
+  throw new Error('Verified free flight was not saved as a verified free flight.');
+}
+if (freeResult.log.pay.total !== 0 || freeResult.log.xpEarned !== 0) {
+  throw new Error('Verified free flight earned pay or XP.');
+}
+if (freeResult.state.pilot.landingCount !== freeBefore.landingCount) {
+  throw new Error('Free flight changed the landing average.');
+}
+if (!(freeResult.state.pilot.freeHours! > (freeBefore.freeHours ?? 0))) {
+  throw new Error('Verified free flight did not add free-flight hours.');
+}
+serverRules.validateCareerEconomics(freeResult.state, (message: string) => {
+  throw new Error(`Verified free flight state failed server economics checks: ${message}`);
+});
+console.log('manual free flight PIREP rejected and verified free flight accepted', { hours: freeResult.log.blockMinutes / 60 });
+
 let mismatchThrew = false;
 try {
   const tf2 = startFlight(r, rr.id);
@@ -591,14 +621,13 @@ console.log('telemetry verification checks passed');
   const alternate = diverted.activeFlight!.alternateIata;
   diverted = divertFlight(diverted);
   if (diverted.activeFlight!.destination !== alternate) throw new Error('Diversion did not change the destination to the alternate.');
-  const divRes = completeFlight(diverted, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Diverted for weather');
-  if (!divRes.log.diversion || divRes.log.destination !== alternate) throw new Error('Diversion was not stored on the PIREP.');
-  if (!divRes.log.unverified) throw new Error('Manual diversion should be unverified.');
-  const fullBase = computePay(rr, getAirline(rr.airlineId)!, AIRCRAFT[rr.aircraftCode], getRank(r.pilot.rankIndex), divRes.landing.overall).basePay;
-  if (divRes.pay.basePay >= fullBase) throw new Error('Diversion pay was not reduced.');
-  serverRules.validateCareerEconomics(divRes.state, (message: string) => {
-    throw new Error(`Diversion state failed server checks: ${message}`);
-  });
+  let manualDivertThrew = false;
+  try {
+    completeFlight(diverted, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Diverted for weather');
+  } catch (error) {
+    manualDivertThrew = /verified MSFS telemetry/i.test(error instanceof Error ? error.message : '');
+  }
+  if (!manualDivertThrew) throw new Error('Manual diversion PIREP was not rejected.');
 
   let salaried = claimMonthlySalary(verifiedResult.state);
   if (!salaried.ledger.some((entry) => entry.type === 'salary')) throw new Error('Salary claim did not add a ledger entry.');
@@ -625,7 +654,7 @@ console.log('telemetry verification checks passed');
   if (bid.roster?.lineId !== 'B' || new Date(`${bid.roster.weekStart}T00:00:00.000Z`).getUTCDay() !== 1) {
     throw new Error('Roster bid was not stored on a Monday week.');
   }
-  console.log('realism checks passed', { windPenalty: windy.windPenalty, stabilityPenalty: unstable.stabilityPenalty, comfort: rough.score, diversionBase: divRes.pay.basePay, recurrentCost: RECURRENT_COST });
+  console.log('realism checks passed', { windPenalty: windy.windPenalty, stabilityPenalty: unstable.stabilityPenalty, comfort: rough.score, divertedDestination: diverted.activeFlight!.destination, recurrentCost: RECURRENT_COST });
 }
 
 // Timetables, reservations, preferred departure time and logbook day/night totals.
@@ -688,7 +717,13 @@ console.log('telemetry verification checks passed');
     throw new Error('Chosen departure date and time were not saved on the active sector.');
   }
   if (plannedFlight.reservation !== null) throw new Error('A reservation should clear when its route starts.');
-  const plannedResult = completeFlight(plannedFlight, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Afternoon planned flight');
+  const plannedResult = completeFlight(plannedFlight, sampleLandingMetrics(AIRCRAFT[rr.aircraftCode]), 'Afternoon planned flight', {
+    ...telemetry,
+    sessionId: 'test-session-planned',
+    flightId: plannedFlight.activeFlight!.id,
+    logId: 'log_test_planned',
+    receipt: 'planned-payload.planned-signature',
+  });
   if (plannedResult.log.plannedDepartureLocal !== '09:15' || plannedResult.log.plannedDate !== '2026-12-23') {
     throw new Error('Chosen departure date and time were not saved on the PIREP.');
   }

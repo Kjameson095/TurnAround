@@ -1172,6 +1172,34 @@ button.stat-card:hover {
   margin-top: 12px;
 }
 
+/* Free flight board */
+.freeflight-notice {
+  margin-bottom: 16px;
+}
+.freeflight-notice__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 20px;
+  margin-top: 12px;
+}
+.freeflight-notice__grid ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.freeflight-route:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+.freeflight-route:disabled:hover {
+  background: var(--card);
+  border-color: var(--line);
+  transform: none;
+}
+
 .briefing {
   position: sticky;
   top: 84px;

@@ -104,6 +104,9 @@ export function validateCareer(career, receipts) {
         fail('Active flight planned departure time is invalid.');
       }
     }
+    if (active.freeFlight !== undefined && typeof active.freeFlight !== 'boolean') {
+      fail('Active flight free flight flag is invalid.');
+    }
   }
   if (!receipts || typeof receipts.verify !== 'function') {
     throw new Error('Receipt verification is not configured.');
@@ -122,6 +125,9 @@ export function validateCareer(career, receipts) {
     }
     if (!isObject(log.metrics) || !METRIC_KEYS.every((key) => isFiniteNumber(log.metrics[key]))) {
       fail(`${label}: landing metrics are incomplete.`);
+    }
+    if (log.freeFlight !== undefined && typeof log.freeFlight !== 'boolean') {
+      fail(`${label}: free flight flag is invalid.`);
     }
 
     const telemetry = log.telemetry;

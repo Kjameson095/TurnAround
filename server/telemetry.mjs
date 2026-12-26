@@ -68,6 +68,17 @@ const SIM_VARIABLES = [
   ['ZULU MONTH OF YEAR', 'number', 'INT32'],
   ['ZULU DAY OF MONTH', 'number', 'INT32'],
   ['ZULU TIME', 'seconds', 'FLOAT64'],
+  // Frame-accurate landing measurements, like the Butter landing monitor.
+  ['PLANE PITCH DEGREES', 'degrees', 'FLOAT64'],
+  ['VELOCITY WORLD X', 'feet per second', 'FLOAT64'],
+  ['VELOCITY WORLD Z', 'feet per second', 'FLOAT64'],
+  ['ACCELERATION BODY Y', 'feet per second squared', 'FLOAT64'],
+  ['TOTAL WEIGHT', 'kilograms', 'FLOAT64'],
+  ['FLAPS HANDLE INDEX', 'number', 'FLOAT64'],
+  ['FLAPS NUM HANDLE POSITIONS', 'number', 'FLOAT64'],
+  ['IS SLEW ACTIVE', 'Bool', 'FLOAT64'],
+  ['SIMULATION RATE', 'number', 'FLOAT64'],
+  ['ABSOLUTE TIME', 'seconds', 'FLOAT64'],
   // Aircraft title, used to recognise payware and freeware add-ons.
   ['TITLE', null, 'STRING256'],
 ];
@@ -409,7 +420,7 @@ export class TelemetryManager {
         DATA_REQUEST_ID,
         DATA_DEFINITION_ID,
         SimConnectConstants.OBJECT_ID_USER,
-        SimConnectPeriod.SECOND,
+        SimConnectPeriod.SIM_FRAME,
       );
     } catch (error) {
       this.error = `Telemetry data request failed: ${errorMessage(error)}`;
@@ -477,7 +488,7 @@ export class TelemetryManager {
         DATA_REQUEST_ID,
         DATA_DEFINITION_ID,
         SimConnectConstants.OBJECT_ID_USER,
-        SimConnectPeriod.SECOND,
+        SimConnectPeriod.SIM_FRAME,
       );
     } catch (error) {
       try {
@@ -559,6 +570,16 @@ export class TelemetryManager {
         const zuluMonth = data.readInt32();
         const zuluDay = data.readInt32();
         const zuluSeconds = data.readFloat64();
+        const pitchRawDeg = data.readFloat64();
+        const velocityXFps = data.readFloat64();
+        const velocityZFps = data.readFloat64();
+        const accelYFps2 = data.readFloat64();
+        const weightKg = data.readFloat64();
+        const flapsIndex = data.readFloat64();
+        const flapsPositions = data.readFloat64();
+        const slewRaw = data.readFloat64();
+        const simRate = data.readFloat64();
+        const absoluteTime = data.readFloat64();
         // MSFS can return fewer than 256 bytes for TITLE. Read the bytes that
         // remain so a short title does not reject the whole aircraft sample.
         const simAircraftTitle = readAircraftTitle(data);
@@ -579,6 +600,16 @@ export class TelemetryManager {
           tdLonDeg: Number.isFinite(tdLonRad) ? radToDeg(tdLonRad) : null,
           tdHeading: Number.isFinite(tdHeading) ? tdHeading : null,
           bankDeg,
+          pitchDeg: Number.isFinite(pitchRawDeg) ? -pitchRawDeg : 0,
+          velocityXFps: Number.isFinite(velocityXFps) ? velocityXFps : 0,
+          velocityZFps: Number.isFinite(velocityZFps) ? velocityZFps : 0,
+          accelYFps2: Number.isFinite(accelYFps2) ? accelYFps2 : 0,
+          weightKg: Number.isFinite(weightKg) ? weightKg : null,
+          flapsIndex: Number.isFinite(flapsIndex) ? flapsIndex : null,
+          flapsPositions: Number.isFinite(flapsPositions) ? flapsPositions : null,
+          slew: Number.isFinite(slewRaw) ? slewRaw !== 0 : false,
+          simRate: Number.isFinite(simRate) && simRate > 0 ? simRate : 1,
+          simTime: Number.isFinite(absoluteTime) ? absoluteTime : null,
           gForce,
           flapsPercent,
           spoilersPercent,

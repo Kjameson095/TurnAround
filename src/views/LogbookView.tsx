@@ -101,6 +101,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         airline?.iata || airline?.icao || '',
         log.landing.grade,
         log.landing.label,
+        log.freeFlight ? 'free flight' : '',
         getAirport(log.origin)?.city,
         getAirport(log.destination)?.city,
       ]
@@ -191,9 +192,12 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         </div>
         <div className="logbook-stat card">
           <span className="logbook-stat__icon"><Clock size={18} /></span>
-          <span className="logbook-stat__label">Career hours</span>
+          <span className="logbook-stat__label">Total flight hours</span>
           <strong className="logbook-stat__value">{formatHours(pilot.hours, 1)}</strong>
-          <span className="logbook-stat__sub">{pilot.flights} sectors total · {logs.length} logged here</span>
+          <span className="logbook-stat__sub">
+            {pilot.flights} career sectors · {logs.filter((log) => log.freeFlight === true).length} free flight
+            {logs.filter((log) => log.freeFlight === true).length === 1 ? '' : 's'}
+          </span>
         </div>
         <div className="logbook-stat card">
           <span className="logbook-stat__icon"><Wallet size={18} /></span>
@@ -386,6 +390,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                           <strong>{log.flightNo}</strong>
                           <small>
                             {airline?.iata || airline?.icao || ''} · {log.cargo ? 'Cargo' : 'Passenger'}
+                            {log.freeFlight ? ' · Free flight' : ''}
                             {log.telemetry?.verified ? ' · Telemetry verified' : log.unverified ? ' · Unverified' : ''}
                           </small>
                         </td>
@@ -404,7 +409,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                             <span className="mono">{log.landing.overall}</span>
                           </span>
                         </td>
-                        <td data-label="Pay" className="mono log-table__pay">{formatMoney(log.pay.total)}</td>
+                        <td data-label="Pay" className="mono log-table__pay">{log.freeFlight ? '—' : formatMoney(log.pay.total)}</td>
                         <td className="log-table__chevron">
                           <button
                             type="button"
@@ -623,26 +628,40 @@ function LandingDetail({ log }: { log: FlightLog }) {
         <div>
           <h4 className="landing-detail__heading">Sector record</h4>
           <div className="landing-detail__panel">
-            <dl className="pay-rows pay-rows--compact">
-              <div><dt>Base sector pay</dt><dd className="mono">{formatMoney(log.pay.basePay)}</dd></div>
-              <div>
-                <dt>
-                  Landing bonus{' '}
-                  <span className="pay-rows__rate">
-                    {log.unverified ? 'not paid (unverified)' : bonusPct > 0 ? `${bonusPct}%` : 'none'}
-                  </span>
-                </dt>
-                <dd className={`mono ${log.pay.landingBonus > 0 ? 'text-good' : ''}`}>{formatSignedMoney(log.pay.landingBonus)}</dd>
+            {log.freeFlight ? (
+              <div className="callout callout--warn">
+                <AlertTriangle size={15} />
+                <span>
+                  Free flight: this sector counts toward total flight time and the logbook only. It did not add pay, XP,
+                  landing average, airline seniority, rank progress or offers from other airlines.
+                </span>
               </div>
-              {log.pay.reviewFee > 0 && (
-                <div className="pay-rows__fee"><dt>Landing review fee</dt><dd className="mono text-bad">-{formatMoney(log.pay.reviewFee)}</dd></div>
-              )}
-              {(log.perDiem ?? 0) > 0 && <div><dt>Trip per diem</dt><dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd></div>}
-              {(log.payloadBonus ?? 0) > 0 && <div><dt>Payload bonus</dt><dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd></div>}
-              <div className="pay-rows__total"><dt>Total pay</dt><dd className="mono">{formatMoney(log.pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0))}</dd></div>
-            </dl>
+            ) : (
+              <dl className="pay-rows pay-rows--compact">
+                <div><dt>Base sector pay</dt><dd className="mono">{formatMoney(log.pay.basePay)}</dd></div>
+                <div>
+                  <dt>
+                    Landing bonus{' '}
+                    <span className="pay-rows__rate">
+                      {log.unverified ? 'not paid (unverified)' : bonusPct > 0 ? `${bonusPct}%` : 'none'}
+                    </span>
+                  </dt>
+                  <dd className={`mono ${log.pay.landingBonus > 0 ? 'text-good' : ''}`}>{formatSignedMoney(log.pay.landingBonus)}</dd>
+                </div>
+                {log.pay.reviewFee > 0 && (
+                  <div className="pay-rows__fee"><dt>Landing review fee</dt><dd className="mono text-bad">-{formatMoney(log.pay.reviewFee)}</dd></div>
+                )}
+                {(log.perDiem ?? 0) > 0 && <div><dt>Trip per diem</dt><dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd></div>}
+                {(log.payloadBonus ?? 0) > 0 && <div><dt>Payload bonus</dt><dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd></div>}
+                <div className="pay-rows__total"><dt>Total pay</dt><dd className="mono">{formatMoney(log.pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0))}</dd></div>
+              </dl>
+            )}
             <div className="landing-detail__chips">
-              <span className="tag tag--brand">+{log.xpEarned.toLocaleString('en-US')} XP</span>
+              {log.freeFlight ? (
+                <span className="tag tag--brand">Free flight</span>
+              ) : (
+                <span className="tag tag--brand">+{log.xpEarned.toLocaleString('en-US')} XP</span>
+              )}
               <span className="tag tag--neutral">{log.cargo ? 'Cargo' : 'Passenger'}</span>
               {log.telemetry?.verified && <span className="tag tag--good"><ShieldCheck size={11} /> Telemetry verified</span>}
               {log.unverified && <span className="tag tag--bad"><AlertTriangle size={11} /> Unverified</span>}
@@ -653,8 +672,9 @@ function LandingDetail({ log }: { log: FlightLog }) {
               <div className="callout callout--warn" style={{ marginTop: 12 }}>
                 <AlertTriangle size={15} />
                 <span>
-                  Unverified PIREP: no landing bonus was paid, and this landing is excluded from your landing average and rank
-                  landing requirement.
+                  {log.freeFlight
+                    ? 'Unverified PIREP: no MSFS telemetry. This landing is excluded from your landing average and rank landing requirement. The flight hours still count toward your total time.'
+                    : 'Unverified PIREP: no landing bonus was paid, and this landing is excluded from your landing average and rank landing requirement.'}
                 </span>
               </div>
             )}

@@ -581,6 +581,9 @@ export function validateCareerEconomics(career, fail) {
     fail('Pilot flight totals are invalid.');
   }
   if (pilot.hours < 0 || pilot.priorHours < 0) fail('Pilot flight hours are invalid.');
+  if (pilot.freeHours !== undefined && (!isFiniteNumber(pilot.freeHours) || pilot.freeHours < 0)) {
+    fail('Pilot free flight hours are invalid.');
+  }
   if (!Number.isInteger(pilot.landingCount) || pilot.landingCount < 0) fail('Pilot landing count is invalid.');
   if (pilot.landingSum < 0) fail('Pilot landing sum is invalid.');
   if (pilot.xp < 0) fail('Pilot XP is invalid.');
@@ -825,6 +828,10 @@ export function validateCareerEconomics(career, fail) {
     // only and capped XP. Legacy PIREPs from before telemetry have no telemetry
     // field and no unverified flag: they keep full pay and XP.
     const manual = !verified && (entry.telemetry === null || entry.unverified === true);
+    if (entry.freeFlight !== undefined && typeof entry.freeFlight !== 'boolean') {
+      fail(`${label}: free flight flag is invalid.`);
+    }
+    const isFree = entry.freeFlight === true;
 
     const route = ROUTES[entry.routeId];
     if (!route) fail(`${label}: route does not exist.`);
@@ -893,71 +900,83 @@ export function validateCareerEconomics(career, fail) {
     const rank = RANKS[rankIndex];
     if (!Number.isInteger(rankIndex) || !rank) fail(`${label}: rank history does not match the pilot.`);
 
-    let fullPay = computePay(route, airline, aircraft, rank, expectedLanding.overall, pathwayPayMultiplier(pilot));
-    if (diversion) {
-      fullPay = {
-        ...fullPay,
-        basePay: roundTo(fullPay.basePay * DIVERSION_PAY_FACTOR, 5),
-        landingBonus: roundTo(fullPay.landingBonus * DIVERSION_PAY_FACTOR, 5),
-      };
-      fullPay.total = fullPay.basePay + fullPay.landingBonus - fullPay.reviewFee;
-    }
-    const expectedPay = manual
-      ? { ...fullPay, landingBonusRate: 0, landingBonus: 0, total: fullPay.basePay - fullPay.reviewFee }
-      : fullPay;
-    if (!isDeepStrictEqual(entry.pay, expectedPay)) {
-      fail(`${label}: pay breakdown was edited or does not match the route${manual ? '' : ' and landing'}.`);
-    }
-    const expectedXp = manual ? computeXp(route, 70) : computeXp(route, expectedLanding.overall);
-    if (entry.xpEarned !== expectedXp) {
-      fail(`${label}: XP was edited or does not match the route${manual ? '' : ' and landing'}.`);
-    }
-
-    const expectedPerDiem = perDiemFor(route, airline, aircraft);
-    if (entry.perDiem !== undefined) {
-      if (!isFiniteNumber(entry.perDiem) || entry.perDiem !== expectedPerDiem) {
-        fail(`${label}: per diem was edited or does not match the route.`);
+    if (isFree) {
+      // Free flights count for total time and the logbook only. They earn no pay or XP
+      // and do not add a ledger entry.
+      const zeroPay = { basePay: 0, landingBonusRate: 0, landingBonus: 0, reviewFee: 0, total: 0 };
+      if (!isDeepStrictEqual(entry.pay, zeroPay)) fail(`${label}: free flights must not carry pay.`);
+      if (entry.xpEarned !== 0) fail(`${label}: free flights must not carry XP.`);
+      if (entry.perDiem !== undefined || entry.payloadBonus !== undefined) {
+        fail(`${label}: free flights must not carry pay.`);
       }
-    }
-    const expectedPayloadBonus = payloadBonusFor(expectedPay.basePay, entry.payloadFactor ?? null);
-    if (entry.payloadBonus !== undefined) {
-      if (!isFiniteNumber(entry.payloadBonus) || entry.payloadBonus !== expectedPayloadBonus) {
-        fail(`${label}: payload bonus was edited or does not match the load.`);
+      if (diversion) fail(`${label}: free flights cannot file a diversion.`);
+    } else {
+      let fullPay = computePay(route, airline, aircraft, rank, expectedLanding.overall, pathwayPayMultiplier(pilot));
+      if (diversion) {
+        fullPay = {
+          ...fullPay,
+          basePay: roundTo(fullPay.basePay * DIVERSION_PAY_FACTOR, 5),
+          landingBonus: roundTo(fullPay.landingBonus * DIVERSION_PAY_FACTOR, 5),
+        };
+        fullPay.total = fullPay.basePay + fullPay.landingBonus - fullPay.reviewFee;
       }
-    }
+      const expectedPay = manual
+        ? { ...fullPay, landingBonusRate: 0, landingBonus: 0, total: fullPay.basePay - fullPay.reviewFee }
+        : fullPay;
+      if (!isDeepStrictEqual(entry.pay, expectedPay)) {
+        fail(`${label}: pay breakdown was edited or does not match the route${manual ? '' : ' and landing'}.`);
+      }
+      const expectedXp = manual ? computeXp(route, 70) : computeXp(route, expectedLanding.overall);
+      if (entry.xpEarned !== expectedXp) {
+        fail(`${label}: XP was edited or does not match the route${manual ? '' : ' and landing'}.`);
+      }
 
-    // Match the sector pay and review fee ledger entries to this PIREP.
-    const flightDescription = `${entry.flightNo} · ${entry.origin} → ${entry.destination} · Sector pay`;
-    const flightMatches = career.ledger.filter(
-      (ledgerEntry) =>
-        ledgerEntry.type === 'flight' &&
-        !usedLedgerIds.has(ledgerEntry.id) &&
-        ledgerEntry.description === flightDescription &&
-        ledgerEntry.timestamp === entry.date,
-    );
-    if (flightMatches.length !== 1) fail(`${label}: sector pay ledger entry is missing or duplicated.`);
-    const flightEntry = flightMatches[0];
-    const expectedSectorPay = entry.pay.basePay + entry.pay.landingBonus + (entry.perDiem ?? 0) + (entry.payloadBonus ?? 0);
-    if (flightEntry.amount !== expectedSectorPay) {
-      fail(`${label}: sector pay ledger amount was edited.`);
-    }
-    usedLedgerIds.add(flightEntry.id);
+      const expectedPerDiem = perDiemFor(route, airline, aircraft);
+      if (entry.perDiem !== undefined) {
+        if (!isFiniteNumber(entry.perDiem) || entry.perDiem !== expectedPerDiem) {
+          fail(`${label}: per diem was edited or does not match the route.`);
+        }
+      }
+      const expectedPayloadBonus = payloadBonusFor(expectedPay.basePay, entry.payloadFactor ?? null);
+      if (entry.payloadBonus !== undefined) {
+        if (!isFiniteNumber(entry.payloadBonus) || entry.payloadBonus !== expectedPayloadBonus) {
+          fail(`${label}: payload bonus was edited or does not match the load.`);
+        }
+      }
 
-    if (entry.pay.reviewFee > 0) {
-      const feeDescriptions = new Set([
-        `Landing review — ${entry.flightNo} (unsatisfactory arrival)`,
-        `Landing review — ${entry.flightNo}`,
-      ]);
-      const feeMatches = career.ledger.filter(
+      // Match the sector pay and review fee ledger entries to this PIREP.
+      const flightDescription = `${entry.flightNo} · ${entry.origin} → ${entry.destination} · Sector pay`;
+      const flightMatches = career.ledger.filter(
         (ledgerEntry) =>
-          ledgerEntry.type === 'fee' &&
+          ledgerEntry.type === 'flight' &&
           !usedLedgerIds.has(ledgerEntry.id) &&
-          feeDescriptions.has(ledgerEntry.description) &&
+          ledgerEntry.description === flightDescription &&
           ledgerEntry.timestamp === entry.date,
       );
-      if (feeMatches.length !== 1) fail(`${label}: landing review fee ledger entry is missing or duplicated.`);
-      if (feeMatches[0].amount !== -entry.pay.reviewFee) fail(`${label}: landing review fee ledger amount was edited.`);
-      usedLedgerIds.add(feeMatches[0].id);
+      if (flightMatches.length !== 1) fail(`${label}: sector pay ledger entry is missing or duplicated.`);
+      const flightEntry = flightMatches[0];
+      const expectedSectorPay = entry.pay.basePay + entry.pay.landingBonus + (entry.perDiem ?? 0) + (entry.payloadBonus ?? 0);
+      if (flightEntry.amount !== expectedSectorPay) {
+        fail(`${label}: sector pay ledger amount was edited.`);
+      }
+      usedLedgerIds.add(flightEntry.id);
+
+      if (entry.pay.reviewFee > 0) {
+        const feeDescriptions = new Set([
+          `Landing review — ${entry.flightNo} (unsatisfactory arrival)`,
+          `Landing review — ${entry.flightNo}`,
+        ]);
+        const feeMatches = career.ledger.filter(
+          (ledgerEntry) =>
+            ledgerEntry.type === 'fee' &&
+            !usedLedgerIds.has(ledgerEntry.id) &&
+            feeDescriptions.has(ledgerEntry.description) &&
+            ledgerEntry.timestamp === entry.date,
+        );
+        if (feeMatches.length !== 1) fail(`${label}: landing review fee ledger entry is missing or duplicated.`);
+        if (feeMatches[0].amount !== -entry.pay.reviewFee) fail(`${label}: landing review fee ledger amount was edited.`);
+        usedLedgerIds.add(feeMatches[0].id);
+      }
     }
   });
 
@@ -971,13 +990,14 @@ export function validateCareerEconomics(career, fail) {
   const ledgerTotal = career.ledger.reduce((sum, entry) => sum + entry.amount, 0);
   if (Math.abs(ledgerTotal - pilot.balance) > 1e-6) fail('Pilot balance does not match the ledger total.');
 
-  const countedLogs = log.filter((entry) => entry.telemetry !== null && entry.unverified !== true);
+  const countedLogs = log.filter((entry) => !entry.freeFlight && entry.telemetry !== null && entry.unverified !== true);
   const landingCount = countedLogs.length;
   const landingSum = countedLogs.reduce((sum, entry) => sum + entry.landing.overall, 0);
   if (pilot.landingCount !== landingCount) fail('Pilot landing count does not match the logbook.');
   if (pilot.landingSum !== landingSum) fail('Pilot landing sum does not match the logbook.');
 
-  if (pilot.flights !== pilot.priorFlights + log.length) fail('Pilot flight count does not match the logbook.');
+  const careerLogs = log.filter((entry) => entry.freeFlight !== true);
+  if (pilot.flights !== pilot.priorFlights + careerLogs.length) fail('Pilot flight count does not match the logbook.');
 
   const loggedHours = log.reduce((sum, entry) => sum + entry.blockMinutes / 60, 0);
   const oneShotHours = Math.round((pilot.priorHours + loggedHours) * 100) / 100;
@@ -988,6 +1008,20 @@ export function validateCareerEconomics(career, fail) {
   }
   if (Math.abs(pilot.hours - oneShotHours) > 0.02 && Math.abs(pilot.hours - sequentialHours) > 0.02) {
     fail('Pilot flight hours do not match the logbook.');
+  }
+
+  const freeLogs = log.filter((entry) => entry.freeFlight === true);
+  if (freeLogs.length > 0 || pilot.freeHours !== undefined) {
+    if (!isFiniteNumber(pilot.freeHours) || pilot.freeHours < 0) fail('Pilot free flight hours are invalid.');
+    const freeOneShot = Math.round(freeLogs.reduce((sum, entry) => sum + entry.blockMinutes / 60, 0) * 100) / 100;
+    const freeChronological = [...freeLogs].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+    let freeSequential = 0;
+    for (const entry of freeChronological) {
+      freeSequential = Math.round((freeSequential + entry.blockMinutes / 60) * 100) / 100;
+    }
+    if (Math.abs(pilot.freeHours - freeOneShot) > 0.02 && Math.abs(pilot.freeHours - freeSequential) > 0.02) {
+      fail('Pilot free flight hours do not match the logbook.');
+    }
   }
 
   const loggedXp = log.reduce((sum, entry) => sum + entry.xpEarned, 0);

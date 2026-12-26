@@ -406,7 +406,8 @@ export function CareerView({
               <h2 className="section-title" style={{ marginTop: 8 }}>Request a base transfer</h2>
               <p className="section-head__sub">
                 Your company seniority is {seniority} points. High-demand bases need {BASE_HIGH_SENIORITY} points; medium-demand
-                bases need {BASE_MEDIUM_SENIORITY}. Seniority grows with time at {currentAirline.name}, flight hours and rank.
+                bases need {BASE_MEDIUM_SENIORITY}. Seniority grows with time at {currentAirline.name}, career flight hours and rank.
+                Free-flight hours do not count.
               </p>
             </div>
             <span className="tag tag--outline"><MapPin size={11} /> {seniority} pts seniority</span>
