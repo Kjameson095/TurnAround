@@ -4,6 +4,7 @@ import type {
   Aircraft,
   Airline,
   AirlineApplication,
+  AirlineTier,
   BaseAssignment,
   BaseDemandLevel,
   CareerFocus,
@@ -23,6 +24,7 @@ import type {
   SimBriefPlan,
   StartPath,
   TelemetryVerification,
+  TrackOffer,
 } from '../types';
 import {
   ACCEPTANCE_CHANCE,
@@ -75,6 +77,19 @@ const STARTER_ACCEPTANCE_WEIGHT: Record<AcceptanceBand, number> = { high: 100, m
 export function uid(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 10);
   return `${prefix}_${Date.now().toString(36)}_${random}`;
+}
+
+function hashSeed(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash);
+}
+
+function seededRoll(input: string): number {
+  return (hashSeed(input) % 10000) / 10000;
 }
 
 export function getRank(rankIndex: number): Rank {
@@ -745,6 +760,181 @@ export function acceptOffer(
   return { state: next, offer, baseAward: award };
 }
 
+// ───────────────────────────── Track-switch offers ─────────────────────────────
+
+const TRACK_OFFER_LIMIT = 4;
+const TRACK_OFFER_SECTORS_PER_MONTH = 16;
+const TRACK_OFFER_CHANCE: Record<AirlineTier, number> = { regional: 0.65, lcc: 0.45, major: 0.4 };
+
+/** Estimated monthly gross pay: base salary plus 16 sectors on a typical airline route. */
+export function estimatedMonthlyPayFor(pilot: Pilot, airline: Airline, aircraftCode?: string): number {
+  const rank = getRank(pilot.rankIndex);
+  const pathway = pathwayPayMultiplier(pilot);
+  const salary = monthlySalaryFor(airline, rank, pathway);
+  const fleet = airline.fleet.map((code) => AIRCRAFT[code]).filter((item): item is Aircraft => Boolean(item));
+  const requested = aircraftCode ? AIRCRAFT[aircraftCode] : null;
+  const aircraft = requested ?? fleet.find((item) => pilot.ratingIds.includes(item.ratingId)) ?? fleet[0];
+  if (!aircraft) return roundTo(salary, 10);
+  const allRoutes = getAirlineRoutes(airline.id);
+  const matchingRoutes = allRoutes.filter((route) => route.aircraftCode === aircraft.code);
+  const routePool = matchingRoutes.length > 0 ? matchingRoutes : allRoutes;
+  if (routePool.length === 0) return roundTo(salary, 10);
+  const averageDistance = routePool.reduce((sum, route) => sum + route.distanceNm, 0) / routePool.length;
+  const sampleRoute = routePool.reduce(
+    (best, route) =>
+      Math.abs(route.distanceNm - averageDistance) < Math.abs(best.distanceNm - averageDistance) ? route : best,
+    routePool[0],
+  );
+  const overall = pilot.landingCount > 0 ? Math.max(60, landingAverage(pilot)) : 80;
+  const sector = computePay(sampleRoute, airline, aircraft, rank, overall, pathway);
+  return roundTo(salary + (sector.basePay + sector.landingBonus) * TRACK_OFFER_SECTORS_PER_MONTH, 10);
+}
+
+/** Pick a stable licence for a cross-track offer that is not part of the current airline's ratings. */
+function switchRequiredRatingId(pilot: Pilot, current: Airline, airline: Airline): string | null {
+  const currentRatings = new Set(airlineRatingIds(current));
+  const options = airlineRatingIds(airline)
+    .filter((id) => !currentRatings.has(id))
+    .map((id) => RATINGS_BY_ID[id])
+    .filter((rating): rating is (typeof TYPE_RATINGS)[number] => Boolean(rating))
+    .sort((a, b) => a.cost - b.cost || a.id.localeCompare(b.id));
+  const held = options.find((rating) => pilot.ratingIds.includes(rating.id));
+  return (held ?? options[0])?.id ?? null;
+}
+
+function trackOfferLabel(airline: Airline, toFocus: CareerFocus): string {
+  if (airline.tier === 'regional') return toFocus === 'cargo' ? 'Cargo feeder offer' : 'Passenger regional offer';
+  if (airline.tier === 'lcc') return toFocus === 'cargo' ? 'Cargo carrier offer' : 'Low-cost carrier offer';
+  return toFocus === 'cargo' ? 'Major cargo offer' : 'Legacy carrier offer';
+}
+
+function buildTrackOffer(
+  pilot: Pilot,
+  current: Airline,
+  airline: Airline,
+  toFocus: CareerFocus,
+  requiredRatingId: string,
+): TrackOffer {
+  const requiredRating = RATINGS_BY_ID[requiredRatingId];
+  const held = pilot.ratingIds.includes(requiredRatingId);
+  const hasRank = pilot.rankIndex >= requiredRating.minRank;
+  const aircraftCode =
+    airline.fleet.find((code) => AIRCRAFT[code]?.ratingId === requiredRatingId) ?? airline.fleet[0] ?? 'A320';
+  const currentMonthlyPay = estimatedMonthlyPayFor(pilot, current);
+  const newMonthlyPay = estimatedMonthlyPayFor(pilot, airline, aircraftCode);
+  const requirements: TrackOffer['requirements'] = [
+    {
+      label: `${requiredRating.name} licence`,
+      met: held,
+      detail: held
+        ? `${requiredRating.name} is on your licence.`
+        : `Buy the ${requiredRating.name} licence in the Academy for ${formatMoney(requiredRating.cost)}.`,
+    },
+  ];
+  if (!hasRank) {
+    requirements.push({
+      label: `${RANKS[requiredRating.minRank]?.name ?? 'Higher'} rank`,
+      met: false,
+      detail: `Needs ${RANKS[requiredRating.minRank]?.name ?? 'higher'} rank (you are ${getRank(pilot.rankIndex).name}).`,
+    });
+  }
+  const eligible = requirements.every((requirement) => requirement.met);
+  return {
+    airlineId: airline.id,
+    fromFocus: pilot.focus,
+    toFocus,
+    requiredRatingId,
+    aircraftCode,
+    baseIata: airline.hubs[0] ?? '—',
+    role: roleTitleFor(pilot),
+    tier: airline.tier,
+    offerLabel: trackOfferLabel(airline, toFocus),
+    signingBonus: signingBonusFor(airline, pilot),
+    eligible,
+    blockers: requirements.filter((requirement) => !requirement.met).map((requirement) => requirement.detail),
+    requirements,
+    currentMonthlyPay,
+    newMonthlyPay,
+    payDifference: newMonthlyPay - currentMonthlyPay,
+    payPercentChange:
+      currentMonthlyPay > 0 ? Math.round(((newMonthlyPay - currentMonthlyPay) / currentMonthlyPay) * 100) : null,
+  };
+}
+
+/**
+ * Offers from airlines on the other career track. Regional pilots get offers from opposite-track
+ * regionals (feeder carriers), while low-cost and legacy pilots get offers from opposite-track
+ * majors. A deterministic roll per pilot and employer keeps each offer stable until accepted.
+ */
+export function getTrackOffers(
+  state: CareerState,
+  options: { roll?: (airline: Airline) => number } = {},
+): TrackOffer[] {
+  const pilot = state.pilot;
+  const current = getAirline(pilot.employerId);
+  if (!current) return [];
+  const toFocus: CareerFocus = pilot.focus === 'cargo' ? 'passenger' : 'cargo';
+  const toCargo = toFocus === 'cargo';
+  const tiers: AirlineTier[] =
+    current.tier === 'regional' ? ['regional'] : current.tier === 'lcc' ? (toCargo ? ['major'] : ['lcc']) : ['major'];
+  const chance = TRACK_OFFER_CHANCE[current.tier];
+  const seedBase = `${pilot.createdAt}|${current.id}|${pilot.focus}`;
+  return AIRLINES.filter((airline) => airline.cargo === toCargo && tiers.includes(airline.tier) && airline.id !== current.id)
+    .map((airline) => ({ airline, requiredRatingId: switchRequiredRatingId(pilot, current, airline) }))
+    .filter(
+      (entry): entry is { airline: Airline; requiredRatingId: string } =>
+        Boolean(entry.requiredRatingId) && getAirlineRoutes(entry.airline.id).length > 0,
+    )
+    .map((entry) => ({
+      ...entry,
+      roll: options.roll ? options.roll(entry.airline) : seededRoll(`${seedBase}|${entry.airline.id}`),
+    }))
+    .filter((entry) => entry.roll < chance)
+    .sort((a, b) => a.roll - b.roll || a.airline.name.localeCompare(b.airline.name))
+    .slice(0, TRACK_OFFER_LIMIT)
+    .map((entry) => buildTrackOffer(pilot, current, entry.airline, toFocus, entry.requiredRatingId))
+    .sort((a, b) => b.payDifference - a.payDifference || b.signingBonus - a.signingBonus);
+}
+
+/** Accept a cross-track offer. The pilot must already hold the required licence. */
+export function acceptTrackOffer(
+  state: CareerState,
+  airlineId: string,
+  basePreferences?: string[],
+): { state: CareerState; offer: TrackOffer; baseAward: BaseAward } {
+  const next = structuredClone(state);
+  if (next.activeFlight) throw new Error('Finish or abort your active sector before accepting a new contract.');
+  const airline = getAirline(airlineId);
+  const current = getAirline(next.pilot.employerId);
+  if (!airline) throw new Error('That airline does not exist.');
+  if (!current) throw new Error('You need a current airline contract to accept a track switch offer.');
+  const offer = getTrackOffers(next).find((item) => item.airlineId === airlineId);
+  if (!offer) throw new Error('That track offer is no longer available.');
+  if (!offer.eligible) {
+    throw new Error(offer.blockers.join(' ') || 'You must purchase the required licence before you accept this offer.');
+  }
+  const nowIso = new Date().toISOString();
+  const award = awardBase(airline, { ...next.pilot, hiredAt: nowIso }, basePreferences, Date.parse(nowIso));
+  next.pilot.employerId = airlineId;
+  next.pilot.focus = offer.toFocus;
+  next.pilot.baseIata = award.baseIata;
+  next.pilot.hiredAt = nowIso;
+  next.pilot.baseHistory = [
+    ...(next.pilot.baseHistory ?? []),
+    {
+      baseIata: award.baseIata,
+      at: nowIso,
+      kind: 'hire',
+      preferenceRank: award.preferenceRank,
+      juniorAssignment: award.juniorAssignment,
+      demand: award.demand,
+    },
+  ];
+  addLedger(next, 'signing', `Signing bonus — ${airline.name}`, offer.signingBonus);
+  next.pilot.xp += 500;
+  return { state: next, offer: { ...offer, baseIata: award.baseIata }, baseAward: award };
+}
+
 // ───────────────────────────── Academy ─────────────────────────────
 
 export interface RatingEligibility {
@@ -772,12 +962,13 @@ export function ratingEligibility(state: CareerState, ratingId: string): RatingE
   const reasons: string[] = [];
   if (!rating) return { eligible: false, reasons: ['Unknown type rating.'] };
   const { pilot } = state;
-  if (!rating.uses.includes(pilot.focus)) reasons.push('Not used on your career track.');
+  const switchOffer = getTrackOffers(state).find((offer) => offer.requiredRatingId === ratingId) ?? null;
+  if (!rating.uses.includes(pilot.focus) && !switchOffer) reasons.push('Not used on your career track.');
   if (pilot.ratingIds.includes(ratingId)) reasons.push('Already on your licence.');
   if (pilot.rankIndex < rating.minRank) {
     reasons.push(`Requires ${RANKS[rating.minRank]?.name ?? 'a higher rank'} rank.`);
   }
-  if (rating.widebody) {
+  if (rating.widebody && !switchOffer) {
     const employer = pilot.employerId ? getAirline(pilot.employerId) : null;
     const employerFliesType = Boolean(employer && airlineRatingIds(employer).includes(ratingId));
     if (!employerFliesType && !majorOfferReadyForRating(pilot, ratingId)) {

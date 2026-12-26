@@ -612,6 +612,27 @@ export interface Offer {
   fastTrack?: boolean;
 }
 
+/** A contract offer from an airline on the other career track. */
+export interface TrackOffer {
+  airlineId: string;
+  fromFocus: CareerFocus;
+  toFocus: CareerFocus;
+  requiredRatingId: string;
+  aircraftCode: string;
+  baseIata: string;
+  role: string;
+  tier: AirlineTier;
+  offerLabel: string;
+  signingBonus: number;
+  eligible: boolean;
+  blockers: string[];
+  requirements: { label: string; met: boolean; detail: string }[];
+  currentMonthlyPay: number;
+  newMonthlyPay: number;
+  payDifference: number;
+  payPercentChange: number | null;
+}
+
 export interface TelemetryLive {
   lat: number;
   lon: number;

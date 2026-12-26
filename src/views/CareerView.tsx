@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Award,
   Briefcase,
@@ -19,17 +20,25 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
-import type { Airline, CareerState, Offer, ViewId } from '../types';
+import type { Airline, CareerState, Offer, TrackOffer, ViewId } from '../types';
 import { getAirport } from '../data/airports';
 import { ACCEPTANCE_LABEL, FLYING_REGIONS, fastTrackPartners, getAirline } from '../data/airlines';
-import { AIRCRAFT } from '../data/fleet';
+import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
 import { RANKS, TIER_LABEL } from '../data/ranks';
 import { careerStartLabel } from '../data/starting';
-import { REGIONAL_PATHWAY_BONUS, formatDate, formatMoney, pathwayPayMultiplier, tailNumberFor } from '../lib/aviation';
+import {
+  REGIONAL_PATHWAY_BONUS,
+  formatDate,
+  formatMoney,
+  formatSignedMoney,
+  pathwayPayMultiplier,
+  tailNumberFor,
+} from '../lib/aviation';
 import {
   BASE_HIGH_SENIORITY,
   BASE_MEDIUM_SENIORITY,
   acceptOffer,
+  acceptTrackOffer,
   applyToAirlines,
   baseDemandFor,
   baseDemandLabel,
@@ -37,6 +46,7 @@ import {
   getApplicationChoices,
   getOffers,
   getRank,
+  getTrackOffers,
   getRankRequirements,
   landingAverage,
   nextRankInfo,
@@ -51,8 +61,8 @@ import { AirlineMark, EmptyState, Modal, PageHeader } from '../components/ui';
 interface CareerViewProps {
   career: CareerState;
   onCareerChange: (state: CareerState) => void;
-  tab: 'offers' | 'ranks';
-  onTabChange: (tab: 'offers' | 'ranks') => void;
+  tab: 'offers' | 'switch' | 'ranks';
+  onTabChange: (tab: 'offers' | 'switch' | 'ranks') => void;
   onNavigate: (view: ViewId) => void;
   toast: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -82,6 +92,7 @@ export function CareerView({
   const rank = getRank(pilot.rankIndex);
   const next = nextRankInfo(pilot);
   const offers = useMemo(() => getOffers(career), [career]);
+  const trackOffers = useMemo(() => getTrackOffers(career), [career]);
   const eligible = offers.filter((offer) => offer.eligible);
   const targets = offers.filter((offer) => !offer.eligible);
   const performance = useMemo(() => pilotPerformance(pilot), [pilot]);
@@ -90,6 +101,8 @@ export function CareerView({
 
   const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
   const [signError, setSignError] = useState<string | null>(null);
+  const [selectedSwitch, setSelectedSwitch] = useState<TrackOffer | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [basePrefs, setBasePrefs] = useState<string[]>([]);
   const [showAllEligible, setShowAllEligible] = useState(false);
   const [showAllTargets, setShowAllTargets] = useState(false);
@@ -122,9 +135,12 @@ export function CareerView({
     setShowAllTargets(false);
     setAppSelection([]);
     setShowOutsideRegion(false);
+    setSelectedSwitch(null);
+    setSwitchError(null);
   }, [pilot.employerId, pilot.focus, pilot.preferredRegions?.join(',')]);
 
   const selectedAirline = selectedOffer ? getAirline(selectedOffer.airlineId) : null;
+  const selectedSwitchAirline = selectedSwitch ? getAirline(selectedSwitch.airlineId) : null;
   const modalBaseSlots = selectedAirline ? selectedAirline.hubs.slice(0, Math.min(3, selectedAirline.hubs.length)) : [];
   const currentValue = currentAirline ? (currentAirline.tier === 'regional' ? 1 : currentAirline.tier === 'lcc' ? 2 : 3) : 0;
   const steps = TIER_STEPS[pilot.focus];
@@ -198,6 +214,27 @@ export function CareerView({
       toast(`${result.message} Company seniority: ${result.seniority} pts.`, 'success');
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not request a base transfer.', 'error');
+    }
+  }
+
+  function handleSwitchOpen(offer: TrackOffer) {
+    setSwitchError(null);
+    setSelectedSwitch(offer);
+  }
+
+  function handleAcceptSwitch() {
+    if (!selectedSwitch) return;
+    try {
+      const airline = getAirline(selectedSwitch.airlineId);
+      const result = acceptTrackOffer(career, selectedSwitch.airlineId);
+      onCareerChange(result.state);
+      toast(
+        `Signed with ${airline?.name ?? 'your new airline'}. You are now on the ${result.state.pilot.focus} track. ${result.baseAward.message} Signing bonus ${formatMoney(result.offer.signingBonus)} is in your balance.`,
+        'success',
+      );
+      setSelectedSwitch(null);
+    } catch (error) {
+      setSwitchError(error instanceof Error ? error.message : 'Could not accept this track offer.');
     }
   }
 
@@ -455,6 +492,16 @@ export function CareerView({
           <button
             type="button"
             role="tab"
+            aria-selected={tab === 'switch'}
+            className={`seg__btn ${tab === 'switch' ? 'seg__btn--active' : ''}`}
+            onClick={() => onTabChange('switch')}
+          >
+            <ArrowLeftRight size={14} /> Track offers
+            <span className="seg__count">{trackOffers.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === 'ranks'}
             className={`seg__btn ${tab === 'ranks' ? 'seg__btn--active' : ''}`}
             onClick={() => onTabChange('ranks')}
@@ -466,6 +513,12 @@ export function CareerView({
         {tab === 'offers' && (
           <span className="career-tabs-row__note">
             {eligible.length} ready · {targets.length} target{targets.length === 1 ? '' : 's'}
+          </span>
+        )}
+        {tab === 'switch' && (
+          <span className="career-tabs-row__note">
+            {trackOffers.filter((offer) => offer.eligible).length} ready ·{' '}
+            {trackOffers.filter((offer) => !offer.eligible).length} licence needed
           </span>
         )}
       </div>
@@ -752,6 +805,62 @@ export function CareerView({
         </div>
       )}
 
+      {tab === 'switch' && (
+        <div className="career-panel page-enter" role="tabpanel">
+          <div className="callout callout--info rank-intro">
+            <ArrowLeftRight size={16} />
+            <span>
+              <strong>Switch tracks through an airline offer.</strong> Regional pilots get offers from opposite-track
+              regionals, including cargo feeders. Low-cost and legacy pilots get offers from opposite-track major carriers.
+              You must buy the listed type rating licence in the Academy before you can accept an offer. Your rank, hours,
+              ratings, logbook and balance stay with you. Company seniority starts again at the new airline.
+            </span>
+          </div>
+          {trackOffers.length === 0 ? (
+            <div className="card">
+              <EmptyState
+                icon={Award}
+                tone="brand"
+                title="You currently don't have any offers."
+                text="No airline on the other track has made you an offer yet. Keep flying and building your record, then check this tab again as your career grows."
+                action={
+                  <button type="button" className="btn btn--outline" onClick={() => onTabChange('offers')}>
+                    View airline contracts
+                  </button>
+                }
+              />
+            </div>
+          ) : (
+            <section className="career-section">
+              <div className="section-head">
+                <div>
+                  <div className="eyebrow eyebrow--plain">
+                    <span className="eyebrow__tick" /> Cross-track offers
+                  </div>
+                  <h2 className="section-title" style={{ marginTop: 8 }}>
+                    Passenger{' '}
+                    <ArrowLeftRight size={18} style={{ verticalAlign: 'middle' }} /> Cargo
+                  </h2>
+                  <p className="section-head__sub">
+                    Each offer moves you to the other track if you accept. Pay estimates show monthly salary plus 16
+                    sectors at your current rank.
+                  </p>
+                </div>
+              </div>
+              <div className="offer-grid">
+                {trackOffers.map((offer) => (
+                  <TrackOfferCard
+                    key={offer.airlineId}
+                    offer={offer}
+                    onReview={() => handleSwitchOpen(offer)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
       {tab === 'ranks' && (
         <div className="career-panel page-enter" role="tabpanel">
           <div className="callout callout--info rank-intro">
@@ -1000,6 +1109,165 @@ export function CareerView({
           </div>
         )}
       </Modal>
+
+      <Modal
+        open={Boolean(selectedSwitch && selectedSwitchAirline)}
+        onClose={() => setSelectedSwitch(null)}
+        kicker="Track switch offer"
+        title={selectedSwitchAirline ? `Switch to ${selectedSwitchAirline.name}` : 'Track switch offer'}
+        size="md"
+        footer={
+          <>
+            <button type="button" className="btn btn--outline" onClick={() => setSelectedSwitch(null)}>
+              Not now
+            </button>
+            {selectedSwitch?.eligible ? (
+              <button type="button" className="btn btn--primary" onClick={handleAcceptSwitch}>
+                Accept &amp; switch <ArrowRight size={16} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => {
+                  setSelectedSwitch(null);
+                  onNavigate('training');
+                }}
+              >
+                Go to Academy <GraduationCap size={16} />
+              </button>
+            )}
+          </>
+        }
+      >
+        {selectedSwitch && selectedSwitchAirline && (
+          <div className="offer-modal">
+            <div className="offer-modal__airline">
+              <AirlineMark airline={selectedSwitchAirline} size="lg" />
+              <div>
+                <strong>{selectedSwitchAirline.name}</strong>
+                <span>{selectedSwitchAirline.tagline}</span>
+                <div className="offer-modal__tags">
+                  <span className="tag tag--brand">{TIER_LABEL[selectedSwitchAirline.tier]}</span>
+                  <span className="tag tag--neutral">
+                    {selectedSwitchAirline.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
+                    {selectedSwitchAirline.cargo ? 'Cargo' : 'Passenger'} track
+                  </span>
+                  <span className="tag tag--neutral">{selectedSwitchAirline.region}</span>
+                  <span className="tag tag--brand">{selectedSwitch.offerLabel}</span>
+                </div>
+              </div>
+            </div>
+
+            <p className="offer-modal__desc">{selectedSwitchAirline.description}</p>
+
+            <div className="callout callout--info">
+              <ArrowLeftRight size={15} />
+              <span>
+                This offer moves your career from the <strong>{selectedSwitch.fromFocus}</strong> track to the{' '}
+                <strong>{selectedSwitch.toFocus}</strong> track. Your rank, hours, ratings, logbook and balance stay with you.
+                Company seniority starts again at the new airline.
+              </span>
+            </div>
+
+            <div className="track-offer__pay">
+              <div>
+                <span>Current monthly pay</span>
+                <strong>{formatMoney(selectedSwitch.currentMonthlyPay)}</strong>
+                <small>{currentAirline?.name ?? 'Current airline'}</small>
+              </div>
+              <div>
+                <span>After switch</span>
+                <strong>{formatMoney(selectedSwitch.newMonthlyPay)}</strong>
+                <small>{selectedSwitchAirline.name}</small>
+              </div>
+              <div className={`track-offer__delta ${selectedSwitch.payDifference >= 0 ? 'is-up' : 'is-down'}`}>
+                <span>Pay difference</span>
+                <strong>{formatSignedMoney(selectedSwitch.payDifference)} / month</strong>
+                <small>
+                  {selectedSwitch.payPercentChange === null
+                    ? '—'
+                    : `${selectedSwitch.payPercentChange > 0 ? '+' : ''}${selectedSwitch.payPercentChange}%`}
+                </small>
+              </div>
+            </div>
+            <p className="field__hint">
+              Estimate: monthly salary plus 16 sectors on a typical route at your current rank.
+            </p>
+
+            <div className="offer-modal__grid">
+              <div>
+                <span>Role</span>
+                <strong>{selectedSwitch.role}</strong>
+                <small>At your current rank</small>
+              </div>
+              <div>
+                <span>Home bases</span>
+                <strong>{selectedSwitchAirline.hubs.slice(0, 3).join(' · ')}</strong>
+                <small>Base awarded using your seniority</small>
+              </div>
+              <div>
+                <span>Assigned aircraft</span>
+                <strong>{AIRCRAFT[selectedSwitch.aircraftCode]?.name ?? selectedSwitch.aircraftCode}</strong>
+                <small className="mono">{selectedSwitch.aircraftCode}</small>
+              </div>
+              <div>
+                <span>Required licence</span>
+                <strong>{RATINGS_BY_ID[selectedSwitch.requiredRatingId]?.name ?? selectedSwitch.requiredRatingId}</strong>
+                <small>
+                  {selectedSwitch.eligible
+                    ? 'On your licence'
+                    : `Buy in Academy · ${formatMoney(RATINGS_BY_ID[selectedSwitch.requiredRatingId]?.cost ?? 0)}`}
+                </small>
+              </div>
+            </div>
+
+            <div className="offer-modal__bonus">
+              <span><ShieldCheck size={15} /> Signing bonus, paid immediately</span>
+              <strong>+{formatMoney(selectedSwitch.signingBonus)}</strong>
+            </div>
+
+            <ul className="offer-modal__reqs">
+              {selectedSwitch.requirements.map((req) => (
+                <li key={req.label} className={req.met ? '' : 'is-missing'}>
+                  {req.met ? <CheckCircle size={15} /> : <Lock size={15} />}
+                  <div>
+                    <strong>{req.label}</strong>
+                    <small>{req.detail}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {!selectedSwitch.eligible && (
+              <div className="callout callout--warn">
+                <Lock size={15} />
+                <span>
+                  You cannot accept this offer until you buy the required licence in the Academy. Your progress stays
+                  saved while you train.
+                </span>
+              </div>
+            )}
+
+            {currentAirline && (
+              <div className="callout callout--warn">
+                <Lock size={15} />
+                <span>
+                  Accepting ends your time at <strong>{currentAirline.name}</strong>. Your schedule switches to{' '}
+                  {selectedSwitchAirline.name} routes and your career track changes to {selectedSwitch.toFocus}. Hours,
+                  ratings, logbook and balance stay with you.
+                </span>
+              </div>
+            )}
+            {switchError && (
+              <div className="callout callout--bad" role="alert">
+                <Circle size={15} />
+                <span>{switchError}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </>
   );
 }
@@ -1055,6 +1323,96 @@ function OfferCard({ offer, onReview }: { offer: Offer; onReview: () => void }) 
       </div>
       <button type="button" className="btn btn--primary btn--block offer-card__btn" onClick={onReview}>
         Review offer <ArrowRight size={15} />
+      </button>
+    </article>
+  );
+}
+
+function TrackOfferCard({
+  offer,
+  onReview,
+}: {
+  offer: TrackOffer;
+  onReview: () => void;
+}) {
+  const airline = getAirline(offer.airlineId);
+  if (!airline) return null;
+  const rating = RATINGS_BY_ID[offer.requiredRatingId];
+  const percentLabel =
+    offer.payPercentChange === null ? '—' : `${offer.payPercentChange > 0 ? '+' : ''}${offer.payPercentChange}%`;
+  return (
+    <article className={`card offer-card track-offer-card ${offer.eligible ? '' : 'track-offer-card--locked'}`}>
+      <div className="offer-card__head">
+        <AirlineMark airline={airline} size="lg" />
+        <div className="offer-card__identity">
+          <h3>{airline.name}</h3>
+          <p>{airline.tagline}</p>
+        </div>
+        <span className="tag tag--brand">{TIER_LABEL[airline.tier]}</span>
+      </div>
+      <p className="offer-card__desc">{airline.description}</p>
+      <div className="offer-card__tags">
+        <span className="tag tag--neutral">
+          {airline.cargo ? <Package size={11} /> : <Users size={11} />}
+          {airline.cargo ? 'Cargo' : 'Passenger'} track
+        </span>
+        <span className="tag tag--neutral">{airline.region}</span>
+        <span className="tag tag--brand">{offer.offerLabel}</span>
+        {offer.eligible ? (
+          <span className="tag tag--good"><CheckCircle size={11} /> Licence ready</span>
+        ) : (
+          <span className="tag tag--outline"><Lock size={11} /> Licence needed</span>
+        )}
+      </div>
+      <dl className="offer-facts">
+        <div>
+          <dt>Role</dt>
+          <dd>{offer.role}</dd>
+        </div>
+        <div>
+          <dt>Home bases</dt>
+          <dd>{airline.hubs.join(' · ')}</dd>
+        </div>
+        <div>
+          <dt>Required licence</dt>
+          <dd>{rating?.name ?? offer.requiredRatingId}</dd>
+        </div>
+        <div>
+          <dt>Assigned aircraft</dt>
+          <dd>{AIRCRAFT[offer.aircraftCode]?.name ?? offer.aircraftCode}</dd>
+        </div>
+      </dl>
+      <div className="track-offer__pay">
+        <div>
+          <span>Current pay estimate</span>
+          <strong>{formatMoney(offer.currentMonthlyPay)}<small>/month</small></strong>
+        </div>
+        <div>
+          <span>If you switch</span>
+          <strong>{formatMoney(offer.newMonthlyPay)}<small>/month</small></strong>
+        </div>
+        <div className={`track-offer__delta ${offer.payDifference >= 0 ? 'is-up' : 'is-down'}`}>
+          <span>Pay difference</span>
+          <strong>{formatSignedMoney(offer.payDifference)}<small>/month</small></strong>
+          <small>{percentLabel}</small>
+        </div>
+      </div>
+      <p className="field__hint">Estimate: monthly salary plus 16 sectors on a typical route at your current rank.</p>
+      <div className="offer-card__bonus">
+        <span>Signing bonus</span>
+        <strong>+{formatMoney(offer.signingBonus)}</strong>
+      </div>
+      {!offer.eligible && (
+        <p className="track-offer-card__hint">
+          Buy the {rating?.name ?? offer.requiredRatingId} licence in the Academy to accept this offer.
+        </p>
+      )}
+      <button
+        type="button"
+        className={`btn ${offer.eligible ? 'btn--primary' : 'btn--outline'} btn--block offer-card__btn`}
+        onClick={onReview}
+      >
+        {offer.eligible ? 'Review offer' : <><Lock size={14} /> Review locked offer</>} {offer.eligible && <ArrowRight size={15} />}
       </button>
     </article>
   );

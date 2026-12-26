@@ -14,10 +14,10 @@ import {
 } from 'lucide-react';
 import type { CareerState, Rank, TypeRating, ViewId } from '../types';
 import { AIRLINES_BY_ID } from '../data/airlines';
-import { AIRCRAFT, TYPE_RATINGS } from '../data/fleet';
+import { AIRCRAFT, RATINGS_BY_ID, TYPE_RATINGS } from '../data/fleet';
 import { RANKS } from '../data/ranks';
 import { formatMoney } from '../lib/aviation';
-import { RECURRENT_COST, completeRecurrentTraining, completeTypeRating, currencyStatus, ratingEligibility, type RatingEligibility } from '../lib/career';
+import { RECURRENT_COST, completeRecurrentTraining, completeTypeRating, currencyStatus, getTrackOffers, ratingEligibility, type RatingEligibility } from '../lib/career';
 import { Modal, PageHeader } from '../components/ui';
 
 interface TrainingViewProps {
@@ -45,9 +45,17 @@ export function TrainingView({
   const [issued, setIssued] = useState<IssuedState | null>(null);
   const [enrolError, setEnrolError] = useState<string | null>(null);
 
+  const trackOffers = useMemo(() => getTrackOffers(career), [career]);
+  const switchRequirements = useMemo(
+    () => new Map(trackOffers.map((offer) => [offer.requiredRatingId, offer])),
+    [trackOffers],
+  );
   const allTrackRatings = useMemo(
-    () => TYPE_RATINGS.filter((rating) => rating.uses.includes(pilot.focus)),
-    [pilot.focus],
+    () =>
+      TYPE_RATINGS.filter(
+        (rating) => rating.uses.includes(pilot.focus) || switchRequirements.has(rating.id),
+      ),
+    [pilot.focus, switchRequirements],
   );
 
   const trackRatings = useMemo(() => {
@@ -68,6 +76,14 @@ export function TrainingView({
     .filter((entry) => entry.type === 'training' && entry.amount < 0)
     .reduce((sum, entry) => sum + Math.abs(entry.amount), 0);
   const openCount = trackRatings.filter((item) => item.status === 'open').length;
+  const missingSwitchOffers = trackOffers.filter((offer) => !offer.eligible);
+  const switchLicenseNames = Array.from(
+    new Set(
+      missingSwitchOffers.map(
+        (offer) => RATINGS_BY_ID[offer.requiredRatingId]?.name ?? offer.requiredRatingId,
+      ),
+    ),
+  );
   const ownedTracked = pilot.ratingIds.length;
   const nextMajorUnlock = pilot.ratingIds.length < 2 ? 2 - pilot.ratingIds.length : 0;
   const cheapestEntry = [...TYPE_RATINGS]
@@ -75,6 +91,8 @@ export function TrainingView({
     .sort((a, b) => a.cost - b.cost)[0] ?? null;
 
   const reviewItem = trackRatings.find((item) => item.rating.id === reviewId) ?? null;
+  const reviewSwitchOffer = reviewItem ? switchRequirements.get(reviewItem.rating.id) ?? null : null;
+  const reviewOffTrack = Boolean(reviewItem && reviewSwitchOffer && !reviewItem.rating.uses.includes(pilot.focus));
   const currency = currencyStatus(career, new Date().toISOString());
   const needsRecurrent = Boolean(pilot.employerId) && !currency.current;
 
@@ -170,7 +188,10 @@ export function TrainingView({
           <span className="training-stat__icon"><GraduationCap size={18} /></span>
           <div>
             <span>Open for enrollment</span>
-            <strong>{openCount}<small> on your {pilot.focus} track</small></strong>
+            <strong>
+              {openCount}
+              <small>{switchRequirements.size > 0 ? ' incl. switch licences' : ` on your ${pilot.focus} track`}</small>
+            </strong>
           </div>
         </div>
         <div className="training-stat card">
@@ -188,6 +209,22 @@ export function TrainingView({
           </div>
         </div>
       </div>
+
+      {trackOffers.length > 0 && (
+        <div className="callout callout--brand training-note">
+          <GraduationCap size={16} />
+          <span>
+            <strong>{missingSwitchOffers.length > 0 ? 'Track switch licences needed.' : 'Track switch offers ready.'}</strong>{' '}
+            {missingSwitchOffers.length > 0
+              ? `Buy ${switchLicenseNames.join(', ')} in the Academy to accept your cross-track offer${trackOffers.length === 1 ? '' : 's'} in the Airline office.`
+              : `Your cross-track offer${trackOffers.length === 1 ? '' : 's'} can be reviewed in the Airline office.`}{' '}
+            Your progress stays saved.{' '}
+            <button type="button" className="text-link" onClick={() => onNavigate('career')}>
+              View offers
+            </button>
+          </span>
+        </div>
+      )}
 
       {pilot.ratingIds.length === 0 ? (
         <div className="callout callout--brand training-note">
@@ -212,8 +249,12 @@ export function TrainingView({
       <div className="rating-grid">
         {trackRatings.map(({ rating, eligibility, owned, status }) => {
           const covers = rating.covers.map((code) => AIRCRAFT[code]).filter(Boolean);
+          const switchOffer = switchRequirements.get(rating.id) ?? null;
+          const offTrack = Boolean(switchOffer && !rating.uses.includes(pilot.focus));
+          const switchRequired = Boolean(switchOffer && !owned);
+          const ratingTrack = offTrack ? switchOffer!.toFocus : pilot.focus;
           const airlinesUsing = Object.values(AIRLINES_BY_ID).filter(
-            (airline) => airline.cargo === (pilot.focus === 'cargo') && airline.fleet.some((code) => rating.covers.includes(code)),
+            (airline) => airline.cargo === (ratingTrack === 'cargo') && airline.fleet.some((code) => rating.covers.includes(code)),
           ).length;
           return (
             <article className={`card rating-card rating-card--${status}`} key={rating.id}>
@@ -228,6 +269,12 @@ export function TrainingView({
                 )}
               </div>
               <h3 className="rating-card__name">{rating.name}</h3>
+              {switchRequired && (
+                <p className="rating-card__reason">
+                  {offTrack ? 'Required' : 'Also required'} for your {switchOffer!.toFocus} track switch offer. Buy this
+                  licence to accept it in the Airline office.
+                </p>
+              )}
               <p className="rating-card__desc">{rating.description}</p>
 
               <div className="rating-card__covers">
@@ -439,7 +486,12 @@ export function TrainingView({
             <ul className="enrol__reqs">
               {reviewItem.eligibility.eligible ? (
                 <>
-                  <li><CheckCircle size={15} /> Track: {pilot.focus === 'cargo' ? 'Cargo' : 'Passenger'} rating accepted</li>
+                  <li>
+                    <CheckCircle size={15} /> Track:{' '}
+                    {reviewOffTrack
+                      ? `${reviewSwitchOffer!.toFocus === 'cargo' ? 'Cargo' : 'Passenger'} switch rating accepted`
+                      : `${pilot.focus === 'cargo' ? 'Cargo' : 'Passenger'} rating accepted`}
+                  </li>
                   <li><CheckCircle size={15} /> Sufficient funds ({formatMoney(pilot.balance)} available)</li>
                   <li><CheckCircle size={15} /> Rank requirement met ({RANKS[pilot.rankIndex]?.name})</li>
                 </>

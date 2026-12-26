@@ -124,7 +124,7 @@ export default function App() {
   const [view, setView] = useState<ViewId>(boot.career?.activeFlight ? 'active' : 'overview');
   const [result, setResult] = useState<CompleteFlightResult | null>(null);
   const [pendingRouteId, setPendingRouteId] = useState<string | null>(null);
-  const [careerTab, setCareerTab] = useState<'offers' | 'ranks'>('offers');
+  const [careerTab, setCareerTab] = useState<'offers' | 'switch' | 'ranks'>('offers');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [simbrief, setSimbrief] = useState<SimBriefUiState>({ plan: null, loading: false, error: null });
@@ -538,7 +538,7 @@ export default function App() {
   }, []);
 
   const openCareerTab = useCallback(
-    (tab: 'offers' | 'ranks') => {
+    (tab: 'offers' | 'switch' | 'ranks') => {
       setCareerTab(tab);
       navigate('career');
     },

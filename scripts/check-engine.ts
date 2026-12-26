@@ -1,4 +1,4 @@
-import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, startFreeFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds } from '../src/lib/career';
+import { createCareer, createDemoCareer, completeTypeRating, getOffers, acceptOffer, applyToAirlines, getApplicationChoices, updatePreferredRegions, startFlight, startFreeFlight, completeFlight, nextRankInfo, landingAverage, ratingEligibility, dutyStatus, currencyStatus, divertFlight, bidRoster, reserveFlight, cancelReservation, completeRecurrentTraining, claimMonthlySalary, nextSalaryAvailableAt, RECURRENT_COST, awardBase, baseSeniorityRequirement, baseDemandFor, seniorityPoints, requestBaseTransfer, pilotPerformance, majorOfferThresholds, getTrackOffers, acceptTrackOffer, estimatedMonthlyPayFor } from '../src/lib/career';
 import { ALL_ROUTES, AIRLINE_ROUTES, blockMinutesFor, getRoute } from '../src/data/networks';
 import { AIRLINES, airlineRatingIds, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS, matchSimAircraftTitle } from '../src/data/fleet';
@@ -210,6 +210,159 @@ if (!s.pilot.baseIata || s.pilot.baseHistory?.length !== 1 || s.pilot.baseHistor
   }
   console.log('performance offers', { high: high.score, highTier: high.tier, weak: weak.score, weakTier: weak.tier, regionalLateral: regionalOffers.filter((item) => item.tier === 'regional' && item.eligible && item.airlineId !== 'skywest').length });
   void now;
+}
+
+// Cross-track offers: licence gate, progress kept, pay comparison and server rules.
+{
+  const cadetBase = createCareer({ name: 'Track Switch', focus: 'passenger', path: 'cadet' });
+  if (getTrackOffers(cadetBase).length !== 0) throw new Error('A free agent should not get track switch offers.');
+
+  const regional = structuredClone(cadetBase);
+  Object.assign(regional.pilot, {
+    employerId: 'skywest',
+    focus: 'passenger' as const,
+    baseIata: 'SLC',
+    rankIndex: 2,
+    ratingIds: ['e175'],
+    hiredAt: '2025-01-01T00:00:00.000Z',
+    createdAt: '2025-01-01T00:00:00.000Z',
+  });
+  const regionalOffers = getTrackOffers(regional);
+  if (regionalOffers.length === 0) throw new Error('A passenger regional pilot should receive cargo feeder offers.');
+  if (
+    !regionalOffers.every(
+      (offer) =>
+        offer.fromFocus === 'passenger' &&
+        offer.toFocus === 'cargo' &&
+        offer.tier === 'regional' &&
+        getAirline(offer.airlineId)?.cargo === true &&
+        getAirline(offer.airlineId)?.tier === 'regional',
+    )
+  ) {
+    throw new Error('Regional passenger track offers should come from cargo regional feeders.');
+  }
+  const offer = regionalOffers[0];
+  const offerAirline = getAirline(offer.airlineId)!;
+  if (offer.eligible) throw new Error('A cross-track offer should need its new licence first.');
+  if (offer.payDifference !== offer.newMonthlyPay - offer.currentMonthlyPay) {
+    throw new Error('Track offer pay difference does not match the two pay estimates.');
+  }
+  if (offer.currentMonthlyPay !== estimatedMonthlyPayFor(regional.pilot, getAirline('skywest')!)) {
+    throw new Error('Track offer current pay estimate does not match the current airline.');
+  }
+  if (offer.newMonthlyPay !== estimatedMonthlyPayFor(regional.pilot, offerAirline, offer.aircraftCode)) {
+    throw new Error('Track offer new pay estimate does not match the offered airline.');
+  }
+  if (offer.payPercentChange === null) throw new Error('Track offer is missing its pay percentage change.');
+  let blocked = false;
+  try {
+    acceptTrackOffer(regional, offer.airlineId);
+  } catch (error) {
+    blocked = /licence/i.test(error instanceof Error ? error.message : '');
+  }
+  if (!blocked) throw new Error('A track offer was accepted without the required licence.');
+  if (regional.pilot.employerId !== 'skywest' || regional.pilot.focus !== 'passenger') {
+    throw new Error('A blocked track offer changed the current employer or track.');
+  }
+  const licenceCheck = ratingEligibility(regional, offer.requiredRatingId);
+  if (!licenceCheck.eligible) throw new Error(`Switch licence should be open for purchase: ${licenceCheck.reasons.join(' ')}`);
+  const rated = completeTypeRating(regional, offer.requiredRatingId).state;
+  const sameOffer = getTrackOffers(rated).find((item) => item.airlineId === offer.airlineId);
+  if (!sameOffer?.eligible) throw new Error('The same track offer should become eligible after buying the licence.');
+  const progress = {
+    hours: rated.pilot.hours,
+    flights: rated.pilot.flights,
+    logs: rated.log.length,
+    ratings: rated.pilot.ratingIds.length,
+    startPath: rated.pilot.startPath,
+  };
+  const switched = acceptTrackOffer(rated, offer.airlineId);
+  if (switched.state.pilot.employerId !== offer.airlineId || switched.state.pilot.focus !== 'cargo') {
+    throw new Error('Accepting a cargo feeder offer did not move the pilot to the cargo track.');
+  }
+  if (
+    switched.state.pilot.hours !== progress.hours ||
+    switched.state.pilot.flights !== progress.flights ||
+    switched.state.log.length !== progress.logs ||
+    switched.state.pilot.ratingIds.length !== progress.ratings ||
+    switched.state.pilot.startPath !== progress.startPath ||
+    !switched.state.pilot.ratingIds.includes(offer.requiredRatingId)
+  ) {
+    throw new Error('A track switch did not keep the pilot progress and purchased licence.');
+  }
+  serverRules.validateCareerEconomics(switched.state, (message: string) => {
+    throw new Error(`Track switch state failed server economics checks: ${message}`);
+  });
+
+  const lcc = structuredClone(cadetBase);
+  Object.assign(lcc.pilot, {
+    employerId: 'southwest',
+    focus: 'passenger' as const,
+    baseIata: 'DAL',
+    rankIndex: 3,
+    ratingIds: ['b737'],
+    hiredAt: '2025-01-01T00:00:00.000Z',
+    createdAt: '2025-02-01T00:00:00.000Z',
+  });
+  const lccOffers = getTrackOffers(lcc);
+  if (lccOffers.length === 0) throw new Error('A low-cost passenger pilot should have a chance at a major cargo offer.');
+  if (
+    !lccOffers.every(
+      (item) =>
+        item.fromFocus === 'passenger' &&
+        item.toFocus === 'cargo' &&
+        item.tier === 'major' &&
+        getAirline(item.airlineId)?.cargo === true &&
+        getAirline(item.airlineId)?.tier === 'major',
+    )
+  ) {
+    throw new Error('Low-cost passenger track offers should come from major cargo airlines.');
+  }
+  const lccOffer = lccOffers[0];
+  if (lccOffer.eligible) throw new Error('A major cargo track offer should also need its licence first.');
+  const lccRated = completeTypeRating(lcc, lccOffer.requiredRatingId).state;
+  const lccSwitched = acceptTrackOffer(lccRated, lccOffer.airlineId).state;
+  if (lccSwitched.pilot.focus !== 'cargo' || getAirline(lccSwitched.pilot.employerId)?.tier !== 'major') {
+    throw new Error('Accepting a major cargo offer did not switch the low-cost pilot to cargo.');
+  }
+  serverRules.validateCareerEconomics(lccSwitched, (message: string) => {
+    throw new Error(`LCC track switch state failed server economics checks: ${message}`);
+  });
+
+  const cargo = structuredClone(cadetBase);
+  Object.assign(cargo.pilot, {
+    employerId: 'swiftair',
+    focus: 'cargo' as const,
+    baseIata: 'LEJ',
+    rankIndex: 2,
+    ratingIds: ['atr72'],
+    hiredAt: '2025-01-01T00:00:00.000Z',
+    createdAt: '2025-03-01T00:00:00.000Z',
+  });
+  const cargoOffers = getTrackOffers(cargo);
+  if (cargoOffers.length === 0) throw new Error('A cargo regional pilot should receive passenger regional offers.');
+  if (
+    !cargoOffers.every(
+      (item) =>
+        item.fromFocus === 'cargo' &&
+        item.toFocus === 'passenger' &&
+        item.tier === 'regional' &&
+        getAirline(item.airlineId)?.cargo === false &&
+        getAirline(item.airlineId)?.tier === 'regional',
+    )
+  ) {
+    throw new Error('Cargo regional track offers should come from passenger regionals.');
+  }
+  console.log('track switch offers', {
+    regional: regionalOffers.length,
+    lcc: lccOffers.length,
+    cargo: cargoOffers.length,
+    pay: {
+      current: offer.currentMonthlyPay,
+      next: offer.newMonthlyPay,
+      difference: offer.payDifference,
+    },
+  });
 }
 
 // Regional fast-start: top choices, LCC chance and denied-all fallback.
