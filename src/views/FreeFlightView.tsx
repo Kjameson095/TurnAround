@@ -10,7 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { CareerState, ViewId } from '../types';
-import { getAirport } from '../data/airports';
+import { AIRPORT_REGIONS, airportRegion, getAirport, type Airport, type AirportRegion } from '../data/airports';
 import { getAirline } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
 import { ALL_ROUTES, blockMinutesFor, cruiseAltitudeFor } from '../data/networks';
@@ -25,6 +25,8 @@ interface FreeFlightViewProps {
 }
 
 type LengthFilter = 'all' | 'under60' | '60to120' | '120to240' | 'over240';
+type AreaFilter = 'all' | AirportRegion;
+type FlightTypeFilter = 'all' | 'passenger' | 'cargo';
 
 const LENGTH_OPTIONS: { value: LengthFilter; label: string }[] = [
   { value: 'all', label: 'Any length' },
@@ -42,6 +44,11 @@ const FREE_AIRLINES = Array.from(new Set(ALL_ROUTES.map((route) => route.airline
 
 const ALL_AIRCRAFT = Object.values(AIRCRAFT).sort((a, b) => a.name.localeCompare(b.name));
 
+const ROUTE_AIRPORTS = Array.from(new Set(ALL_ROUTES.flatMap((route) => [route.origin, route.destination])))
+  .map((iata) => getAirport(iata))
+  .filter((airport): airport is Airport => Boolean(airport))
+  .sort((a, b) => a.city.localeCompare(b.city) || a.iata.localeCompare(b.iata));
+
 function matchesLength(blockMinutes: number, filter: LengthFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'under60') return blockMinutes < 60;
@@ -54,6 +61,10 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
   const pilot = career.pilot;
   const [airlineId, setAirlineId] = useState('all');
   const [aircraftCode, setAircraftCode] = useState('route');
+  const [originId, setOriginId] = useState('all');
+  const [destinationId, setDestinationId] = useState('all');
+  const [area, setArea] = useState<AreaFilter>('all');
+  const [flightType, setFlightType] = useState<FlightTypeFilter>('all');
   const [length, setLength] = useState<LengthFilter>('all');
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(25);
@@ -72,6 +83,12 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
     const q = query.trim().toLowerCase();
     return ALL_ROUTES.filter((route) => {
       if (airlineId !== 'all' && route.airlineId !== airlineId) return false;
+      if (originId !== 'all' && route.origin !== originId) return false;
+      if (destinationId !== 'all' && route.destination !== destinationId) return false;
+      if (flightType !== 'all' && route.cargo !== (flightType === 'cargo')) return false;
+      const originRegion = airportRegion(route.origin);
+      const destinationRegion = airportRegion(route.destination);
+      if (area !== 'all' && (originRegion !== area || destinationRegion !== area)) return false;
       const airline = getAirline(route.airlineId);
       if (selectedAircraft && (!airline || !isAircraftAllowedForFreeRoute(airline, route, selectedAircraft))) return false;
       const effectiveMinutes = selectedAircraft
@@ -79,14 +96,24 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
         : route.blockMinutes;
       if (!matchesLength(effectiveMinutes, length)) return false;
       if (!q) return true;
+      const originAirport = getAirport(route.origin);
+      const destinationAirport = getAirport(route.destination);
       const aircraft = AIRCRAFT[route.aircraftCode];
       const haystack = [
         route.flightNo,
         route.callsign,
         route.origin,
         route.destination,
-        getAirport(route.origin)?.city,
-        getAirport(route.destination)?.city,
+        originAirport?.name,
+        originAirport?.city,
+        originAirport?.country,
+        originAirport?.icao,
+        destinationAirport?.name,
+        destinationAirport?.city,
+        destinationAirport?.country,
+        destinationAirport?.icao,
+        originRegion,
+        destinationRegion,
         airline?.name,
         airline?.iata,
         airline?.icao,
@@ -101,10 +128,18 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [airlineId, selectedAircraft, length, query]);
+  }, [airlineId, selectedAircraft, originId, destinationId, area, flightType, length, query]);
 
   const visible = filtered.slice(0, visibleCount);
-  const filtersDirty = airlineId !== 'all' || aircraftCode !== 'route' || length !== 'all' || query.trim() !== '';
+  const filtersDirty =
+    airlineId !== 'all' ||
+    aircraftCode !== 'route' ||
+    originId !== 'all' ||
+    destinationId !== 'all' ||
+    area !== 'all' ||
+    flightType !== 'all' ||
+    length !== 'all' ||
+    query.trim() !== '';
 
   function resetPaging() {
     setVisibleCount(25);
@@ -113,6 +148,10 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
   function clearFilters() {
     setAirlineId('all');
     setAircraftCode('route');
+    setOriginId('all');
+    setDestinationId('all');
+    setArea('all');
+    setFlightType('all');
     setLength('all');
     setQuery('');
     setVisibleCount(25);
@@ -134,7 +173,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
       <PageHeader
         kicker={`Free flight · ${ALL_ROUTES.length.toLocaleString('en-US')} routes`}
         title="Free flight board"
-        subtitle="Pick any airline, route and aircraft. Aircraft choices follow the airline fleet, route cargo type and range. No type rating or airline job is needed."
+        subtitle="Pick any airline, route and aircraft. Filter by area, origin, destination, flight type, length, airline or aircraft. Aircraft choices follow the airline fleet, route cargo type and range. No type rating or airline job is needed."
         actions={
           <div className="board-summary">
             <div>
@@ -235,6 +274,84 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
             ))}
           </div>
           <div className="board-filters__selects">
+            <label className="sr-only" htmlFor="free-area-filter">
+              Filter by area, both airports in the area
+            </label>
+            <select
+              id="free-area-filter"
+              className="input select board-select"
+              title="Area: both airports must be in the selected area"
+              aria-label="Filter by area, both airports in the area"
+              value={area}
+              onChange={(event) => {
+                setArea(event.target.value as AreaFilter);
+                resetPaging();
+              }}
+            >
+              <option value="all">All areas</option>
+              {AIRPORT_REGIONS.map((region) => (
+                <option key={region} value={region}>
+                  {region}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor="free-origin-filter">
+              Filter by origin airport
+            </label>
+            <select
+              id="free-origin-filter"
+              className="input select board-select"
+              title="Origin airport"
+              value={originId}
+              onChange={(event) => {
+                setOriginId(event.target.value);
+                resetPaging();
+              }}
+            >
+              <option value="all">Any origin</option>
+              {ROUTE_AIRPORTS.map((airport) => (
+                <option key={airport.iata} value={airport.iata}>
+                  From {airport.iata} · {airport.city}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor="free-destination-filter">
+              Filter by destination airport
+            </label>
+            <select
+              id="free-destination-filter"
+              className="input select board-select"
+              title="Destination airport"
+              value={destinationId}
+              onChange={(event) => {
+                setDestinationId(event.target.value);
+                resetPaging();
+              }}
+            >
+              <option value="all">Any destination</option>
+              {ROUTE_AIRPORTS.map((airport) => (
+                <option key={airport.iata} value={airport.iata}>
+                  To {airport.iata} · {airport.city}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor="free-type-filter">
+              Filter by flight type
+            </label>
+            <select
+              id="free-type-filter"
+              className="input select board-select"
+              title="Flight type"
+              value={flightType}
+              onChange={(event) => {
+                setFlightType(event.target.value as FlightTypeFilter);
+                resetPaging();
+              }}
+            >
+              <option value="all">All flight types</option>
+              <option value="passenger">Passenger</option>
+              <option value="cargo">Cargo</option>
+            </select>
             <label className="sr-only" htmlFor="free-airline-filter">
               Filter by airline
             </label>
@@ -300,7 +417,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           <EmptyState
             icon={Search}
             title="No routes match"
-            text="Try another airline or aircraft, change the flight length, or clear the search. Aircraft must be in the airline fleet and match the route cargo type and range."
+            text="Try another area, origin, destination, airline, aircraft or flight type, change the flight length, or clear the search. Aircraft must be in the airline fleet and match the route cargo type and range."
             action={
               <button type="button" className="btn btn--outline" onClick={clearFilters}>
                 Clear filters

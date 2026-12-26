@@ -197,3 +197,69 @@ export const AIRPORT_LIST: Airport[] = Object.values(AIRPORTS);
 export function getAirport(iata: string): Airport {
   return AIRPORTS[iata.toUpperCase()];
 }
+
+export const AIRPORT_REGIONS = [
+  'North America',
+  'Caribbean',
+  'South America',
+  'Europe',
+  'Africa',
+  'Middle East',
+  'Asia',
+  'Oceania',
+] as const;
+
+export type AirportRegion = (typeof AIRPORT_REGIONS)[number];
+
+const REGION_BY_COUNTRY: Record<string, AirportRegion> = {};
+function addCountries(region: AirportRegion, codes: string) {
+  for (const code of codes.split(' ')) REGION_BY_COUNTRY[code] = region;
+}
+
+addCountries(
+  'North America',
+  'US CA MX CR PA GT BZ SV HN NI BM GL PM',
+);
+addCountries(
+  'Caribbean',
+  'AG AI AW BB BL BQ BS CU CW DM DO GD GP HT JM KN KY LC MF MQ MS PR SX TC TT VC VG VI',
+);
+addCountries(
+  'South America',
+  'AR BO BR CL CO EC FK GF GY PE PY SR UY VE',
+);
+addCountries(
+  'Europe',
+  'AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GG GI GR HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SK SM TR UA VA',
+);
+addCountries(
+  'Africa',
+  'AO BF BI BJ BW CD CF CG CI CM CV DJ DZ EG EH ER ET GA GH GM GN GQ GW KE KM LR LS LY MA MG ML MR MU MW MZ NA NE NG RE RW SC SD SH SL SN SO SS ST SZ TD TG TN TZ UG YT ZA ZM ZW',
+);
+addCountries(
+  'Middle East',
+  'AE BH IL IQ IR JO KW LB OM PS QA SA SY YE',
+);
+addCountries(
+  'Asia',
+  'AF AM AZ BD BN BT CN GE HK ID IN JP KG KH KP KR KZ LA LK MM MN MO MV MY NP PH PK SG TH TJ TL TM TW UZ VN',
+);
+addCountries(
+  'Oceania',
+  'AS AU CK FJ FM GU KI MH NC NF NR NU NZ PF PG PN PW SB TK TO TV VU WF WS',
+);
+
+export function airportRegion(iata: string): AirportRegion | null {
+  const airport = getAirport(iata);
+  if (!airport) return null;
+  const byCountry = REGION_BY_COUNTRY[airport.country];
+  if (byCountry) return byCountry;
+  const prefix = (airport.tz || '').split('/')[0];
+  if (prefix === 'Europe') return 'Europe';
+  if (prefix === 'Africa') return 'Africa';
+  if (prefix === 'Australia' || prefix === 'Pacific') return 'Oceania';
+  if (prefix === 'Asia') return 'Asia';
+  if (prefix === 'Indian') return 'Africa';
+  if (prefix === 'America') return airport.lat >= 14 ? 'North America' : 'South America';
+  return null;
+}
