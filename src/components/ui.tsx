@@ -4,6 +4,7 @@ import { X, type LucideIcon } from 'lucide-react';
 import type { Airline } from '../types';
 import { airlineLogoPath } from '../data/airlines';
 import { clamp, gradeClass } from '../lib/aviation';
+import { t } from '../lib/i18n';
 
 export function BrandMark({ compact = false, light = false }: { compact?: boolean; light?: boolean }) {
   return (
@@ -13,7 +14,7 @@ export function BrandMark({ compact = false, light = false }: { compact?: boolea
       </span>
       <span className="brand__text">
         <span className="brand__name">TurnAround</span>
-        {!compact && <span className="brand__tag">Airline career companion</span>}
+        {!compact && <span className="brand__tag">{t('common.appTagline')}</span>}
       </span>
     </span>
   );
@@ -72,7 +73,7 @@ export function GradeBadge({
   return (
     <span
       className={`grade-badge grade-badge--${gradeClass(overall)} grade-badge--${size}`}
-      aria-label={`Landing grade ${grade}, ${overall} out of 100`}
+      aria-label={t('common.landingGrade', { grade, overall })}
     >
       {grade}
     </span>
@@ -177,7 +178,7 @@ export function Modal({
                 </h2>
               )}
             </div>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close dialog">
+            <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.closeDialog')}>
               <X size={18} />
             </button>
           </div>

@@ -14,6 +14,8 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Coins,
+  Languages,
   Upload,
   Wifi,
   WifiOff,
@@ -23,6 +25,8 @@ import { parseCareerBackup } from '../lib/storage';
 import { requestWeather } from '../lib/api';
 import { WEATHER_SOURCE_OPTIONS } from '../lib/weather';
 import { formatDate, formatDuration, timeAgo } from '../lib/aviation';
+import { CURRENCY_OPTIONS, LOCALE_OPTIONS, formatNumber, isCurrencyCode, isLocaleCode } from '../lib/locale';
+import { t, type TranslationKey } from '../lib/i18n';
 import { Modal, PageHeader } from '../components/ui';
 
 interface SimBriefState {
@@ -58,6 +62,18 @@ const IDLE_TESTS: Record<TestKind, TestStatus> = {
   beyondatc: { state: 'idle' },
 };
 
+const WEATHER_HINT_KEYS: Record<WeatherSourceId, TranslationKey> = {
+  auto: 'weather.source.auto.hint',
+  sayintentions: 'weather.source.sayintentions.hint',
+  beyondatc: 'weather.source.beyondatc.hint',
+  vatsim: 'weather.source.vatsim.hint',
+  ivao: 'weather.source.ivao.hint',
+};
+
+function weatherSourceName(id: WeatherSourceId, fallback: string): string {
+  return id === 'auto' ? t('weather.source.auto') : fallback;
+}
+
 function TestResult({ status }: { status: TestStatus }) {
   if (status.state === 'idle') return null;
   const tone = status.state === 'testing' ? 'info' : status.state === 'ok' ? 'good' : status.state === 'warn' ? 'warn' : 'bad';
@@ -72,7 +88,7 @@ function TestResult({ status }: { status: TestStatus }) {
       ) : (
         <WifiOff size={15} />
       )}
-      <span>{status.state === 'testing' ? 'Testing connection…' : status.message}</span>
+      <span>{status.state === 'testing' ? t('settings.test.testing') : status.message}</span>
     </div>
   );
 }
@@ -114,8 +130,8 @@ function KeyInput({
           type="button"
           className="input-wrap__btn"
           onClick={onToggleShow}
-          aria-label={show ? `Hide ${label}` : `Show ${label}`}
-          title={show ? 'Hide' : 'Show'}
+          aria-label={show ? t('settings.keyInput.hideLabel', { label }) : t('settings.keyInput.showLabel', { label })}
+          title={show ? t('common.hide') : t('common.show')}
         >
           {show ? <EyeOff size={16} /> : <Eye size={16} />}
         </button>
@@ -177,7 +193,7 @@ export function IntegrationsView({
     event.preventDefault();
     const id = simbriefDraft.trim();
     if (id !== '' && !/^\d{1,7}$/.test(id)) {
-      setSimbriefError('A SimBrief Pilot ID is a number with 1 to 7 digits.');
+      setSimbriefError(t('settings.simbrief.invalidId'));
       return;
     }
     setSimbriefError(null);
@@ -186,9 +202,16 @@ export function IntegrationsView({
     setSimbriefSaving(false);
     if (result.ok) {
       setSimbriefDraft(id);
-      toast(id ? (id === settings.simbriefUserId ? 'SimBrief refreshed.' : 'SimBrief connected. Latest OFP loaded.') : 'SimBrief link removed.', 'success');
+      toast(
+        id
+          ? id === settings.simbriefUserId
+            ? t('settings.simbrief.toastRefreshed')
+            : t('settings.simbrief.toastConnected')
+          : t('settings.simbrief.toastRemoved'),
+        'success',
+      );
     } else {
-      setSimbriefError(result.error ?? 'Could not load your SimBrief flight plan.');
+      setSimbriefError(result.error ?? t('settings.simbrief.loadFailed'));
     }
   }
 
@@ -202,16 +225,19 @@ export function IntegrationsView({
       if (kind === 'vatsim') {
         const network = result.network.vatsim;
         if (!network?.connected) {
-          setTest(kind, { state: 'fail', message: network?.error ?? 'The VATSIM network feed did not respond. Try again shortly.' });
+          setTest(kind, { state: 'fail', message: network?.error ?? t('settings.vatsim.testOffline') });
         } else if (airport?.available) {
           setTest(kind, {
             state: 'ok',
-            message: `VATSIM connected. EGLL METAR loaded. ${network.pilotsOnline.toLocaleString('en-US')} pilots and ${network.totalControllers} controllers are online right now.`,
+            message: t('settings.vatsim.testOk', {
+              pilots: formatNumber(network.pilotsOnline),
+              controllers: formatNumber(network.totalControllers),
+            }),
           });
         } else {
           setTest(kind, {
             state: 'warn',
-            message: `VATSIM network is reachable (${network.pilotsOnline.toLocaleString('en-US')} pilots online), but the METAR feed did not return EGLL. ${note}`,
+            message: t('settings.vatsim.testWarn', { pilots: formatNumber(network.pilotsOnline), note }),
           });
         }
         return;
@@ -220,23 +246,25 @@ export function IntegrationsView({
       if (kind === 'ivao') {
         const network = result.network.ivao;
         if (!network?.connected) {
-          setTest(kind, { state: 'fail', message: network?.error ?? 'The IVAO public feed did not respond. Try again shortly.' });
+          setTest(kind, { state: 'fail', message: network?.error ?? t('settings.ivao.testOffline') });
         } else if (airport?.available) {
           setTest(kind, {
             state: 'ok',
-            message: `IVAO connected. EGLL weather loaded${nextSettings.ivaoApiKey ? ' with your API key' : ' from live online ATIS'}. ${network.pilotsOnline.toLocaleString('en-US')} pilots are online.`,
+            message: nextSettings.ivaoApiKey
+              ? t('settings.ivao.testOkKey', { pilots: formatNumber(network.pilotsOnline) })
+              : t('settings.ivao.testOkAtis', { pilots: formatNumber(network.pilotsOnline) }),
           });
         } else if (/rejected the API key/i.test(note)) {
           setTest(kind, { state: 'fail', message: note });
         } else if (nextSettings.ivaoApiKey) {
           setTest(kind, {
             state: 'warn',
-            message: `IVAO public feed is online (${network.pilotsOnline.toLocaleString('en-US')} pilots), but direct weather failed. ${note}`,
+            message: t('settings.ivao.testWarnDirect', { pilots: formatNumber(network.pilotsOnline), note }),
           });
         } else {
           setTest(kind, {
             state: 'warn',
-            message: `IVAO public feed is online (${network.pilotsOnline.toLocaleString('en-US')} pilots). EGLL has no online ATIS right now, so no METAR came back. Save an IVAO API key for direct airport METAR and TAF coverage.`,
+            message: t('settings.ivao.testWarnNoAtis', { pilots: formatNumber(network.pilotsOnline) }),
           });
         }
         return;
@@ -246,10 +274,10 @@ export function IntegrationsView({
         if (airport?.available) {
           setTest(kind, {
             state: 'ok',
-            message: 'SayIntentions connected. EGLL weather loaded through the SAPI weather service.',
+            message: t('settings.si.testOk'),
           });
         } else {
-          setTest(kind, { state: 'fail', message: note || 'SayIntentions did not return weather for EGLL.' });
+          setTest(kind, { state: 'fail', message: note || t('settings.si.testFail') });
         }
         return;
       }
@@ -258,19 +286,17 @@ export function IntegrationsView({
         if (airport?.available) {
           setTest(kind, {
             state: 'ok',
-            message: `BeyondATC local ACARS connected. EGLL weather${airport.atis ? ' and ATIS' : ''} loaded from this PC.`,
+            message: airport.atis ? t('settings.batc.testOkAtis') : t('settings.batc.testOkNoAtis'),
           });
         } else {
           setTest(kind, {
             state: 'warn',
-            message:
-              note ||
-              'BeyondATC did not answer on its local weather port. Start BeyondATC with the local ACARS/CPDLC service enabled on this PC, then test again.',
+            message: note || t('settings.batc.testWarn'),
           });
         }
       }
     } catch (error) {
-      setTest(kind, { state: 'fail', message: error instanceof Error ? error.message : 'Connection test failed.' });
+      setTest(kind, { state: 'fail', message: error instanceof Error ? error.message : t('settings.test.failed') });
     }
   }
 
@@ -300,7 +326,7 @@ export function IntegrationsView({
     onSettingsChange(next);
     setIvaoDraft('');
     setTest('ivao', { state: 'idle' });
-    toast('IVAO API key removed.', 'info');
+    toast(t('settings.ivao.keyRemoved'), 'info');
   }
 
   function clearSayIntentionsKeys() {
@@ -309,16 +335,16 @@ export function IntegrationsView({
     setSiApiDraft('');
     setSiDevDraft('');
     setTest('sayintentions', { state: 'idle' });
-    toast('SayIntentions keys removed.', 'info');
+    toast(t('settings.si.keysRemoved'), 'info');
   }
 
   async function handleBackup() {
     setBackupBusy(true);
     try {
       const { filename } = await onExportCareer();
-      toast(`Backup downloaded: ${filename}`, 'success');
+      toast(t('settings.data.backupDownloaded', { filename }), 'success');
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not export your career.', 'error');
+      toast(error instanceof Error ? error.message : t('settings.data.exportFailed'), 'error');
     } finally {
       setBackupBusy(false);
     }
@@ -335,7 +361,7 @@ export function IntegrationsView({
     if (!file) return;
     setImportError(null);
     if (file.size > 2 * 1024 * 1024) {
-      const message = 'That file is too large to be a TurnAround backup.';
+      const message = t('settings.data.tooLarge');
       setImportError(message);
       toast(message, 'error');
       return;
@@ -344,7 +370,7 @@ export function IntegrationsView({
       const backup = parseCareerBackup(await file.text());
       setPendingImport({ filename: file.name, backup });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not read that backup file.';
+      const message = error instanceof Error ? error.message : t('settings.data.readFailed');
       setImportError(message);
       toast(message, 'error');
     }
@@ -360,17 +386,25 @@ export function IntegrationsView({
       const filename = pendingImport.filename;
       setPendingImport(null);
       setImportError(null);
-      toast(`Career restored from ${filename}.`, 'success');
+      toast(t('settings.data.restored', { filename }), 'success');
     } else {
-      setImportError(result.error ?? 'Could not restore the backup.');
+      setImportError(result.error ?? t('settings.data.restoreFailed'));
     }
   }
 
   const briefingsUsingDefault = WEATHER_SOURCE_OPTIONS.find((option) => option.id === settings.defaultWeatherSource);
+  const defaultWeatherLabel = briefingsUsingDefault
+    ? weatherSourceName(briefingsUsingDefault.id, briefingsUsingDefault.label)
+    : '';
+  const defaultWeatherHint = briefingsUsingDefault ? t(WEATHER_HINT_KEYS[briefingsUsingDefault.id]) : '';
   const sessionLabel = telemetry?.session
-    ? ({ waiting: 'waiting for takeoff', airborne: 'in flight', rollout: 'rollout', complete: 'PIREP ready', failed: 'verification failed' } as const)[
-        telemetry.session.state
-      ]
+    ? ({
+        waiting: t('settings.msfs.sessionWaiting'),
+        airborne: t('settings.msfs.sessionAirborne'),
+        rollout: t('settings.msfs.sessionRollout'),
+        complete: t('settings.msfs.sessionComplete'),
+        failed: t('settings.msfs.sessionFailed'),
+      } as const)[telemetry.session.state]
     : '';
   const ivaoDirty = ivaoDraft.trim() !== settings.ivaoApiKey;
   const siDirty = siApiDraft.trim() !== settings.sayIntentionsApiKey || siDevDraft.trim() !== settings.sayIntentionsDevKey;
@@ -378,24 +412,87 @@ export function IntegrationsView({
   return (
     <>
       <PageHeader
-        kicker="Integrations · Connections"
-        title="Integrations"
-        subtitle="Plug in SimBrief, choose how live weather is fetched for briefings, and connect SayIntentions, BeyondATC, VATSIM or IVAO. Everything runs on this PC."
+        kicker={t('settings.kicker')}
+        title={t('settings.title')}
+        subtitle={t('settings.subtitle')}
       />
+
+      <section className="card card--pad int-prefs" aria-labelledby="prefs-title">
+        <div className="int-prefs__head">
+          <span className="int-prefs__icon" aria-hidden="true"><Coins size={20} /></span>
+          <div>
+            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('settings.prefs.eyebrow')}</div>
+            <h2 className="section-title" id="prefs-title" style={{ marginTop: 7 }}>{t('settings.prefs.title')}</h2>
+            <p className="section-sub">{t('settings.prefs.subtitle')}</p>
+          </div>
+        </div>
+        <div className="int-prefs__grid">
+          <label className="field" htmlFor="setting-currency">
+            <span className="field__label">{t('settings.prefs.currency')}</span>
+            <select
+              id="setting-currency"
+              className="input select"
+              value={settings.currency}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (!isCurrencyCode(value)) return;
+                onSettingsChange({ ...settings, currency: value });
+                toast(
+                  t('settings.prefs.currencySet', {
+                    label: CURRENCY_OPTIONS.find((option) => option.code === value)?.label ?? value,
+                  }),
+                  'info',
+                );
+              }}
+            >
+              {CURRENCY_OPTIONS.map((option) => (
+                <option key={option.code} value={option.code}>{option.label}</option>
+              ))}
+            </select>
+            <span className="field__hint">{t('settings.prefs.currencyHint')}</span>
+          </label>
+          <label className="field" htmlFor="setting-locale">
+            <span className="field__label"><Languages size={13} /> {t('settings.prefs.locale')}</span>
+            <select
+              id="setting-locale"
+              className="input select"
+              value={settings.locale}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (!isLocaleCode(value)) return;
+                onSettingsChange({ ...settings, locale: value });
+                toast(
+                  t('settings.prefs.localeSet', {
+                    label: LOCALE_OPTIONS.find((option) => option.code === value)?.label ?? value,
+                  }),
+                  'info',
+                );
+              }}
+            >
+              {LOCALE_OPTIONS.map((option) => (
+                <option key={option.code} value={option.code}>{option.label}</option>
+              ))}
+            </select>
+            <span className="field__hint">{t('settings.prefs.localeHint')}</span>
+          </label>
+        </div>
+      </section>
 
       <div className="int-default card">
         <div className="int-default__copy">
           <span className="int-default__icon"><Globe2 size={20} /></span>
           <div>
-            <strong>Default weather source for flight briefings</strong>
+            <strong>{t('settings.weather.title')}</strong>
             <p>
-              Every briefing lets you switch sources. This setting picks the source that is selected when you open a sector.{' '}
-              {briefingsUsingDefault ? `Currently: ${briefingsUsingDefault.label}. ${briefingsUsingDefault.hint}` : ''}
+              {t('settings.weather.desc')}{' '}
+              {briefingsUsingDefault
+                ? t('settings.weather.currently', { label: defaultWeatherLabel, hint: defaultWeatherHint })
+                : ''}
             </p>
           </div>
         </div>
         <label className="field int-default__field" htmlFor="default-weather">
-          <span className="sr-only">Default weather source</span>
+          <span className="sr-only">{t('settings.weather.selectLabel')}</span>
           <select
             id="default-weather"
             className="input select"
@@ -403,13 +500,19 @@ export function IntegrationsView({
             onChange={(event) => {
               const value = event.target.value as WeatherSourceId;
               onSettingsChange({ ...settings, defaultWeatherSource: value });
-              toast(`Default weather source set to ${WEATHER_SOURCE_OPTIONS.find((option) => option.id === value)?.label ?? value}.`, 'info');
+              const option = WEATHER_SOURCE_OPTIONS.find((entry) => entry.id === value);
+              toast(
+                t('settings.weather.set', {
+                  label: option ? weatherSourceName(option.id, option.label) : value,
+                }),
+                'info',
+              );
             }}
           >
             {WEATHER_SOURCE_OPTIONS.map((option) => (
               <option key={option.id} value={option.id}>
-                {option.label}
-                {option.id === 'auto' ? ' (recommended)' : ''}
+                {weatherSourceName(option.id, option.label)}
+                {option.id === 'auto' ? t('settings.weather.recommendedSuffix') : ''}
               </option>
             ))}
           </select>
@@ -421,23 +524,20 @@ export function IntegrationsView({
           <div className="int-simbrief__title">
             <span className="int-simbrief__logo" aria-hidden="true">SB</span>
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Flight planning</div>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('settings.simbrief.eyebrow')}</div>
               <h2 className="section-title" style={{ marginTop: 7 }}>SimBrief</h2>
-              <p className="section-sub">
-                Enter your SimBrief Pilot ID. TurnAround fetches your latest OFP and attaches it to a sector when its origin and
-                destination match.
-              </p>
+              <p className="section-sub">{t('settings.simbrief.desc')}</p>
             </div>
           </div>
           <div className="int-simbrief__status">
             {simbrief.loading ? (
-              <span className="tag tag--neutral"><RefreshCw size={11} className="spin" /> Syncing</span>
+              <span className="tag tag--neutral"><RefreshCw size={11} className="spin" /> {t('settings.simbrief.syncing')}</span>
             ) : simbrief.plan ? (
-              <span className="tag tag--good"><CheckCircle size={11} /> Connected</span>
+              <span className="tag tag--good"><CheckCircle size={11} /> {t('settings.simbrief.connected')}</span>
             ) : simbrief.error ? (
-              <span className="tag tag--bad"><AlertTriangle size={11} /> Not synced</span>
+              <span className="tag tag--bad"><AlertTriangle size={11} /> {t('settings.simbrief.notSynced')}</span>
             ) : (
-              <span className="tag tag--outline">Not linked</span>
+              <span className="tag tag--outline">{t('settings.simbrief.notLinked')}</span>
             )}
           </div>
         </div>
@@ -445,7 +545,7 @@ export function IntegrationsView({
         <div className="int-simbrief__body">
           <form className="int-simbrief__form" onSubmit={handleSimbriefSubmit} noValidate>
             <label className="field" htmlFor="simbrief-pilot-id">
-              <span className="field__label">SimBrief Pilot ID <small>Numbers only</small></span>
+              <span className="field__label">{t('settings.simbrief.fieldLabel')} <small>{t('settings.simbrief.numbersOnly')}</small></span>
               <span className="int-simbrief__input-row">
                 <input
                   id="simbrief-pilot-id"
@@ -454,7 +554,7 @@ export function IntegrationsView({
                   inputMode="numeric"
                   pattern="[0-9]*"
                   maxLength={7}
-                  placeholder="e.g. 123456"
+                  placeholder={t('settings.simbrief.placeholder')}
                   value={simbriefDraft}
                   autoComplete="off"
                   onChange={(event) => {
@@ -468,15 +568,19 @@ export function IntegrationsView({
                   disabled={simbriefSaving || simbrief.loading || (!simbriefDraft.trim() && !settings.simbriefUserId)}
                 >
                   {simbriefSaving || simbrief.loading ? <RefreshCw size={15} className="spin" /> : <Link2 size={15} />}
-                  {simbriefDraft.trim() ? 'Save & test' : settings.simbriefUserId ? 'Unlink' : 'Connect'}
+                  {simbriefDraft.trim()
+                    ? t('settings.simbrief.saveTest')
+                    : settings.simbriefUserId
+                      ? t('settings.simbrief.unlink')
+                      : t('settings.simbrief.connect')}
                 </button>
               </span>
               <span className="field__hint">
-                Find your Pilot ID in your{' '}
+                {t('settings.simbrief.hintLead')}{' '}
                 <a className="int-link" href="https://dispatch.simbrief.com/account" target="_blank" rel="noreferrer">
-                  SimBrief account settings <ExternalLink size={11} />
+                  {t('settings.simbrief.accountSettings')} <ExternalLink size={11} />
                 </a>
-                . Your OFP is read through the public SimBrief API with the client name TurnAround. To file a sector, select it on the Flight board and use File this sector in SimBrief.
+                {t('settings.simbrief.hintAfter')}
               </span>
             </label>
 
@@ -484,10 +588,10 @@ export function IntegrationsView({
               <div className="callout callout--bad" role="alert">
                 <AlertTriangle size={15} />
                 <div>
-                  <strong>SimBrief link failed.</strong> {simbriefError}
+                  <strong>{t('settings.simbrief.linkFailed')}</strong> {simbriefError}
                   <div style={{ marginTop: 8 }}>
                     <button type="button" className="btn btn--sm btn--outline" onClick={onRefreshSimbrief} disabled={simbrief.loading}>
-                      <RefreshCw size={13} /> Retry
+                      <RefreshCw size={13} /> {t('common.retry')}
                     </button>
                   </div>
                 </div>
@@ -497,10 +601,10 @@ export function IntegrationsView({
               <div className="callout callout--bad" role="alert">
                 <AlertTriangle size={15} />
                 <div>
-                  <strong>Could not refresh your OFP.</strong> {simbrief.error}
+                  <strong>{t('settings.simbrief.ofpFailed')}</strong> {simbrief.error}
                   <div style={{ marginTop: 8 }}>
                     <button type="button" className="btn btn--sm btn--outline" onClick={onRefreshSimbrief} disabled={simbrief.loading}>
-                      <RefreshCw size={13} /> Retry
+                      <RefreshCw size={13} /> {t('common.retry')}
                     </button>
                   </div>
                 </div>
@@ -513,41 +617,41 @@ export function IntegrationsView({
               <>
                 <div className="int-ofp__top">
                   <div>
-                    <span className="eyebrow eyebrow--plain">Latest OFP</span>
+                    <span className="eyebrow eyebrow--plain">{t('settings.simbrief.latestOfp')}</span>
                     <strong className="int-ofp__route">
                       {simbrief.plan.origin.iata || simbrief.plan.origin.icao} → {simbrief.plan.destination.iata || simbrief.plan.destination.icao}
                     </strong>
                   </div>
-                  <button type="button" className="icon-btn" onClick={onRefreshSimbrief} disabled={simbrief.loading} aria-label="Refresh SimBrief OFP" title="Refresh OFP">
+                  <button type="button" className="icon-btn" onClick={onRefreshSimbrief} disabled={simbrief.loading} aria-label={t('settings.simbrief.refreshOfp')} title={t('settings.simbrief.refreshOfp')}>
                     <RefreshCw size={16} className={simbrief.loading ? 'spin' : ''} />
                   </button>
                 </div>
                 <div className="int-ofp__grid">
-                  <div><span>Flight</span><strong className="mono">{simbrief.plan.airlineIcao} {simbrief.plan.flightNumber || simbrief.plan.callsign || '—'}</strong></div>
-                  <div><span>Aircraft</span><strong>{simbrief.plan.aircraft.name || simbrief.plan.aircraft.icao || '—'}</strong></div>
-                  <div><span>Block time</span><strong>{simbrief.plan.blockMinutes ? formatDuration(simbrief.plan.blockMinutes) : '—'}</strong></div>
-                  <div><span>Generated</span><strong>{simbrief.plan.generatedAt ? formatDate(simbrief.plan.generatedAt) : '—'}</strong></div>
+                  <div><span>{t('settings.simbrief.flight')}</span><strong className="mono">{simbrief.plan.airlineIcao} {simbrief.plan.flightNumber || simbrief.plan.callsign || '—'}</strong></div>
+                  <div><span>{t('settings.simbrief.aircraft')}</span><strong>{simbrief.plan.aircraft.name || simbrief.plan.aircraft.icao || '—'}</strong></div>
+                  <div><span>{t('settings.simbrief.blockTime')}</span><strong>{simbrief.plan.blockMinutes ? formatDuration(simbrief.plan.blockMinutes) : '—'}</strong></div>
+                  <div><span>{t('settings.simbrief.generated')}</span><strong>{simbrief.plan.generatedAt ? formatDate(simbrief.plan.generatedAt) : '—'}</strong></div>
                 </div>
                 <div className="int-ofp__route-text">
-                  <span>Route</span>
-                  <code>{simbrief.plan.route || 'No route string in this OFP.'}</code>
+                  <span>{t('settings.simbrief.route')}</span>
+                  <code>{simbrief.plan.route || t('settings.simbrief.noRoute')}</code>
                 </div>
                 <div className="int-ofp__foot">
-                  <span className="mono">Fetched {timeAgo(simbrief.plan.fetchedAt)}</span>
+                  <span className="mono">{t('settings.simbrief.fetched', { ago: timeAgo(simbrief.plan.fetchedAt) })}</span>
                   <div className="int-ofp__links">
                     {simbrief.plan.pdfUrl && (
                       <a className="text-link" href={simbrief.plan.pdfUrl} target="_blank" rel="noreferrer">
-                        OFP PDF <ExternalLink size={12} />
+                        {t('settings.simbrief.ofpPdf')} <ExternalLink size={12} />
                       </a>
                     )}
                     <a className="text-link" href={`https://dispatch.simbrief.com/?pilotid=${encodeURIComponent(simbrief.plan.userId)}`} target="_blank" rel="noreferrer">
-                      Open SimBrief <ExternalLink size={12} />
+                      {t('settings.simbrief.openSimbrief')} <ExternalLink size={12} />
                     </a>
                   </div>
                 </div>
               </>
             ) : simbrief.loading ? (
-              <div className="int-simbrief__skeleton" aria-busy="true" aria-label="Loading SimBrief OFP">
+              <div className="int-simbrief__skeleton" aria-busy="true" aria-label={t('settings.simbrief.loadingOfp')}>
                 <div className="skeleton" style={{ width: '40%', height: 14 }} />
                 <div className="skeleton" style={{ width: '70%', height: 30, marginTop: 12 }} />
                 <div className="skeleton" style={{ width: '100%', height: 42, marginTop: 14 }} />
@@ -555,11 +659,8 @@ export function IntegrationsView({
             ) : (
               <div className="int-simbrief__empty">
                 <span className="int-simbrief__empty-icon"><Sparkles size={22} /></span>
-                <h3>No SimBrief plan linked</h3>
-                <p>
-                  Generate a flight plan in SimBrief with this Pilot ID, or file a selected sector from the Flight board.
-                  Your latest OFP will appear on the Overview, on the Flight board and inside your active sector.
-                </p>
+                <h3>{t('settings.simbrief.emptyTitle')}</h3>
+                <p>{t('settings.simbrief.emptyText')}</p>
               </div>
             )}
           </div>
@@ -570,45 +671,41 @@ export function IntegrationsView({
         <div className="int-card__head">
           <span className="int-mark int-mark--telemetry" aria-hidden="true">MS</span>
           <div>
-            <h3 className="int-card__name">MSFS telemetry</h3>
-            <p className="int-card__sub">Automatic PIREP import from Microsoft Flight Simulator 2024</p>
+            <h3 className="int-card__name">{t('settings.msfs.title')}</h3>
+            <p className="int-card__sub">{t('settings.msfs.sub')}</p>
           </div>
           {telemetry?.connected ? (
-            <span className="tag tag--good"><CheckCircle size={11} /> Connected</span>
+            <span className="tag tag--good"><CheckCircle size={11} /> {t('settings.msfs.tagConnected')}</span>
           ) : telemetry && !telemetry.supported ? (
-            <span className="tag tag--outline">Windows only</span>
+            <span className="tag tag--outline">{t('settings.msfs.tagWindowsOnly')}</span>
           ) : (
-            <span className="tag tag--outline"><WifiOff size={11} /> Waiting for MSFS</span>
+            <span className="tag tag--outline"><WifiOff size={11} /> {t('settings.msfs.tagWaiting')}</span>
           )}
         </div>
-        <p className="int-card__desc">
-          TurnAround connects to MSFS over SimConnect on this PC. Start a sector, fly it from your departure airport, and
-          TurnAround reads your landing directly from the aircraft, grades it and files the PIREP when you slow to taxi speed.
-          No SDK, add-on or manual entry is needed.
-        </p>
+        <p className="int-card__desc">{t('settings.msfs.desc')}</p>
         <div className="int-telemetry__status">
           <div>
-            <span>Status</span>
+            <span>{t('settings.msfs.status')}</span>
             <strong>
               {telemetry?.connected
-                ? `Connected to ${telemetry.sim ?? 'MSFS'}`
+                ? t('settings.msfs.connectedTo', { sim: telemetry.sim ?? 'MSFS' })
                 : telemetry?.supported
-                  ? 'Waiting for MSFS'
+                  ? t('settings.msfs.waitingFor')
                   : telemetry
-                    ? 'Not supported on this PC'
-                    : 'Telemetry server unreachable'}
+                    ? t('settings.msfs.notSupported')
+                    : t('settings.msfs.unreachable')}
             </strong>
           </div>
           <div>
-            <span>Tracking</span>
+            <span>{t('settings.msfs.tracking')}</span>
             <strong>
               {telemetry?.session
                 ? `${telemetry.session.origin} → ${telemetry.session.destination} · ${sessionLabel}`
-                : 'No sector armed'}
+                : t('settings.msfs.noSector')}
             </strong>
           </div>
           <div>
-            <span>Last sample</span>
+            <span>{t('settings.msfs.lastSample')}</span>
             <strong>{telemetry?.lastSampleAt ? timeAgo(telemetry.lastSampleAt) : '—'}</strong>
           </div>
         </div>
@@ -619,10 +716,10 @@ export function IntegrationsView({
           </div>
         )}
         <ul className="int-feature-list">
-          <li><CheckCircle size={14} /> Reads every simulator frame over SimConnect, including G-load, pitch, track and ground contact</li>
-          <li><CheckCircle size={14} /> Verifies takeoff at the departure airport, touchdown on a destination runway, tracked distance and position jumps</li>
-          <li><CheckCircle size={14} /> Measures every landing contact, scores the worst touchdown rate and files the PIREP automatically</li>
-          <li><CheckCircle size={14} /> Requires MSFS telemetry for every PIREP; manual landing reports are not accepted</li>
+          <li><CheckCircle size={14} /> {t('settings.msfs.feature1')}</li>
+          <li><CheckCircle size={14} /> {t('settings.msfs.feature2')}</li>
+          <li><CheckCircle size={14} /> {t('settings.msfs.feature3')}</li>
+          <li><CheckCircle size={14} /> {t('settings.msfs.feature4')}</li>
         </ul>
       </section>
 
@@ -632,22 +729,19 @@ export function IntegrationsView({
             <span className="int-mark int-mark--vatsim" aria-hidden="true">VS</span>
             <div>
               <h3 className="int-card__name">VATSIM</h3>
-              <p className="int-card__sub">Live METAR, ATIS and controller positions</p>
+              <p className="int-card__sub">{t('settings.vatsim.sub')}</p>
             </div>
-            <span className="tag tag--good">Public · no key</span>
+            <span className="tag tag--good">{t('settings.vatsim.tag')}</span>
           </div>
-          <p className="int-card__desc">
-            VATSIM’s public weather and network feeds need no account. TurnAround reads live METARs, online ATIS and every
-            controller position at your departure and arrival airports.
-          </p>
+          <p className="int-card__desc">{t('settings.vatsim.desc')}</p>
           <ul className="int-feature-list">
-            <li><CheckCircle size={14} /> METAR reports for any airport</li>
-            <li><CheckCircle size={14} /> Online ATIS text and information code</li>
-            <li><CheckCircle size={14} /> Live VATSIM controllers with frequencies</li>
+            <li><CheckCircle size={14} /> {t('settings.vatsim.feature1')}</li>
+            <li><CheckCircle size={14} /> {t('settings.vatsim.feature2')}</li>
+            <li><CheckCircle size={14} /> {t('settings.vatsim.feature3')}</li>
           </ul>
           <div className="int-card__actions">
             <button type="button" className="btn btn--ink btn--sm" onClick={() => void runTest('vatsim', 'vatsim', settings)} disabled={tests.vatsim.state === 'testing'}>
-              {tests.vatsim.state === 'testing' ? <RefreshCw size={14} className="spin" /> : <Wifi size={14} />} Test connection
+              {tests.vatsim.state === 'testing' ? <RefreshCw size={14} className="spin" /> : <Wifi size={14} />} {t('settings.testConnection')}
             </button>
             <a className="text-link" href="https://vatsim.net" target="_blank" rel="noreferrer">
               vatsim.net <ExternalLink size={12} />
@@ -661,37 +755,34 @@ export function IntegrationsView({
             <span className="int-mark int-mark--ivao" aria-hidden="true">IV</span>
             <div>
               <h3 className="int-card__name">IVAO</h3>
-              <p className="int-card__sub">Network ATC, online ATIS and direct METAR/TAF</p>
+              <p className="int-card__sub">{t('settings.ivao.sub')}</p>
             </div>
-            <span className="tag tag--outline">Optional API key</span>
+            <span className="tag tag--outline">{t('settings.ivao.tag')}</span>
           </div>
-          <p className="int-card__desc">
-            The IVAO public feed gives live controllers, pilots and online ATIS without a key, and TurnAround can pull a METAR
-            from an online ATIS. For direct IVAO METAR and TAF at any airport, add your free IVAO API key.
-          </p>
+          <p className="int-card__desc">{t('settings.ivao.desc')}</p>
           <div className="int-card__form">
             <KeyInput
               id="ivao-key"
-              label="IVAO API key"
+              label={t('settings.ivao.keyLabel')}
               value={ivaoDraft}
               onChange={(value) => setIvaoDraft(value)}
-              placeholder="Paste your IVAO API key"
+              placeholder={t('settings.ivao.placeholder')}
               show={Boolean(showKeys.ivao)}
               onToggleShow={() => toggleShow('ivao')}
-              hint="Stored in this browser only. Used by your local server for IVAO weather requests."
+              hint={t('settings.ivao.keyHint')}
             />
             <div className="int-card__actions">
               <button type="button" className="btn btn--ink btn--sm" onClick={testIvao} disabled={tests.ivao.state === 'testing'}>
                 {tests.ivao.state === 'testing' ? <RefreshCw size={14} className="spin" /> : <KeyRound size={14} />}
-                {ivaoDirty ? 'Save key & test' : 'Test connection'}
+                {ivaoDirty ? t('settings.ivao.saveTest') : t('settings.testConnection')}
               </button>
               {settings.ivaoApiKey && (
                 <button type="button" className="btn btn--ghost btn--sm" onClick={clearIvaoKey}>
-                  Remove key
+                  {t('settings.ivao.removeKey')}
                 </button>
               )}
               <a className="text-link" href="https://developers.ivao.aero/" target="_blank" rel="noreferrer">
-                Get a free key <ExternalLink size={12} />
+                {t('settings.ivao.getKey')} <ExternalLink size={12} />
               </a>
             </div>
             <TestResult status={tests.ivao} />
@@ -703,29 +794,25 @@ export function IntegrationsView({
             <span className="int-mark int-mark--si" aria-hidden="true">SI</span>
             <div>
               <h3 className="int-card__name">SayIntentions</h3>
-              <p className="int-card__sub">SAPI weather, ATIS and active runway</p>
+              <p className="int-card__sub">{t('settings.si.sub')}</p>
             </div>
-            <span className="tag tag--outline">API key + developer key</span>
+            <span className="tag tag--outline">{t('settings.si.tag')}</span>
           </div>
-          <p className="int-card__desc">
-            SayIntentions weather comes from its SAPI service and needs two keys: your SayIntentions pilot API key and a SAPI
-            developer key. If the SayIntentions client is running on this PC, TurnAround can also read the API key from its
-            local flight feed.
-          </p>
+          <p className="int-card__desc">{t('settings.si.desc')}</p>
           <div className="int-card__form">
             <div className="input-row">
               <KeyInput
                 id="si-api-key"
-                label="SayIntentions API key"
+                label={t('settings.si.apiKey')}
                 value={siApiDraft}
                 onChange={(value) => setSiApiDraft(value)}
-                placeholder="Pilot API key"
+                placeholder={t('settings.si.apiPlaceholder')}
                 show={Boolean(showKeys.siApi)}
                 onToggleShow={() => toggleShow('siApi')}
               />
               <KeyInput
                 id="si-dev-key"
-                label="SAPI developer key"
+                label={t('settings.si.devKey')}
                 value={siDevDraft}
                 onChange={(value) => setSiDevDraft(value)}
                 placeholder="X-Developer-Key"
@@ -734,25 +821,23 @@ export function IntegrationsView({
               />
             </div>
             <details className="int-help">
-              <summary><Info size={13} /> Where do I find these keys?</summary>
+              <summary><Info size={13} /> {t('settings.si.helpSummary')}</summary>
               <p>
-                Your pilot API key is in your SayIntentions account or portal. The SAPI developer key is issued by SayIntentions
-                for API access and is sent in the <code>X-Developer-Key</code> header. Both keys stay in this browser and are
-                sent only to your local TurnAround server when you request weather.
+                {t('settings.si.helpBefore')} <code>X-Developer-Key</code> {t('settings.si.helpAfter')}
               </p>
             </details>
             <div className="int-card__actions">
               <button type="button" className="btn btn--ink btn--sm" onClick={testSayIntentions} disabled={tests.sayintentions.state === 'testing'}>
                 {tests.sayintentions.state === 'testing' ? <RefreshCw size={14} className="spin" /> : <KeyRound size={14} />}
-                {siDirty ? 'Save keys & test' : 'Test connection'}
+                {siDirty ? t('settings.si.saveKeys') : t('settings.testConnection')}
               </button>
               {(settings.sayIntentionsApiKey || settings.sayIntentionsDevKey) && (
                 <button type="button" className="btn btn--ghost btn--sm" onClick={clearSayIntentionsKeys}>
-                  Remove keys
+                  {t('settings.si.removeKeys')}
                 </button>
               )}
               <a className="text-link" href="https://p2.sayintentions.ai/p2/docs" target="_blank" rel="noreferrer">
-                SayIntentions API docs <ExternalLink size={12} />
+                {t('settings.si.docs')} <ExternalLink size={12} />
               </a>
             </div>
             <TestResult status={tests.sayintentions} />
@@ -764,23 +849,20 @@ export function IntegrationsView({
             <span className="int-mark int-mark--batc" aria-hidden="true">BA</span>
             <div>
               <h3 className="int-card__name">BeyondATC</h3>
-              <p className="int-card__sub">Local ACARS weather and ATIS from this PC</p>
+              <p className="int-card__sub">{t('settings.batc.sub')}</p>
             </div>
-            <span className="tag tag--brand">Local · no keys</span>
+            <span className="tag tag--brand">{t('settings.batc.tag')}</span>
           </div>
-          <p className="int-card__desc">
-            BeyondATC exposes a local weather service while it runs. TurnAround calls it on your own computer — no keys and no
-            cloud account. When BeyondATC is closed, Auto moves on to the next available source.
-          </p>
+          <p className="int-card__desc">{t('settings.batc.desc')}</p>
           <div className="int-port">
-            <span>Local endpoints</span>
+            <span>{t('settings.batc.endpoints')}</span>
             <code>127.0.0.1:57698/acars/metar/&#123;ICAO&#125;</code>
             <code>127.0.0.1:57698/acars/atis/&#123;ICAO&#125;</code>
           </div>
           <ul className="int-feature-list">
-            <li><CheckCircle size={14} /> Start BeyondATC on the same PC as TurnAround</li>
-            <li><CheckCircle size={14} /> Enable its local ACARS / CPDLC weather service</li>
-            <li><CheckCircle size={14} /> Select BeyondATC in a briefing, or leave weather on Auto</li>
+            <li><CheckCircle size={14} /> {t('settings.batc.feature1')}</li>
+            <li><CheckCircle size={14} /> {t('settings.batc.feature2')}</li>
+            <li><CheckCircle size={14} /> {t('settings.batc.feature3')}</li>
           </ul>
           <div className="int-card__actions">
             <button
@@ -789,7 +871,7 @@ export function IntegrationsView({
               onClick={() => void runTest('beyondatc', 'beyondatc', settings)}
               disabled={tests.beyondatc.state === 'testing'}
             >
-              {tests.beyondatc.state === 'testing' ? <RefreshCw size={14} className="spin" /> : <Wifi size={14} />} Test local connection
+              {tests.beyondatc.state === 'testing' ? <RefreshCw size={14} className="spin" /> : <Wifi size={14} />} {t('settings.batc.testLocal')}
             </button>
           </div>
           <TestResult status={tests.beyondatc} />
@@ -798,28 +880,23 @@ export function IntegrationsView({
 
       <section className="card card--pad int-data">
         <div className="int-data__copy">
-          <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Data &amp; privacy</div>
-          <h2 className="section-title" style={{ marginTop: 8 }}>Your career stays on this PC</h2>
-          <p className="section-sub">
-            TurnAround has no account system and no cloud database. Your career, logbook and ledger are saved in a local file on
-            this PC, with a browser copy kept as a cache. To move to a new PC, download a career backup and restore it there. The
-            backup includes your career and the local telemetry signing key, so verified PIREPs still validate after import.
-            Keep the backup private and do not share it. API keys stay in this browser and are never included.
-          </p>
+          <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('settings.data.eyebrow')}</div>
+          <h2 className="section-title" style={{ marginTop: 8 }}>{t('settings.data.title')}</h2>
+          <p className="section-sub">{t('settings.data.desc')}</p>
           <ul className="int-data__list">
-            <li><ShieldCheck size={15} /> Career, logbook, ledger and active sector: saved in a local file on this PC</li>
-            <li><ShieldCheck size={15} /> Career backup: JSON file with your progress and telemetry signing key</li>
-            <li><ShieldCheck size={15} /> SimBrief, weather and network API keys: kept in this browser, never in a backup</li>
-            <li><ShieldCheck size={15} /> Resetting your career keeps Integrations and API keys</li>
+            <li><ShieldCheck size={15} /> {t('settings.data.item1')}</li>
+            <li><ShieldCheck size={15} /> {t('settings.data.item2')}</li>
+            <li><ShieldCheck size={15} /> {t('settings.data.item3')}</li>
+            <li><ShieldCheck size={15} /> {t('settings.data.item4')}</li>
           </ul>
         </div>
         <div className="int-data__actions">
           <button type="button" className="btn btn--outline" onClick={() => void handleBackup()} disabled={backupBusy}>
             {backupBusy ? <RefreshCw size={15} className="spin" /> : <Download size={15} />}
-            {backupBusy ? 'Preparing backup…' : 'Download career backup'}
+            {backupBusy ? t('settings.data.preparing') : t('settings.data.download')}
           </button>
           <button type="button" className="btn btn--outline" onClick={openImportPicker} disabled={importBusy}>
-            <Upload size={15} /> Restore from backup
+            <Upload size={15} /> {t('settings.data.restoreFrom')}
           </button>
           <input
             ref={importInputRef}
@@ -827,12 +904,12 @@ export function IntegrationsView({
             type="file"
             accept=".json,application/json"
             onChange={(event) => void handleImportFile(event)}
-            aria-label="Choose a career backup file"
+            aria-label={t('settings.data.chooseFile')}
           />
           <button type="button" className="btn btn--danger" onClick={() => setResetOpen(true)}>
-            <RotateCcw size={15} /> Reset career
+            <RotateCcw size={15} /> {t('settings.data.reset')}
           </button>
-          <span className="int-data__note">Backup file: JSON · telemetry key included · API keys excluded</span>
+          <span className="int-data__note">{t('settings.data.note')}</span>
           {importError && !pendingImport && (
             <div className="callout callout--bad" role="alert" style={{ marginTop: 8 }}>
               <AlertTriangle size={15} />
@@ -850,8 +927,8 @@ export function IntegrationsView({
             setImportError(null);
           }
         }}
-        kicker="Restore backup"
-        title="Replace your career with this backup?"
+        kicker={t('settings.import.kicker')}
+        title={t('settings.import.title')}
         size="sm"
         footer={
           <>
@@ -864,11 +941,11 @@ export function IntegrationsView({
                 setImportError(null);
               }}
             >
-              Keep current career
+              {t('settings.import.keep')}
             </button>
             <button type="button" className="btn btn--primary" onClick={() => void confirmImport()} disabled={importBusy}>
               {importBusy ? <RefreshCw size={14} className="spin" /> : <Upload size={14} />}
-              {importBusy ? 'Restoring…' : 'Restore career'}
+              {importBusy ? t('settings.import.restoring') : t('settings.import.restore')}
             </button>
           </>
         }
@@ -876,21 +953,28 @@ export function IntegrationsView({
         {pendingImport && (
           <>
             <p>
-              <strong>{pendingImport.backup.career.pilot.name}</strong> · {pendingImport.backup.career.pilot.hours.toFixed(1)} h ·{' '}
-              {pendingImport.backup.career.pilot.flights} sectors · {pendingImport.backup.career.log.length} PIREP
-              {pendingImport.backup.career.log.length === 1 ? '' : 's'}
+              {t('settings.import.summary', {
+                name: pendingImport.backup.career.pilot.name,
+                hours: formatNumber(pendingImport.backup.career.pilot.hours, 1),
+                sectors: formatNumber(pendingImport.backup.career.pilot.flights),
+                pireps: formatNumber(pendingImport.backup.career.log.length),
+              })}
             </p>
             <p className="muted">
-              Exported {pendingImport.backup.exportedAt ? formatDate(pendingImport.backup.exportedAt, true) : 'date unknown'} ·{' '}
-              {pendingImport.filename}
+              {t('settings.import.exported', {
+                date: pendingImport.backup.exportedAt
+                  ? formatDate(pendingImport.backup.exportedAt, true)
+                  : t('settings.import.dateUnknown'),
+                filename: pendingImport.filename,
+              })}
             </p>
             <div className="callout callout--info" style={{ marginTop: 14 }}>
               <Info size={15} />
               <span>
-                This replaces your current career on this PC, including the local career file. Your API keys stay saved.{' '}
+                {t('settings.import.infoReplace')}{' '}
                 {pendingImport.backup.telemetryKey
-                  ? 'The backup includes its telemetry signing key, so verified PIREPs keep working on this PC.'
-                  : 'This backup has no telemetry signing key. Verified PIREPs in it cannot be checked unless the current PC already has its key.'}
+                  ? t('settings.import.infoKeyPresent')
+                  : t('settings.import.infoKeyMissing')}
               </span>
             </div>
             {importError && (
@@ -906,35 +990,36 @@ export function IntegrationsView({
       <Modal
         open={resetOpen}
         onClose={() => setResetOpen(false)}
-        kicker="Danger zone"
-        title="Reset your career?"
+        kicker={t('settings.reset.kicker')}
+        title={t('settings.reset.title')}
         size="sm"
         footer={
           <>
             <button type="button" className="btn btn--outline" onClick={() => setResetOpen(false)}>
-              Keep my career
+              {t('settings.reset.keep')}
             </button>
             <button
-              type="button"
-              className="btn btn--danger"
+              type="button" className="btn btn--danger"
               onClick={() => {
                 setResetOpen(false);
                 onResetCareer();
               }}
             >
-              Reset career
+              {t('settings.data.reset')}
             </button>
           </>
         }
       >
         <p className="muted">
-          This permanently deletes your pilot profile, {career.pilot.flights} career sectors, {career.log.length} PIREP
-          {career.log.length === 1 ? '' : 's'}, ledger and {career.activeFlight ? 'active sector' : 'saved progress'} from this
-          PC, including the local career file. You will return to the setup screen.
+          {t('settings.reset.body', {
+            sectors: formatNumber(career.pilot.flights),
+            pireps: formatNumber(career.log.length),
+            tail: career.activeFlight ? t('settings.reset.activeSector') : t('settings.reset.savedProgress'),
+          })}
         </p>
         <div className="callout callout--info" style={{ marginTop: 14 }}>
           <Info size={15} />
-          <span>Integrations stay saved: your SimBrief Pilot ID, weather default and API keys are kept.</span>
+          <span>{t('settings.reset.info')}</span>
         </div>
       </Modal>
     </>

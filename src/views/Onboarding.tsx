@@ -44,6 +44,7 @@ import {
 } from '../lib/career';
 import type { OnboardingInput } from '../lib/career';
 import { REGIONAL_PATHWAY_BONUS, formatMoney } from '../lib/aviation';
+import { formatNumber } from '../lib/locale';
 import { AirlineMark, BrandMark } from '../components/ui';
 
 interface OnboardingProps {
@@ -202,7 +203,7 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
   }
 
   const displayName = name.trim() || 'Captain';
-  const routeCount = ALL_ROUTES.length.toLocaleString('en-US');
+  const routeCount = formatNumber(ALL_ROUTES.length);
 
   return (
     <div className="onb">

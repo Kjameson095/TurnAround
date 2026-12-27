@@ -31,11 +31,13 @@ import {
   formatAltitude,
   formatDuration,
   formatMoney,
+  formatUtcClock,
   computePay,
   computeXp,
   getAlternateIata,
   pathwayPayMultiplier,
 } from '../lib/aviation';
+import { formatNumberAuto } from '../lib/locale';
 import { bidRoster, cancelReservation, getRank, reserveFlight, startFlight } from '../lib/career';
 import { buildRoster, rosterWeekDates, rosterWeekStart } from '../lib/roster';
 import { REMINDER_MINUTES_OPTIONS } from '../lib/storage';
@@ -89,7 +91,7 @@ interface EnrichedRoute {
 function hmmZ(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return `${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}z`;
+  return `${formatUtcClock(date)}z`;
 }
 
 export function FlightBoard({
@@ -745,7 +747,7 @@ export function FlightBoard({
                       <span title={`Next timetable departure at ${origin?.city ?? route.origin} local time`}>
                         <Calendar size={12} /> Next {nextDeparture.departureLocal} local
                       </span>
-                      <span>{route.distanceNm.toLocaleString('en-US')} nm</span>
+                      <span>{formatNumberAuto(route.distanceNm)} nm</span>
                       <span>{formatAltitude(route.cruiseAltFt)}</span>
                       <span>{route.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>
                       <span className="route-card__pay">
@@ -814,7 +816,7 @@ export function FlightBoard({
                   <div>
                     <span>Flight time</span>
                     <strong>{formatDuration(selectedRoute.blockMinutes)}</strong>
-                    <small>{selectedRoute.distanceNm.toLocaleString('en-US')} nm</small>
+                    <small>{formatNumberAuto(selectedRoute.distanceNm)} nm</small>
                   </div>
                   <div>
                     <span>Cruise</span>
@@ -843,7 +845,7 @@ export function FlightBoard({
                 </div>
 
                 <div className="briefing-payline">
-                  <span className="tag tag--neutral">+{computeXp(selectedRoute, 85).toLocaleString('en-US')} XP est.</span>
+                  <span className="tag tag--neutral">+{formatNumberAuto(computeXp(selectedRoute, 85))} XP est.</span>
                   <span className="briefing-payline__note">
                     Base {formatMoney(computePay(selectedRoute, airline, AIRCRAFT[selectedRoute.aircraftCode], rank, 60, pathwayMultiplier).basePay)} + landing bonus up to 15%
                   </span>
@@ -1109,7 +1111,7 @@ export function FlightBoard({
                       <div>
                         <span>Block time</span>
                         <strong>{simbrief.plan.blockMinutes ? formatDuration(simbrief.plan.blockMinutes) : '—'}</strong>
-                        <small>{simbrief.plan.distanceNm ? `${simbrief.plan.distanceNm.toLocaleString('en-US')} nm` : '—'}</small>
+                        <small>{simbrief.plan.distanceNm ? `${formatNumberAuto(simbrief.plan.distanceNm)} nm` : '—'}</small>
                       </div>
                       <div>
                         <span>Fuel</span>

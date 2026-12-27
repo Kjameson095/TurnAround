@@ -1,10 +1,13 @@
 import type { CareerBackupFile, CareerState, IntegrationSettings, WeatherSourceId } from '../types';
+import { isCurrencyCode, isLocaleCode } from './locale';
 
 const CAREER_KEY = 'turnaround.career.v1';
 const SETTINGS_KEY = 'turnaround.settings.v1';
 
 export const DEFAULT_SETTINGS: IntegrationSettings = {
   simbriefUserId: '',
+  currency: 'USD',
+  locale: 'en-US',
   defaultWeatherSource: 'auto',
   preferredDepartureTime: '14:00',
   reservationReminderMinutes: 30,
@@ -81,6 +84,8 @@ export function loadSettings(): IntegrationSettings {
     const parsed = JSON.parse(raw) as Partial<IntegrationSettings>;
     return {
       simbriefUserId: typeof parsed.simbriefUserId === 'string' ? parsed.simbriefUserId : '',
+      currency: isCurrencyCode(parsed.currency) ? parsed.currency : DEFAULT_SETTINGS.currency,
+      locale: isLocaleCode(parsed.locale) ? parsed.locale : DEFAULT_SETTINGS.locale,
       defaultWeatherSource: WEATHER_SOURCES.includes(parsed.defaultWeatherSource as WeatherSourceId)
         ? (parsed.defaultWeatherSource as WeatherSourceId)
         : 'auto',
@@ -152,6 +157,8 @@ export function parseCareerBackup(text: string): CareerBackupFile {
       ? {
           settings: {
             ...(typeof settings.simbriefUserId === 'string' ? { simbriefUserId: settings.simbriefUserId } : {}),
+            ...(isCurrencyCode(settings.currency) ? { currency: settings.currency } : {}),
+            ...(isLocaleCode(settings.locale) ? { locale: settings.locale } : {}),
             ...(WEATHER_SOURCES.includes(settings.defaultWeatherSource as WeatherSourceId)
               ? { defaultWeatherSource: settings.defaultWeatherSource }
               : {}),
@@ -183,6 +190,8 @@ export function downloadCareerBackup(backup: CareerBackupFile, settings: Integra
     career: backup.career,
     settings: {
       simbriefUserId: settings.simbriefUserId,
+      currency: settings.currency,
+      locale: settings.locale,
       defaultWeatherSource: settings.defaultWeatherSource,
       preferredDepartureTime: settings.preferredDepartureTime,
       reservationReminderMinutes: settings.reservationReminderMinutes,

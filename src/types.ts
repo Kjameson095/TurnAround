@@ -3,6 +3,48 @@ export type CareerPath = 'cadet' | 'regional' | 'lcc' | 'cargo';
 export type StartPath = 'regional' | 'lcc' | 'cargo';
 export type AirlineTier = 'regional' | 'lcc' | 'major';
 export type WeatherSourceId = 'auto' | 'sayintentions' | 'beyondatc' | 'vatsim' | 'ivao';
+export type CurrencyCode =
+  | 'USD'
+  | 'EUR'
+  | 'GBP'
+  | 'CAD'
+  | 'AUD'
+  | 'NZD'
+  | 'JPY'
+  | 'KRW'
+  | 'CNY'
+  | 'HKD'
+  | 'SGD'
+  | 'INR'
+  | 'CHF'
+  | 'SEK'
+  | 'NOK'
+  | 'DKK'
+  | 'PLN'
+  | 'CZK'
+  | 'BRL'
+  | 'MXN'
+  | 'AED'
+  | 'ZAR'
+  | 'TRY';
+export type LocaleCode =
+  | 'en-US'
+  | 'en-GB'
+  | 'es-ES'
+  | 'fr-FR'
+  | 'de-DE'
+  | 'it-IT'
+  | 'pt-BR'
+  | 'nl-NL'
+  | 'pl-PL'
+  | 'sv-SE'
+  | 'da-DK'
+  | 'nb-NO'
+  | 'fi-FI'
+  | 'tr-TR'
+  | 'ja-JP'
+  | 'zh-CN'
+  | 'ko-KR';
 export type ViewId =
   | 'overview'
   | 'flights'
@@ -433,6 +475,10 @@ export interface CareerState {
 
 export interface IntegrationSettings {
   simbriefUserId: string;
+  /** Display currency. Career amounts stay in USD; this only changes how they are shown. */
+  currency: CurrencyCode;
+  /** Display locale for money, numbers and dates. */
+  locale: LocaleCode;
   defaultWeatherSource: WeatherSourceId;
   preferredDepartureTime: string;
   reservationReminderMinutes: number;
@@ -451,6 +497,8 @@ export interface CareerBackupFile {
   career: CareerState;
   settings?: {
     simbriefUserId?: string;
+    currency?: CurrencyCode;
+    locale?: LocaleCode;
     defaultWeatherSource?: WeatherSourceId;
     preferredDepartureTime?: string;
     reservationReminderMinutes?: number;

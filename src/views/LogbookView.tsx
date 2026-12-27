@@ -24,11 +24,13 @@ import {
   formatDuration,
   formatHours,
   formatMoney,
+  formatShortDate,
   formatSignedMoney,
   gradeClass,
   hoursFlownFor,
   logbookTotals,
 } from '../lib/aviation';
+import { formatNumberAuto } from '../lib/locale';
 import { landingAverage } from '../lib/career';
 import { EmptyState, GradeBadge, Modal, PageHeader } from '../components/ui';
 
@@ -410,7 +412,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                         <td data-label="FPM" className="mono">{Math.round(log.metrics.fpm)}</td>
                         <td data-label="Speed" className="mono">{log.metrics.speed} kt</td>
                         <td data-label="Center" className="mono">{log.metrics.centerlineFt.toFixed(1)} ft</td>
-                        <td data-label="Roll" className="mono">{Math.round(log.metrics.rollFt).toLocaleString('en-US')} ft</td>
+                        <td data-label="Roll" className="mono">{formatNumberAuto(Math.round(log.metrics.rollFt))} ft</td>
                         <td data-label="Grade">
                           <span className={`log-grade log-grade--${tone}`}>
                             <GradeBadge grade={log.landing.grade} overall={log.landing.overall} size="sm" />
@@ -543,7 +545,7 @@ function ScoreTrend({ logs }: { logs: FlightLog[] }) {
 function formatShortChartDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+  return formatShortDate(iso);
 }
 
 function LandingDetail({ log }: { log: FlightLog }) {
@@ -569,7 +571,7 @@ function LandingDetail({ log }: { log: FlightLog }) {
       <div className="landing-detail__meta">
         <div><span>Flight</span><strong>{airline?.name ?? '—'} {log.flightNo}</strong><small className="mono">{log.callsign}</small></div>
         <div><span>Aircraft</span><strong>{aircraft?.name ?? log.aircraftCode}</strong><small className="mono">{log.aircraftCode} · Vref {log.metrics.vref} kt</small></div>
-        <div><span>Route</span><strong>{log.origin} → {log.destination}</strong><small>{formatDuration(log.blockMinutes)} · {log.distanceNm.toLocaleString('en-US')} nm</small></div>
+        <div><span>Route</span><strong>{log.origin} → {log.destination}</strong><small>{formatDuration(log.blockMinutes)} · {formatNumberAuto(log.distanceNm)} nm</small></div>
         <div><span>Date</span><strong>{formatDate(log.date)}</strong><small className="mono">{new Date(log.date).toISOString().slice(11, 16)}z</small></div>
         {log.plannedDepartureLocal && (
           <div>
@@ -684,7 +686,7 @@ function LandingDetail({ log }: { log: FlightLog }) {
               {log.freeFlight ? (
                 <span className="tag tag--brand">Free flight</span>
               ) : (
-                <span className="tag tag--brand">+{log.xpEarned.toLocaleString('en-US')} XP</span>
+                <span className="tag tag--brand">+{formatNumberAuto(log.xpEarned)} XP</span>
               )}
               <span className="tag tag--neutral">{log.cargo ? 'Cargo' : 'Passenger'}</span>
               {log.telemetry?.verified && <span className="tag tag--good"><ShieldCheck size={11} /> Telemetry verified</span>}

@@ -32,10 +32,12 @@ import {
   formatHoursMinutes,
   formatMoney,
   formatShortDate,
+  formatUtcClock,
   formatUtcDate,
   pathwayPayMultiplier,
   xpProgressInLevel,
 } from '../lib/aviation';
+import { formatNumberAuto } from '../lib/locale';
 import { currencyStatus, dutyStatus, getRank, landingAverage, nextRankInfo } from '../lib/career';
 import { localTimeAt, zonedDateTimeToUtc } from '../lib/timetable';
 import { planMatchesRoute } from '../lib/weather';
@@ -61,7 +63,7 @@ function greeting(): string {
 function hmmZ(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return `${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}z`;
+  return `${formatUtcClock(date)}z`;
 }
 
 export function Overview({ career, simbrief, onNavigate, onBriefRoute, onStartReserved, onOpenCareerTab }: OverviewProps) {
@@ -244,10 +246,10 @@ export function Overview({ career, simbrief, onNavigate, onBriefRoute, onStartRe
               <div className="ov-rank__xp">
                 <div className="ov-rank__xp-row">
                   <span>Level {xpInfo.level} progress</span>
-                  <span className="mono">{xpInfo.into.toLocaleString('en-US')} / {xpInfo.span.toLocaleString('en-US')} XP</span>
+                  <span className="mono">{formatNumberAuto(xpInfo.into)} / {formatNumberAuto(xpInfo.span)} XP</span>
                 </div>
                 <div className="ov-rank__xp-bar"><i style={{ width: `${xpInfo.pct}%` }} /></div>
-                <div className="ov-rank__xp-foot mono">Total XP {pilot.xp.toLocaleString('en-US')}</div>
+                <div className="ov-rank__xp-foot mono">Total XP {formatNumberAuto(pilot.xp)}</div>
               </div>
               <div className="ov-rank__actions">
                 <button type="button" className="btn btn--light btn--sm" onClick={() => onOpenCareerTab('ranks')}>
@@ -712,7 +714,7 @@ function SuggestedSector({
         <div className="suggested__mid">
           <span className="mono">{route.flightNo}</span>
           <div className="suggested__line" aria-hidden="true"><i /><PlaneTakeoff size={16} /><i /></div>
-          <span className="mono">{route.distanceNm.toLocaleString('en-US')} nm · {formatAltitude(route.cruiseAltFt)}</span>
+          <span className="mono">{formatNumberAuto(route.distanceNm)} nm · {formatAltitude(route.cruiseAltFt)}</span>
         </div>
         <div className="suggested__port suggested__port--right">
           <strong>{route.destination}</strong>

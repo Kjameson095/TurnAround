@@ -60,6 +60,8 @@ import {
   saveSettings,
 } from './lib/storage';
 import { syncAchievements } from './lib/achievements';
+import { applyFormatSettings, isCurrencyCode, isLocaleCode } from './lib/locale';
+import { t, type TranslationKey } from './lib/i18n';
 import { plannedDepartureUtcFor, reservationMinutesUntil } from './lib/timetable';
 import { planMatchesRoute } from './lib/weather';
 import {
@@ -106,16 +108,16 @@ interface SimBriefUiState {
   error: string | null;
 }
 
-const VIEW_TITLES: Record<ViewId, string> = {
-  overview: 'Overview',
-  flights: 'Flight board',
-  freeflight: 'Free flight',
-  active: 'Active sector',
-  career: 'Airline office',
-  training: 'Academy',
-  logbook: 'Logbook',
-  finances: 'Finances',
-  integrations: 'Integrations',
+const VIEW_TITLE_KEYS: Record<ViewId, TranslationKey> = {
+  overview: 'nav.overview',
+  flights: 'nav.flights',
+  freeflight: 'nav.freeflight',
+  active: 'nav.active',
+  career: 'nav.career',
+  training: 'nav.training',
+  logbook: 'nav.logbook',
+  finances: 'nav.finances',
+  integrations: 'nav.integrations',
 };
 
 export default function App() {
@@ -123,6 +125,8 @@ export default function App() {
   const [career, setCareer] = useState<CareerState | null>(boot.career);
   const [careerReady, setCareerReady] = useState(false);
   const [settings, setSettings] = useState<IntegrationSettings>(boot.settings);
+  // Keep the money, number and date formatters in sync with the chosen settings before children render.
+  applyFormatSettings(settings.locale, settings.currency);
   const [view, setView] = useState<ViewId>(boot.career?.activeFlight ? 'active' : 'overview');
   const [result, setResult] = useState<CompleteFlightResult | null>(null);
   const [pendingRouteId, setPendingRouteId] = useState<string | null>(null);
@@ -508,6 +512,12 @@ export default function App() {
         if (imported && typeof imported.simbriefUserId === 'string' && /^\d{1,7}$/.test(imported.simbriefUserId.trim())) {
           nextSettings.simbriefUserId = imported.simbriefUserId.trim();
         }
+        if (imported && isCurrencyCode(imported.currency)) {
+          nextSettings.currency = imported.currency;
+        }
+        if (imported && isLocaleCode(imported.locale)) {
+          nextSettings.locale = imported.locale;
+        }
         if (
           imported?.defaultWeatherSource &&
           ['auto', 'sayintentions', 'beyondatc', 'vatsim', 'ivao'].includes(imported.defaultWeatherSource)
@@ -730,7 +740,7 @@ export default function App() {
       .then((status) => setTelemetry(status))
       .catch(() => undefined);
     setSimbrief((previous) => ({ plan: previous.plan, loading: false, error: null }));
-    toast('Career reset. Your integrations and API keys stay saved.', 'info');
+    toast(t('settings.data.resetToast'), 'info');
   }, [flushCareerSave, toast]);
 
   const effectiveView: ViewId = useMemo(() => {
@@ -778,7 +788,7 @@ export default function App() {
       <div className="boot-gate" role="status" aria-live="polite">
         <div className="boot-gate__card">
           <BrandMark />
-          <p>Loading your career file…</p>
+          <p>{t('nav.loadingCareer')}</p>
         </div>
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </div>
@@ -803,21 +813,24 @@ export default function App() {
   const activeFlight = career.activeFlight;
 
   const flightOps: { id: ViewId; label: string; icon: LucideIcon; live?: boolean }[] = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'flights', label: 'Flight board', icon: PlaneTakeoff },
-    { id: 'freeflight', label: 'Free flight', icon: Plane },
+    { id: 'overview', label: t('nav.overview'), icon: LayoutDashboard },
+    { id: 'flights', label: t('nav.flights'), icon: PlaneTakeoff },
+    { id: 'freeflight', label: t('nav.freeflight'), icon: Plane },
   ];
   if (activeFlight) {
-    flightOps.push({ id: 'active', label: 'Active sector', icon: Navigation, live: true });
+    flightOps.push({ id: 'active', label: t('nav.active'), icon: Navigation, live: true });
   }
-  flightOps.push({ id: 'logbook', label: 'Logbook', icon: BookOpen });
+  flightOps.push({ id: 'logbook', label: t('nav.logbook'), icon: BookOpen });
 
   const careerOps: { id: ViewId; label: string; icon: LucideIcon; badge?: number }[] = [
-    { id: 'career', label: 'Airline office', icon: Briefcase, badge: readyOffers },
-    { id: 'training', label: 'Academy', icon: GraduationCap },
-    { id: 'finances', label: 'Finances', icon: Wallet },
-    { id: 'integrations', label: 'Integrations', icon: Plug },
+    { id: 'career', label: t('nav.career'), icon: Briefcase, badge: readyOffers },
+    { id: 'training', label: t('nav.training'), icon: GraduationCap },
+    { id: 'finances', label: t('nav.finances'), icon: Wallet },
+    { id: 'integrations', label: t('nav.integrations'), icon: Plug },
   ];
+
+  const offerBadgeLabel = (count: number) =>
+    count === 1 ? t('nav.offerBadgeOne') : t('nav.offerBadgeMany', { count });
 
   const initials = pilot.name
     .trim()
@@ -827,59 +840,69 @@ export default function App() {
     .join('') || 'CP';
 
   const pageTitle =
-    effectiveView === 'active' && !activeFlight && result ? 'Debrief' : VIEW_TITLES[effectiveView];
+    effectiveView === 'active' && !activeFlight && result ? t('nav.debrief') : t(VIEW_TITLE_KEYS[effectiveView]);
 
   const simbriefChip = simbrief.loading
-    ? { dot: 'wait', label: 'SimBrief syncing' }
+    ? { dot: 'wait', label: t('nav.chip.simbriefSyncing') }
     : simbrief.plan
-      ? { dot: 'on', label: 'SimBrief linked' }
+      ? { dot: 'on', label: t('nav.chip.simbriefLinked') }
       : simbrief.error
-        ? { dot: 'err', label: 'SimBrief issue' }
-        : { dot: '', label: 'Connect SimBrief' };
+        ? { dot: 'err', label: t('nav.chip.simbriefIssue') }
+        : { dot: '', label: t('nav.chip.simbriefConnect') };
 
   const msfsChip = !telemetry
-    ? { dot: 'wait', label: 'MSFS checking' }
+    ? { dot: 'wait', label: t('nav.chip.msfsChecking') }
     : telemetry.connected
-      ? { dot: 'on', label: `MSFS connected${telemetry.sim ? ` · ${telemetry.sim}` : ''}` }
+      ? {
+          dot: 'on',
+          label: telemetry.sim
+            ? t('nav.chip.msfsConnectedSim', { sim: telemetry.sim })
+            : t('nav.chip.msfsConnected'),
+        }
       : !telemetry.supported
-        ? { dot: 'err', label: 'MSFS not connected' }
+        ? { dot: 'err', label: t('nav.chip.msfsNotConnected') }
         : telemetry.phase === 'connecting'
-          ? { dot: 'wait', label: 'MSFS connecting' }
-          : { dot: 'err', label: 'MSFS not connected' };
+          ? { dot: 'wait', label: t('nav.chip.msfsConnecting') }
+          : { dot: 'err', label: t('nav.chip.msfsNotConnected') };
+  const msfsSim = telemetry?.sim ?? 'Microsoft Flight Simulator';
   const msfsTitle = telemetry?.connected
-    ? `Connected to ${telemetry.sim ?? 'Microsoft Flight Simulator'}${telemetry.simAircraftTitle ? ` · ${telemetry.simAircraftTitle}` : ''}. Open Integrations.`
+    ? telemetry.simAircraftTitle
+      ? t('nav.msfsTitleConnectedAircraft', { sim: msfsSim, aircraft: telemetry.simAircraftTitle })
+      : t('nav.msfsTitleConnected', { sim: msfsSim })
     : telemetry && !telemetry.supported
-      ? 'MSFS telemetry is available only on Windows, where Microsoft Flight Simulator runs.'
-      : telemetry?.error || 'Start MSFS 2024 to connect telemetry. Open Integrations.';
+      ? t('nav.msfsTitleUnsupported')
+      : telemetry?.error || t('nav.msfsTitleStart');
 
   return (
     <div className="app-shell">
       {mobileOpen && <div className="sidebar-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />}
-      <aside className={`sidebar ${mobileOpen ? 'sidebar--open' : ''}`} aria-label="Sidebar">
+      <aside className={`sidebar ${mobileOpen ? 'sidebar--open' : ''}`} aria-label={t('nav.sidebar')}>
         <div className="sidebar__brand">
           <BrandMark />
-          <button type="button" className="icon-btn icon-btn--dark sidebar__close" onClick={() => setMobileOpen(false)} aria-label="Close navigation">
+          <button type="button" className="icon-btn icon-btn--dark sidebar__close" onClick={() => setMobileOpen(false)} aria-label={t('nav.closeNavigation')}>
             <X size={18} />
           </button>
         </div>
 
-        <button type="button" className="sidebar__employer" onClick={() => navigate('career')} title="Open Airline office">
+        <button type="button" className="sidebar__employer" onClick={() => navigate('career')} title={t('nav.openAirlineOffice')}>
           {airline ? (
             <AirlineMark airline={airline} size="sm" />
           ) : (
             <span className="sidebar__free" aria-hidden="true"><GraduationCap size={16} /></span>
           )}
           <span className="sidebar__employer-copy">
-            <span className="sidebar__employer-label">{airline ? 'Employed by' : 'Status'}</span>
-            <span className="sidebar__employer-name">{airline ? airline.name : 'Free agent'}</span>
+            <span className="sidebar__employer-label">{airline ? t('nav.employedBy') : t('nav.status')}</span>
+            <span className="sidebar__employer-name">{airline ? airline.name : t('nav.freeAgent')}</span>
             <span className="sidebar__employer-role">
-              {airline ? `${roleTitleFor(pilot)} · Base ${pilot.baseIata || '—'}` : `${rank.name} · ${pilot.focus === 'cargo' ? 'Cargo' : 'Passenger'} track`}
+              {airline
+                ? `${roleTitleFor(pilot)} · ${t('nav.baseLabel', { code: pilot.baseIata || '—' })}`
+                : `${rank.name} · ${t(pilot.focus === 'cargo' ? 'nav.trackCargo' : 'nav.trackPassenger')}`}
             </span>
           </span>
         </button>
 
-        <nav className="sidebar__nav" aria-label="Main navigation">
-          <div className="side-group"><span>Flight operations</span></div>
+        <nav className="sidebar__nav" aria-label={t('nav.mainNavigation')}>
+          <div className="side-group"><span>{t('nav.group.flightOps')}</span></div>
           {flightOps.map((item) => (
             <button
               key={item.id}
@@ -892,13 +915,13 @@ export default function App() {
               <span>{item.label}</span>
               {item.live && (
                 <span className="side-link__live">
-                  <span className="pulse-dot" /> LIVE
+                  <span className="pulse-dot" /> {t('common.live')}
                 </span>
               )}
             </button>
           ))}
 
-          <div className="side-group"><span>Pilot career</span></div>
+          <div className="side-group"><span>{t('nav.group.career')}</span></div>
           {careerOps.map((item) => (
             <button
               key={item.id}
@@ -912,8 +935,8 @@ export default function App() {
               {item.badge ? (
                 <span
                   className="side-link__badge"
-                  title={`${item.badge} offer${item.badge === 1 ? '' : 's'} ready to sign`}
-                  aria-label={`${item.badge} offer${item.badge === 1 ? '' : 's'} ready to sign`}
+                  title={offerBadgeLabel(item.badge)}
+                  aria-label={offerBadgeLabel(item.badge)}
                 >
                   {item.badge}
                 </span>
@@ -931,31 +954,31 @@ export default function App() {
             </div>
             <span className="side-pilot__balance">{formatMoney(pilot.balance)}</span>
           </div>
-          <div className="sidebar__local" title="Career, logbook and ledger are saved in a local file on this PC.">
-            <Wifi size={11} /> Local file{serverVersion ? ` · ${serverVersion}` : ''}
+          <div className="sidebar__local" title={t('nav.localFileTitle')}>
+            <Wifi size={11} /> {t('nav.localFile')}{serverVersion ? ` · ${serverVersion}` : ''}
           </div>
         </div>
       </aside>
 
       <div className="app-body">
         <header className="topbar">
-          <button type="button" className="icon-btn topbar__menu" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+          <button type="button" className="icon-btn topbar__menu" onClick={() => setMobileOpen(true)} aria-label={t('nav.openNavigation')}>
             <Menu size={20} />
           </button>
           <div className="topbar__title">
-            <span className="topbar__crumb">{airline ? `${airline.name} · ${pilot.baseIata || '—'}` : 'Free agent · TurnAround'}</span>
+            <span className="topbar__crumb">{airline ? `${airline.name} · ${pilot.baseIata || '—'}` : t('nav.crumbAgent')}</span>
             <span className="topbar__page">{pageTitle}</span>
           </div>
           <div className="topbar__spacer" />
-          <span className="topbar__clock" aria-label="Current time in UTC">
+          <span className="topbar__clock" aria-label={t('nav.utcClockLabel')}>
             <span className="pulse-dot" aria-hidden="true" />
             <strong>{formatUtcClock(now)}z</strong>
             <span>{formatUtcDate(now)}</span>
           </span>
           {activeFlight && effectiveView !== 'active' && (
-            <button type="button" className="topbar__chip topbar__chip--flight" onClick={() => navigate('active')} title="Return to your active sector">
+            <button type="button" className="topbar__chip topbar__chip--flight" onClick={() => navigate('active')} title={t('nav.returnToActive')}>
               <span className="topbar__chip-dot" />
-              <span className="topbar__chip-label">Active: {activeFlight.origin} → {activeFlight.destination}</span>
+              <span className="topbar__chip-label">{t('nav.activeChip', { origin: activeFlight.origin, destination: activeFlight.destination })}</span>
             </button>
           )}
           <button
@@ -963,7 +986,7 @@ export default function App() {
             className="topbar__chip topbar__chip--msfs"
             onClick={() => navigate('integrations')}
             title={msfsTitle}
-            aria-label={`MSFS status: ${msfsChip.label}`}
+            aria-label={t('nav.msfsStatus', { status: msfsChip.label })}
           >
             <span className={`topbar__chip-dot topbar__chip-dot--${msfsChip.dot}`} />
             <span className="topbar__chip-label">{msfsChip.label}</span>
@@ -972,7 +995,14 @@ export default function App() {
             type="button"
             className="topbar__chip"
             onClick={() => navigate('integrations')}
-            title={simbrief.plan ? `SimBrief linked · latest OFP ${simbrief.plan.origin.iata} → ${simbrief.plan.destination.iata}` : 'Open Integrations'}
+            title={
+              simbrief.plan
+                ? t('nav.simbriefChipTitle', {
+                    origin: simbrief.plan.origin.iata,
+                    destination: simbrief.plan.destination.iata,
+                  })
+                : t('nav.openIntegrations')
+            }
           >
             <span className={`topbar__chip-dot ${simbriefChip.dot ? `topbar__chip-dot--${simbriefChip.dot}` : ''}`} />
             <span className="topbar__chip-label">{simbriefChip.label}</span>
@@ -984,29 +1014,36 @@ export default function App() {
             <div className="reservation-reminder" role="status">
               <span className="reservation-reminder__icon"><Clock size={18} /></span>
               <div className="reservation-reminder__copy">
-                <span className="reservation-reminder__kicker mono">Flight reminder · {reservationReminder.reservation.plannedDate}</span>
+                <span className="reservation-reminder__kicker mono">
+                  {t('nav.reminderKicker', { date: reservationReminder.reservation.plannedDate })}
+                </span>
                 <strong>
-                  {reservationReminder.route.flightNo} · {reservationReminder.route.origin} → {reservationReminder.route.destination} departs in{' '}
-                  {Math.max(1, Math.ceil(reservationReminder.minutesUntil))} min
+                  {t('nav.reminderDeparts', {
+                    flightNo: reservationReminder.route.flightNo,
+                    origin: reservationReminder.route.origin,
+                    destination: reservationReminder.route.destination,
+                    minutes: Math.max(1, Math.ceil(reservationReminder.minutesUntil)),
+                  })}
                 </strong>
                 <small>
-                  Departs {reservationReminder.reservation.plannedDepartureLocal} local (
-                  {getAirport(reservationReminder.route.origin)?.city ?? reservationReminder.route.origin}). This is only a plan;
-                  start whenever you like.
+                  {t('nav.reminderDetail', {
+                    time: reservationReminder.reservation.plannedDepartureLocal,
+                    city: getAirport(reservationReminder.route.origin)?.city ?? reservationReminder.route.origin,
+                  })}
                 </small>
               </div>
               <div className="reservation-reminder__actions">
                 <button type="button" className="btn btn--sm btn--primary" onClick={startReservedFlight}>
-                  <PlaneTakeoff size={14} /> Start sector
+                  <PlaneTakeoff size={14} /> {t('nav.startSector')}
                 </button>
                 <button type="button" className="btn btn--sm btn--outline" onClick={() => briefRoute(reservationReminder.route.id)}>
-                  Open briefing
+                  {t('nav.openBriefing')}
                 </button>
                 <button
                   type="button"
                   className="icon-btn"
                   onClick={() => setDismissedReminderKey(reservationReminder.key)}
-                  aria-label="Dismiss flight reminder"
+                  aria-label={t('nav.dismissReminder')}
                 >
                   <X size={15} />
                 </button>
@@ -1106,7 +1143,7 @@ function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id
         <div className={`toast toast--${item.tone}`} key={item.id} role="status">
           {item.tone === 'success' ? <CheckCircle size={17} /> : item.tone === 'error' ? <AlertTriangle size={17} /> : <Info size={17} />}
           <span>{item.message}</span>
-          <button type="button" className="toast__close" onClick={() => onDismiss(item.id)} aria-label="Dismiss notification">
+          <button type="button" className="toast__close" onClick={() => onDismiss(item.id)} aria-label={t('common.dismissNotification')}>
             <X size={14} />
           </button>
         </div>

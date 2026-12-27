@@ -1,0 +1,302 @@
+import type { Catalog } from './en';
+
+export const ja: Catalog = {
+  // Common labels
+  'common.appTagline': '航空会社キャリアコンパニオン',
+  'common.closeDialog': 'ダイアログを閉じる',
+  'common.dismissNotification': '通知を閉じる',
+  'common.landingGrade': '着陸評価 {grade}、{overall} / 100',
+  'common.retry': '再試行',
+  'common.loading': '読み込み中…',
+  'common.save': '保存',
+  'common.cancel': 'キャンセル',
+  'common.close': '閉じる',
+  'common.remove': '削除',
+  'common.show': '表示',
+  'common.hide': '非表示',
+  'common.live': 'ライブ',
+
+  // Main navigation and shell
+  'nav.sidebar': 'サイドバー',
+  'nav.mainNavigation': 'メインナビゲーション',
+  'nav.openNavigation': 'ナビゲーションを開く',
+  'nav.closeNavigation': 'ナビゲーションを閉じる',
+  'nav.group.flightOps': '飛行業務',
+  'nav.group.career': 'パイロットキャリア',
+  'nav.overview': '概要',
+  'nav.flights': 'フライトボード',
+  'nav.freeflight': 'フリーフライト',
+  'nav.active': '進行中の区間',
+  'nav.logbook': 'ログブック',
+  'nav.career': '航空会社オフィス',
+  'nav.training': 'アカデミー',
+  'nav.finances': '財務',
+  'nav.integrations': '連携',
+  'nav.debrief': 'デブリーフィング',
+  'nav.openAirlineOffice': '航空会社オフィスを開く',
+  'nav.employedBy': '所属',
+  'nav.status': 'ステータス',
+  'nav.freeAgent': 'フリーエージェント',
+  'nav.baseLabel': 'ベース {code}',
+  'nav.trackCargo': '貨物トラック',
+  'nav.trackPassenger': '旅客トラック',
+  'nav.offerBadgeOne': '署名できるオファー 1 件',
+  'nav.offerBadgeMany': '署名できるオファー {count} 件',
+  'nav.localFile': 'ローカルファイル',
+  'nav.localFileTitle': 'キャリア、ログブック、帳簿はこの PC のローカルファイルに保存されます。',
+  'nav.utcClockLabel': '現在時刻（UTC）',
+  'nav.returnToActive': '進行中の区間に戻る',
+  'nav.activeChip': '進行中: {origin} → {destination}',
+  'nav.msfsStatus': 'MSFS ステータス: {status}',
+  'nav.chip.simbriefSyncing': 'SimBrief 同期中',
+  'nav.chip.simbriefLinked': 'SimBrief 連携済み',
+  'nav.chip.simbriefIssue': 'SimBrief 問題',
+  'nav.chip.simbriefConnect': 'SimBrief を接続',
+  'nav.chip.msfsChecking': 'MSFS 確認中',
+  'nav.chip.msfsConnected': 'MSFS 接続済み',
+  'nav.chip.msfsConnectedSim': 'MSFS 接続済み · {sim}',
+  'nav.chip.msfsNotConnected': 'MSFS 未接続',
+  'nav.chip.msfsConnecting': 'MSFS 接続中',
+  'nav.msfsTitleConnected': '{sim} に接続済み。連携を開きます。',
+  'nav.msfsTitleConnectedAircraft': '{sim} · {aircraft} に接続済み。連携を開きます。',
+  'nav.msfsTitleUnsupported': 'MSFS テレメトリーは Microsoft Flight Simulator が動作する Windows でのみ利用できます。',
+  'nav.msfsTitleStart': 'MSFS 2024 を起動してテレメトリーに接続してください。連携を開きます。',
+  'nav.simbriefChipTitle': 'SimBrief 連携済み · 最新 OFP {origin} → {destination}',
+  'nav.openIntegrations': '連携を開く',
+  'nav.reminderKicker': 'フライト通知 · {date}',
+  'nav.reminderDeparts': '{flightNo} · {origin} → {destination} は {minutes} 分後に出発',
+  'nav.reminderDetail': '{time} 現地時間に出発（{city}）。これは計画です。いつでも開始できます。',
+  'nav.startSector': '区間を開始',
+  'nav.openBriefing': 'ブリーフィングを開く',
+  'nav.dismissReminder': 'フライト通知を閉じる',
+  'nav.loadingCareer': 'キャリアファイルを読み込み中…',
+  'nav.crumbAgent': 'フリーエージェント · TurnAround',
+
+  // Settings page: header and preferences
+  'settings.kicker': '連携 · 接続',
+  'settings.title': '連携',
+  'settings.subtitle':
+    'SimBrief を接続し、ブリーフィングの気象取得方法を選び、SayIntentions、BeyondATC、VATSIM、IVAO を接続します。すべてこの PC で動作します。',
+  'settings.prefs.eyebrow': '設定',
+  'settings.prefs.title': '通貨と言語',
+  'settings.prefs.subtitle':
+    'TurnAround の金額、数値、日付の表示方法とアプリの言語を選びます。キャリアは常に米ドルで保存されるため、他の通貨は換算額で表示されます。',
+  'settings.prefs.currency': '通貨',
+  'settings.prefs.currencyHint': 'USD からの概算換算です。残高、報酬、費用、ランク条件は変わりません。',
+  'settings.prefs.locale': '言語と地域',
+  'settings.prefs.localeHint': 'アプリの言語、金額、数値、日付を設定します。',
+  'settings.prefs.currencySet': '通貨を {label} に設定しました。',
+  'settings.prefs.localeSet': '言語と地域を {label} に設定しました。',
+
+  // Settings page: default weather source
+  'settings.weather.title': 'フライトブリーフィングの既定の気象ソース',
+  'settings.weather.desc':
+    'ブリーフィングではいつでもソースを切り替えられます。この設定は、区間を開いたときに選択されるソースです。',
+  'settings.weather.currently': '現在: {label}。{hint}',
+  'settings.weather.selectLabel': '既定の気象ソース',
+  'settings.weather.set': '既定の気象ソースを {label} に設定しました。',
+  'settings.weather.recommendedSuffix': '（推奨）',
+  'weather.source.auto': '自動',
+  'weather.source.auto.hint':
+    'BeyondATC、SayIntentions、VATSIM、IVAO、最後に Aviation Weather Center の順に試します。',
+  'weather.source.sayintentions.hint':
+    'SayIntentions のパイロット API キーと SAPI 開発者キー、またはローカルの SayIntentions フライトフィードを使います。',
+  'weather.source.beyondatc.hint':
+    'この PC で動作する BeyondATC の ACARS サービス（ポート 57698）から METAR と ATIS を読み取ります。',
+  'weather.source.vatsim.hint': '公開 VATSIM METAR フィードと、ライブの VATSIM ATIS、管制官の配置。',
+  'weather.source.ivao.hint':
+    'IVAO 公開ネットワークフィードとオンライン ATIS。どの空港でも直接 METAR と TAF を取得するには、連携で IVAO API キーを追加します。',
+
+  // Settings page: SimBrief
+  'settings.simbrief.eyebrow': 'フライトプラン',
+  'settings.simbrief.desc':
+    'SimBrief パイロット ID を入力します。TurnAround は最新の OFP を取得し、出発地と目的地が一致する区間に添付します。',
+  'settings.simbrief.syncing': '同期中',
+  'settings.simbrief.connected': '接続済み',
+  'settings.simbrief.notSynced': '未同期',
+  'settings.simbrief.notLinked': '未連携',
+  'settings.simbrief.fieldLabel': 'SimBrief パイロット ID',
+  'settings.simbrief.numbersOnly': '数字のみ',
+  'settings.simbrief.placeholder': '例: 123456',
+  'settings.simbrief.saveTest': '保存してテスト',
+  'settings.simbrief.unlink': '連携解除',
+  'settings.simbrief.connect': '接続',
+  'settings.simbrief.hintLead': 'パイロット ID は次の場所で確認できます:',
+  'settings.simbrief.accountSettings': 'SimBrief アカウント設定',
+  'settings.simbrief.hintAfter':
+    '。TurnAround はクライアント名 TurnAround で公開 SimBrief API から OFP を読み取ります。区間を提出するには、フライトボードで区間を選び、「File this sector in SimBrief」を使います。',
+  'settings.simbrief.linkFailed': 'SimBrief の連携に失敗しました。',
+  'settings.simbrief.ofpFailed': 'OFP を更新できませんでした。',
+  'settings.simbrief.latestOfp': '最新 OFP',
+  'settings.simbrief.refreshOfp': 'SimBrief OFP を更新',
+  'settings.simbrief.flight': 'フライト',
+  'settings.simbrief.aircraft': '機材',
+  'settings.simbrief.blockTime': 'ブロックタイム',
+  'settings.simbrief.generated': '生成日時',
+  'settings.simbrief.route': 'ルート',
+  'settings.simbrief.noRoute': 'この OFP にはルート文字列がありません。',
+  'settings.simbrief.fetched': '取得: {ago}',
+  'settings.simbrief.ofpPdf': 'OFP PDF',
+  'settings.simbrief.openSimbrief': 'SimBrief を開く',
+  'settings.simbrief.loadingOfp': 'SimBrief OFP を読み込み中',
+  'settings.simbrief.emptyTitle': 'SimBrief プラン未連携',
+  'settings.simbrief.emptyText':
+    'このパイロット ID で SimBrief のフライトプランを作成するか、フライトボードから選んだ区間を提出します。最新の OFP は概要、フライトボード、進行中の区間に表示されます。',
+  'settings.simbrief.invalidId': 'SimBrief パイロット ID は 1 〜 7 桁の数字です。',
+  'settings.simbrief.toastRefreshed': 'SimBrief を更新しました。',
+  'settings.simbrief.toastConnected': 'SimBrief に接続しました。最新 OFP を読み込みました。',
+  'settings.simbrief.toastRemoved': 'SimBrief の連携を解除しました。',
+  'settings.simbrief.loadFailed': 'SimBrief フライトプランを読み込めませんでした。',
+
+  // Settings page: MSFS telemetry
+  'settings.msfs.title': 'MSFS テレメトリー',
+  'settings.msfs.sub': 'Microsoft Flight Simulator 2024 からの PIREP 自動インポート',
+  'settings.msfs.tagConnected': '接続済み',
+  'settings.msfs.tagWindowsOnly': 'Windows のみ',
+  'settings.msfs.tagWaiting': 'MSFS を待機中',
+  'settings.msfs.desc':
+    'TurnAround はこの PC で SimConnect 経由で MSFS に接続します。区間を開始して離陸空港から飛行すると、TurnAround は機体から着陸を直接読み取り、評価し、タキシー速度まで減速したときに PIREP を提出します。SDK、アドオン、手入力は不要です。',
+  'settings.msfs.status': 'ステータス',
+  'settings.msfs.connectedTo': '{sim} に接続済み',
+  'settings.msfs.waitingFor': 'MSFS を待機中',
+  'settings.msfs.notSupported': 'この PC では非対応',
+  'settings.msfs.unreachable': 'テレメトリーサーバーに接続できません',
+  'settings.msfs.tracking': '追跡',
+  'settings.msfs.noSector': '追跡中の区間なし',
+  'settings.msfs.lastSample': '最終サンプル',
+  'settings.msfs.sessionWaiting': '離陸待ち',
+  'settings.msfs.sessionAirborne': '飛行中',
+  'settings.msfs.sessionRollout': '転がり中',
+  'settings.msfs.sessionComplete': 'PIREP 準備完了',
+  'settings.msfs.sessionFailed': '検証失敗',
+  'settings.msfs.feature1':
+    'SimConnect 経由で全フレームを読み取り、G 荷重、ピッチ、トラック、接地を記録',
+  'settings.msfs.feature2':
+    '離陸空港での離陸、目的地滑走路への接地、追跡距離、位置の飛びを検証',
+  'settings.msfs.feature3': 'すべての接地を計測し、最も悪い接地率を採点して PIREP を自動で提出',
+  'settings.msfs.feature4': 'すべての PIREP に MSFS テレメトリーが必要です。手動の着陸報告は受け付けません',
+
+  // Settings page: shared connection test labels
+  'settings.test.testing': '接続をテスト中…',
+  'settings.test.failed': '接続テストに失敗しました。',
+  'settings.keyInput.showLabel': '{label} を表示',
+  'settings.keyInput.hideLabel': '{label} を非表示',
+  'settings.testConnection': '接続をテスト',
+
+  // Settings page: VATSIM
+  'settings.vatsim.sub': 'ライブ METAR、ATIS、管制官の配置',
+  'settings.vatsim.tag': '公開 · キー不要',
+  'settings.vatsim.desc':
+    'VATSIM の公開気象フィードとネットワークフィードはアカウント不要です。TurnAround は出発空港と到着空港のライブ METAR、オンライン ATIS、すべての管制官の配置を読み取ります。',
+  'settings.vatsim.feature1': 'どの空港でも METAR を表示',
+  'settings.vatsim.feature2': 'オンライン ATIS のテキストと情報記号',
+  'settings.vatsim.feature3': '周波数付きのライブ VATSIM 管制官',
+  'settings.vatsim.testOffline': 'VATSIM ネットワークフィードが応答しませんでした。しばらくしてから再試行してください。',
+  'settings.vatsim.testOk':
+    'VATSIM に接続しました。EGLL の METAR を読み込みました。現在 {pilots} 人のパイロットと {controllers} 人の管制官がオンラインです。',
+  'settings.vatsim.testWarn':
+    'VATSIM ネットワークには接続できます（{pilots} 人のパイロットがオンライン）。しかし METAR フィードが EGLL を返しませんでした。{note}',
+
+  // Settings page: IVAO
+  'settings.ivao.sub': 'ネットワーク ATC、オンライン ATIS、直接 METAR/TAF',
+  'settings.ivao.tag': 'API キーは任意',
+  'settings.ivao.desc':
+    'IVAO の公開フィードはキーなしでライブの管制官、パイロット、オンライン ATIS を提供し、TurnAround はオンライン ATIS から METAR を取得できます。どの空港でも IVAO の直接 METAR と TAF を使うには、無料の IVAO API キーを追加します。',
+  'settings.ivao.keyLabel': 'IVAO API キー',
+  'settings.ivao.placeholder': 'IVAO API キーを貼り付け',
+  'settings.ivao.keyHint': 'このブラウザにのみ保存されます。ローカルサーバーの IVAO 気象リクエストで使います。',
+  'settings.ivao.saveTest': 'キーを保存してテスト',
+  'settings.ivao.removeKey': 'キーを削除',
+  'settings.ivao.getKey': '無料キーを取得',
+  'settings.ivao.keyRemoved': 'IVAO API キーを削除しました。',
+  'settings.ivao.testOffline': 'IVAO 公開フィードが応答しませんでした。しばらくしてから再試行してください。',
+  'settings.ivao.testOkKey': 'IVAO に接続しました。API キーで EGLL の気象を読み込みました。{pilots} 人のパイロットがオンラインです。',
+  'settings.ivao.testOkAtis': 'IVAO に接続しました。ライブのオンライン ATIS から EGLL の気象を読み込みました。{pilots} 人のパイロットがオンラインです。',
+  'settings.ivao.testWarnDirect': 'IVAO 公開フィードはオンラインです（{pilots} 人のパイロット）。しかし直接気象の取得に失敗しました。{note}',
+  'settings.ivao.testWarnNoAtis':
+    'IVAO 公開フィードはオンラインです（{pilots} 人のパイロット）。EGLL には現在オンライン ATIS がないため、METAR を取得できませんでした。どの空港でも直接 METAR と TAF を使うには、IVAO API キーを保存してください。',
+
+  // Settings page: SayIntentions
+  'settings.si.sub': 'SAPI の気象、ATIS、使用滑走路',
+  'settings.si.tag': 'API キー + 開発者キー',
+  'settings.si.desc':
+    'SayIntentions の気象は SAPI サービスから取得し、2 つのキーが必要です: SayIntentions のパイロット API キーと SAPI 開発者キー。この PC で SayIntentions クライアントが動作している場合、TurnAround はローカルのフライトフィードから API キーを読み取ることもできます。',
+  'settings.si.apiKey': 'SayIntentions API キー',
+  'settings.si.apiPlaceholder': 'パイロット API キー',
+  'settings.si.devKey': 'SAPI 開発者キー',
+  'settings.si.helpSummary': 'キーはどこで確認できますか？',
+  'settings.si.helpBefore':
+    'パイロット API キーは SayIntentions のアカウントまたはポータルにあります。SAPI 開発者キーは SayIntentions が API アクセス用に発行し、',
+  'settings.si.helpAfter':
+    ' ヘッダーで送信されます。両方のキーはこのブラウザに保存され、気象をリクエストしたときにローカルの TurnAround サーバーにのみ送信されます。',
+  'settings.si.saveKeys': 'キーを保存してテスト',
+  'settings.si.removeKeys': 'キーを削除',
+  'settings.si.docs': 'SayIntentions API ドキュメント',
+  'settings.si.keysRemoved': 'SayIntentions のキーを削除しました。',
+  'settings.si.testOk': 'SayIntentions に接続しました。SAPI 気象サービスから EGLL の気象を読み込みました。',
+  'settings.si.testFail': 'SayIntentions は EGLL の気象を返しませんでした。',
+
+  // Settings page: BeyondATC
+  'settings.batc.sub': 'この PC からのローカル ACARS 気象と ATIS',
+  'settings.batc.tag': 'ローカル · キー不要',
+  'settings.batc.desc':
+    'BeyondATC は動作中にローカル気象サービスを公開します。TurnAround はお使いの PC でそれを呼び出します。キーもクラウドアカウントも不要です。BeyondATC が閉じているときは、自動が次の利用可能なソースに移ります。',
+  'settings.batc.endpoints': 'ローカルエンドポイント',
+  'settings.batc.feature1': 'TurnAround と同じ PC で BeyondATC を起動',
+  'settings.batc.feature2': 'ローカル ACARS / CPDLC 気象サービスを有効にする',
+  'settings.batc.feature3': 'ブリーフィングで BeyondATC を選ぶ、または気象を自動のままにする',
+  'settings.batc.testLocal': 'ローカル接続をテスト',
+  'settings.batc.testOkNoAtis': 'BeyondATC のローカル ACARS に接続しました。この PC から EGLL の気象を読み込みました。',
+  'settings.batc.testOkAtis': 'BeyondATC のローカル ACARS に接続しました。この PC から EGLL の気象と ATIS を読み込みました。',
+  'settings.batc.testWarn':
+    'BeyondATC がローカル気象ポートで応答しませんでした。この PC でローカルの ACARS/CPDLC サービスを有効にして BeyondATC を起動し、もう一度テストしてください。',
+
+  // Settings page: data and privacy
+  'settings.data.eyebrow': 'データとプライバシー',
+  'settings.data.title': 'キャリアはこの PC に保存されます',
+  'settings.data.desc':
+    'TurnAround にはアカウント制度もクラウドデータベースもありません。キャリア、ログブック、帳簿はこの PC のローカルファイルに保存され、ブラウザのコピーはキャッシュとして保持されます。新しい PC に移るには、キャリアバックアップをダウンロードしてそこで復元します。バックアップにはキャリアとローカルのテレメトリー署名キーが含まれ、インポート後も検証済みの PIREP が有効です。バックアップは非公開にして共有しないでください。API キーはこのブラウザに保存され、バックアップには含まれません。',
+  'settings.data.item1': 'キャリア、ログブック、帳簿、進行中の区間: この PC のローカルファイルに保存',
+  'settings.data.item2': 'キャリアバックアップ: 進行状況とテレメトリー署名キーを含む JSON ファイル',
+  'settings.data.item3': 'SimBrief、気象、ネットワークの API キー: このブラウザに保存、バックアップには含まない',
+  'settings.data.item4': 'キャリアをリセットしても連携と API キーは残ります',
+  'settings.data.download': 'キャリアバックアップをダウンロード',
+  'settings.data.preparing': 'バックアップを準備中…',
+  'settings.data.restoreFrom': 'バックアップから復元',
+  'settings.data.reset': 'キャリアをリセット',
+  'settings.data.chooseFile': 'キャリアバックアップファイルを選択',
+  'settings.data.note': 'バックアップファイル: JSON · テレメトリーキー含む · API キーは含まない',
+  'settings.data.tooLarge': 'このファイルは TurnAround バックアップとしては大きすぎます。',
+  'settings.data.readFailed': 'バックアップファイルを読み込めませんでした。',
+  'settings.data.backupDownloaded': 'バックアップをダウンロードしました: {filename}',
+  'settings.data.exportFailed': 'キャリアをエクスポートできませんでした。',
+  'settings.data.restored': '{filename} からキャリアを復元しました。',
+  'settings.data.restoreFailed': 'バックアップを復元できませんでした。',
+  'settings.data.resetToast': 'キャリアをリセットしました。連携と API キーは保存されています。',
+
+  // Settings page: restore backup modal
+  'settings.import.kicker': 'バックアップから復元',
+  'settings.import.title': 'このバックアップでキャリアを置き換えますか？',
+  'settings.import.keep': '現在のキャリアを保持',
+  'settings.import.restore': 'キャリアを復元',
+  'settings.import.restoring': '復元中…',
+  'settings.import.summary': '{name} · {hours} h · {sectors} 区間 · {pireps} PIREP',
+  'settings.import.exported': 'エクスポート日時 {date} · {filename}',
+  'settings.import.dateUnknown': '日時不明',
+  'settings.import.infoReplace':
+    'この PC の現在のキャリアとローカルキャリアファイルを置き換えます。API キーは保存されたままです。',
+  'settings.import.infoKeyPresent':
+    'バックアップにはテレメトリー署名キーが含まれるため、検証済み PIREP はこの PC で引き続き使えます。',
+  'settings.import.infoKeyMissing':
+    'このバックアップにはテレメトリー署名キーがありません。現在の PC にキーがある場合を除き、検証済み PIREP を確認できません。',
+
+  // Settings page: reset career modal
+  'settings.reset.kicker': '危険な操作',
+  'settings.reset.title': 'キャリアをリセットしますか？',
+  'settings.reset.keep': 'キャリアを保持',
+  'settings.reset.body':
+    'パイロットプロフィール、{sectors} 区間、{pireps} PIREP、帳簿、{tail} をこの PC とローカルキャリアファイルから完全に削除します。セットアップ画面に戻ります。',
+  'settings.reset.activeSector': '進行中の区間',
+  'settings.reset.savedProgress': '保存された進行状況',
+  'settings.reset.info': '連携は保存されたままです: SimBrief パイロット ID、既定の気象ソース、API キーが保持されます。',
+};

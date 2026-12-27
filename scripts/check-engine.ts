@@ -3,7 +3,9 @@ import { ALL_ROUTES, AIRLINE_ROUTES, blockMinutesFor, getRoute } from '../src/da
 import { AIRLINES, airlineRatingIds, getAirline } from '../src/data/airlines';
 import { AIRCRAFT, TYPE_RATINGS, matchSimAircraftTitle } from '../src/data/fleet';
 import { RANKS } from '../src/data/ranks';
-import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents, logbookTotals } from '../src/lib/aviation';
+import { gradeLanding, sampleLandingMetrics, computePay, computeXp, computeComfort, perDiemFor, payloadBonusFor, vrefForPayload, monthlySalaryFor, crosswindComponents, logbookTotals, formatMoney, formatSignedMoney, formatDate, formatUtcClock, formatShortDate } from '../src/lib/aviation';
+import { applyFormatSettings, CURRENCY_OPTIONS, LOCALE_OPTIONS, formatCurrency, formatNumber, formatNumberAuto, getFormatCurrency, getFormatLocale, isCurrencyCode, isLocaleCode } from '../src/lib/locale';
+import { CATALOGS, en, t, translate } from '../src/lib/i18n';
 import { buildRoster, rosterWeekStart } from '../src/lib/roster';
 import { buildTimetable, localDateAt, localTimeAt, nextTimetableDeparture, plannedDepartureUtcFor, reservationMinutesUntil, zonedDateTimeToUtc } from '../src/lib/timetable';
 import { getRank, readyOfferCount } from '../src/lib/career';
@@ -1613,3 +1615,114 @@ for (const aircraft of Object.values(AIRCRAFT)) {
   }
 }
 console.log(`server career rules match the app engine (${comparedRules} pay/XP and ${comparedLandings} landing comparisons)`);
+
+// Currency and locale display settings. Defaults are USD and en-US, and amounts stay USD in storage.
+{
+  applyFormatSettings('en-US', 'USD');
+  if (formatMoney(1234) !== '$1,234') throw new Error(`Default money format changed: ${formatMoney(1234)}`);
+  if (formatMoney(1234.5, true) !== '$1,234.50') throw new Error(`Default cents format changed: ${formatMoney(1234.5, true)}`);
+  if (formatSignedMoney(0) !== '$0' || formatSignedMoney(50) !== '+$50' || formatSignedMoney(-50) !== '-$50') {
+    throw new Error(`Signed money format changed: ${formatSignedMoney(0)} ${formatSignedMoney(50)} ${formatSignedMoney(-50)}`);
+  }
+  if (CURRENCY_OPTIONS.length < 15) throw new Error(`Expected several currencies, got ${CURRENCY_OPTIONS.length}.`);
+  if (LOCALE_OPTIONS.length < 10) throw new Error(`Expected several locales, got ${LOCALE_OPTIONS.length}.`);
+  if (new Set(CURRENCY_OPTIONS.map((item) => item.code)).size !== CURRENCY_OPTIONS.length) throw new Error('Currency codes must be unique.');
+  if (new Set(LOCALE_OPTIONS.map((item) => item.code)).size !== LOCALE_OPTIONS.length) throw new Error('Locale codes must be unique.');
+  if (CURRENCY_OPTIONS.find((item) => item.code === 'USD')?.rate !== 1) throw new Error('USD must be the base currency with rate 1.');
+  for (const item of CURRENCY_OPTIONS) {
+    if (!Number.isFinite(item.rate) || item.rate <= 0) throw new Error(`Currency ${item.code} has an invalid rate.`);
+  }
+
+  applyFormatSettings('en-GB', 'EUR');
+  if (formatMoney(100) !== '€92') throw new Error(`EUR in en-GB should show €92, got ${formatMoney(100)}`);
+  if (formatSignedMoney(100) !== '+€92') throw new Error(`Signed EUR should show +€92, got ${formatSignedMoney(100)}`);
+  if (formatMoney(0) !== '€0') throw new Error(`Zero euro should show €0, got ${formatMoney(0)}`);
+
+  applyFormatSettings('en-US', 'JPY');
+  if (formatCurrency(10) !== '¥1,520') throw new Error(`JPY has zero decimals: ${formatCurrency(10)}`);
+
+  applyFormatSettings('de-DE', 'EUR');
+  if (formatNumber(1234.5, 1) !== '1.234,5') throw new Error(`de-DE number format changed: ${formatNumber(1234.5, 1)}`);
+  if (formatNumberAuto(1234.5) !== '1.234,5') throw new Error(`de-DE auto number format is wrong: ${formatNumberAuto(1234.5)}`);
+  if (formatNumberAuto(1234) !== '1.234') throw new Error(`de-DE whole number format is wrong: ${formatNumberAuto(1234)}`);
+  if (`${formatUtcClock(new Date('2026-12-27T14:05:00.000Z'))}z` !== '14:05z') {
+    throw new Error(`de-DE UTC clock format is wrong: ${formatUtcClock(new Date('2026-12-27T14:05:00.000Z'))}`);
+  }
+  if (!formatShortDate('2026-12-27T14:05:00.000Z').includes('27')) {
+    throw new Error(`de-DE short date format is wrong: ${formatShortDate('2026-12-27T14:05:00.000Z')}`);
+  }
+  applyFormatSettings('en-US', 'USD');
+  if (formatShortDate('2026-12-27T14:05:00.000Z') !== 'Dec 27') {
+    throw new Error(`Default short date format changed: ${formatShortDate('2026-12-27T14:05:00.000Z')}`);
+  }
+  if (formatNumberAuto(1234.5) !== '1,234.5') throw new Error(`Default auto number format changed: ${formatNumberAuto(1234.5)}`);
+  applyFormatSettings('de-DE', 'EUR');
+
+  applyFormatSettings('fr-FR', 'CAD');
+  if (!formatMoney(1234).includes('1,') && !formatMoney(1234).includes('\u202f') && !formatMoney(1234).includes(' ')) {
+    throw new Error(`fr-FR money should use locale grouping: ${formatMoney(1234)}`);
+  }
+
+  // Unknown values fall back to the defaults.
+  applyFormatSettings('xx-XX', 'XXX');
+  if (getFormatLocale() !== 'en-US' || getFormatCurrency() !== 'USD') throw new Error('Invalid format settings did not fall back to en-US and USD.');
+  if (formatMoney(1234) !== '$1,234') throw new Error('Fallback money format is wrong.');
+  if (!isCurrencyCode('EUR') || isCurrencyCode('XXX') || !isLocaleCode('fr-FR') || isLocaleCode('xx')) {
+    throw new Error('Currency and locale guards are wrong.');
+  }
+
+  applyFormatSettings('en-GB', 'USD');
+  const ukDate = formatDate('2026-12-27T14:05:00.000Z', true);
+  if (!ukDate.includes('27 Dec 2026') || !ukDate.includes('14:05z')) throw new Error(`en-GB date format is wrong: ${ukDate}`);
+  applyFormatSettings('en-US', 'USD');
+  const usDate = formatDate('2026-12-27T14:05:00.000Z', true);
+  if (!usDate.includes('Dec 27, 2026') || !usDate.includes('14:05z')) throw new Error(`en-US date format is wrong: ${usDate}`);
+
+  applyFormatSettings('en-US', 'USD');
+  console.log('currency and locale checks passed', { currencies: CURRENCY_OPTIONS.length, locales: LOCALE_OPTIONS.length });
+}
+
+// Translated text: every non-English locale has a full catalog with the same keys and placeholders.
+{
+  const englishKeys = Object.keys(en) as (keyof typeof en)[];
+  const placeholderPattern = /\{(\w+)\}/g;
+  const placeholderNames = (text: string) => (text.match(placeholderPattern) ?? []).sort().join(',');
+  for (const locale of LOCALE_OPTIONS) {
+    const catalog = CATALOGS[locale.code];
+    if (locale.code === 'en-US' || locale.code === 'en-GB') {
+      if (catalog) throw new Error(`English locale ${locale.code} should use the English source strings.`);
+      continue;
+    }
+    if (!catalog) throw new Error(`Locale ${locale.code} has no translated catalog.`);
+    const keys = Object.keys(catalog);
+    if (keys.length !== englishKeys.length) {
+      throw new Error(`Locale ${locale.code} has ${keys.length} keys, expected ${englishKeys.length}.`);
+    }
+    for (const key of englishKeys) {
+      const value = catalog[key];
+      if (typeof value !== 'string' || value.trim() === '') throw new Error(`Locale ${locale.code} is missing text for ${key}.`);
+      if (placeholderNames(value) !== placeholderNames(en[key])) {
+        throw new Error(`Locale ${locale.code} changed placeholders in ${key}: ${value}`);
+      }
+    }
+  }
+
+  applyFormatSettings('en-US', 'USD');
+  if (t('nav.overview') !== 'Overview') throw new Error(`Default navigation text changed: ${t('nav.overview')}`);
+  if (t('nav.offerBadgeMany', { count: 3 }) !== '3 offers ready to sign') {
+    throw new Error(`Default badge text changed: ${t('nav.offerBadgeMany', { count: 3 })}`);
+  }
+  applyFormatSettings('en-GB', 'GBP');
+  if (t('nav.integrations') !== 'Integrations') throw new Error('en-GB should use the English source strings.');
+  applyFormatSettings('de-DE', 'EUR');
+  if (t('nav.overview') !== 'Übersicht') throw new Error(`German navigation text is wrong: ${t('nav.overview')}`);
+  if (t('settings.title') !== 'Integrationen') throw new Error(`German settings title is wrong: ${t('settings.title')}`);
+  applyFormatSettings('fr-FR', 'EUR');
+  if (t('nav.overview') === 'Overview') throw new Error('French navigation text is still English.');
+  applyFormatSettings('ja-JP', 'JPY');
+  if (translate('ja-JP', 'nav.finances') === 'Finances') throw new Error('Japanese navigation text is still English.');
+  applyFormatSettings('xx-XX', 'XXX');
+  if (t('nav.overview') !== 'Overview') throw new Error('Unknown locale should fall back to English text.');
+  applyFormatSettings('en-US', 'USD');
+  console.log('translation checks passed', { locales: Object.keys(CATALOGS).length, keys: englishKeys.length });
+}

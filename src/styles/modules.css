@@ -2219,6 +2219,35 @@
 }
 
 /* ───────────────────────────── Integrations ───────────────────────────── */
+.int-prefs {
+  margin-bottom: 16px;
+}
+.int-prefs__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.int-prefs__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 11px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.int-prefs__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.int-prefs__grid .field__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .int-default {
   display: flex;
   align-items: center;
@@ -2742,6 +2771,7 @@
   .target-grid,
   .rating-grid,
   .int-grid,
+  .int-prefs__grid,
   .career-top,
   .logbook-charts {
     grid-template-columns: 1fr;

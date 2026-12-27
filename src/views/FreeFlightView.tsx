@@ -15,6 +15,7 @@ import { getAirline } from '../data/airlines';
 import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
 import { ALL_ROUTES, blockMinutesFor, cruiseAltitudeFor } from '../data/networks';
 import { formatAltitude, formatDuration, formatHours } from '../lib/aviation';
+import { formatNumberAuto } from '../lib/locale';
 import { isAircraftAllowedForFreeRoute, startFreeFlight } from '../lib/career';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
 
@@ -171,13 +172,13 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
   return (
     <>
       <PageHeader
-        kicker={`Free flight · ${ALL_ROUTES.length.toLocaleString('en-US')} routes`}
+        kicker={`Free flight · ${formatNumberAuto(ALL_ROUTES.length)} routes`}
         title="Free flight board"
         subtitle="Pick any airline, route and aircraft. Filter by area, origin, destination, flight type, length, airline or aircraft. Aircraft choices follow the airline fleet, route cargo type and range. No type rating or airline job is needed."
         actions={
           <div className="board-summary">
             <div>
-              <strong>{filtered.length.toLocaleString('en-US')}</strong>
+              <strong>{formatNumberAuto(filtered.length)}</strong>
               <span>routes match</span>
             </div>
             <div>
@@ -407,7 +408,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
 
       <div className="board-list-head">
         <span>
-          <strong>{filtered.length.toLocaleString('en-US')}</strong> {filtered.length === 1 ? 'route' : 'routes'}
+          <strong>{formatNumberAuto(filtered.length)}</strong> {filtered.length === 1 ? 'route' : 'routes'}
         </span>
         <span className="mono">FREE FLIGHT · TOTAL TIME ONLY</span>
       </div>
@@ -488,7 +489,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
 
                 <span className="route-card__meta">
                   <span><Clock size={12} /> {formatDuration(blockMinutes)} block</span>
-                  <span>{route.distanceNm.toLocaleString('en-US')} nm</span>
+                  <span>{formatNumberAuto(route.distanceNm)} nm</span>
                   <span>{formatAltitude(cruiseAltFt)}</span>
                   <span>{ratingName}</span>
                   <span>{aircraft.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>

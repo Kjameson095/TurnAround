@@ -22,6 +22,8 @@ import type {
 } from '../types';
 import { getAirport } from '../data/airports';
 import { requestWeather } from '../lib/api';
+import { formatUtcClock } from '../lib/aviation';
+import { formatNumberAuto } from '../lib/locale';
 import {
   WEATHER_SOURCE_OPTIONS,
   flightCategoryTone,
@@ -54,7 +56,7 @@ function hmmZ(iso: string | null): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return `${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}z`;
+  return `${formatUtcClock(date)}z`;
 }
 
 function roleFor(icao: string, originIcao: string, destIcao: string, altIcao: string | null): string {
@@ -82,7 +84,7 @@ function NetworkBlock({ name, network, icaos }: { name: string; network: Network
         {network.connected ? (
           <span className="atc-net__stats">
             <span className="atc-live-dot" aria-hidden="true" />
-            {network.pilotsOnline.toLocaleString('en-US')} pilots · {network.totalControllers.toLocaleString('en-US')} controllers
+            {formatNumberAuto(network.pilotsOnline)} pilots · {formatNumberAuto(network.totalControllers)} controllers
             <span className="atc-net__updated">{hmmZ(network.updatedAt)}</span>
           </span>
         ) : (

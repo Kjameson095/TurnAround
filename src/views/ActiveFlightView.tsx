@@ -42,9 +42,11 @@ import {
   formatHours,
   formatMoney,
   formatSignedMoney,
+  formatUtcClock,
   gradeClass,
   hoursFlownFor,
 } from '../lib/aviation';
+import { formatNumberAuto } from '../lib/locale';
 import { getRank, type CompleteFlightResult } from '../lib/career';
 import { formatSimBriefWeight, planMatchesRoute } from '../lib/weather';
 import { liveFlightStatus, realismChecks } from '../lib/live-flight';
@@ -103,7 +105,7 @@ interface ActiveFlightViewProps {
 function hmmZ(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return `${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}z`;
+  return `${formatUtcClock(date)}z`;
 }
 
 function aircraftReportUrl(title: string, expectedRating: string): string {
@@ -291,7 +293,7 @@ export function ActiveFlightView({
             <div className="active-hero__facts">
               <div><span>Aircraft</span><strong>{aircraft.name}</strong></div>
               <div><span>Block time</span><strong>{formatDuration(active.blockMinutes)}</strong></div>
-              <div><span>Distance</span><strong>{active.distanceNm.toLocaleString('en-US')} nm</strong></div>
+              <div><span>Distance</span><strong>{formatNumberAuto(active.distanceNm)} nm</strong></div>
               <div><span>Cruise</span><strong>{formatAltitude(active.cruiseAltFt)}</strong></div>
               <div><span>Alternate</span><strong>{active.alternateIata}</strong></div>
               {active.plannedDepartureLocal && (
@@ -433,7 +435,7 @@ export function ActiveFlightView({
                     <div>
                       <span>Block time</span>
                       <strong>{simPlan.blockMinutes ? formatDuration(simPlan.blockMinutes) : '—'}</strong>
-                      <small>{simPlan.distanceNm ? `${simPlan.distanceNm.toLocaleString('en-US')} nm` : '—'}</small>
+                      <small>{simPlan.distanceNm ? `${formatNumberAuto(simPlan.distanceNm)} nm` : '—'}</small>
                     </div>
                     <div>
                       <span>Fuel</span>
@@ -504,7 +506,7 @@ export function ActiveFlightView({
                 <div>
                   <span className="pirep-guide__icon"><Flag size={16} /></span>
                   <strong>Landing roll &amp; zone</strong>
-                  <p>Roll is the distance from touchdown to taxi speed. Touchdown zone is the distance from the threshold. {aircraft.code} baseline roll: {aircraft.landingRollRef.toLocaleString('en-US')} ft.</p>
+                  <p>Roll is the distance from touchdown to taxi speed. Touchdown zone is the distance from the threshold. {aircraft.code} baseline roll: {formatNumberAuto(aircraft.landingRollRef)} ft.</p>
                 </div>
               </div>
             </section>
@@ -551,7 +553,7 @@ export function ActiveFlightView({
                             {liveStatus.distanceToDestinationNm !== null && (
                               <div className="live-status__dest">
                                 <strong className="mono">
-                                  {liveStatus.distanceToDestinationNm.toLocaleString('en-US')} nm
+                                  {formatNumberAuto(liveStatus.distanceToDestinationNm)} nm
                                 </strong>
                                 <span>
                                   to {active.destination}
@@ -579,7 +581,7 @@ export function ActiveFlightView({
                       <div className="telemetry-live" aria-label="Live aircraft telemetry">
                         <div><span>IAS</span><strong className="mono">{live.iasKt} kt</strong></div>
                         <div><span>Ground speed</span><strong className="mono">{live.gsKt} kt</strong></div>
-                        <div><span>Altitude AGL</span><strong className="mono">{live.aglFt.toLocaleString('en-US')} ft</strong></div>
+                        <div><span>Altitude AGL</span><strong className="mono">{formatNumberAuto(live.aglFt)} ft</strong></div>
                         <div><span>Vertical speed</span><strong className="mono">{live.vsFpm > 0 ? '+' : ''}{live.vsFpm} fpm</strong></div>
                         <div><span>Heading</span><strong className="mono">{String(live.heading).padStart(3, '0')}°</strong></div>
                         <div>
@@ -694,8 +696,8 @@ export function ActiveFlightView({
 
                   {session?.takeoffAt && (
                     <div className="telemetry-meta">
-                      <span><strong className="mono">{session.pathNm.toLocaleString('en-US')} nm</strong> tracked</span>
-                      <span><strong className="mono">{session.maxAglFt.toLocaleString('en-US')} ft</strong> max AGL</span>
+                      <span><strong className="mono">{formatNumberAuto(session.pathNm)} nm</strong> tracked</span>
+                      <span><strong className="mono">{formatNumberAuto(session.maxAglFt)} ft</strong> max AGL</span>
                       {session.bounces > 0 && (
                         <span><strong className="mono">{session.bounces}</strong> bounce{session.bounces === 1 ? '' : 's'}</span>
                       )}
@@ -894,7 +896,7 @@ function Debrief({
             {isFree && <span className="tag tag--dark-glass"><Plane size={11} /> Free flight</span>}
             <span className="tag tag--dark-glass">{log.cargo ? <Package size={11} /> : <Users size={11} />} {log.cargo ? 'Cargo' : 'Passenger'}</span>
             <span className="tag tag--dark-glass">{formatDuration(log.blockMinutes)} block</span>
-            <span className="tag tag--dark-glass">{log.distanceNm.toLocaleString('en-US')} nm</span>
+            <span className="tag tag--dark-glass">{formatNumberAuto(log.distanceNm)} nm</span>
             {log.telemetry?.verified && (
               <span className="tag tag--dark-glass">
                 <ShieldCheck size={11} /> MSFS telemetry verified{log.telemetry.runway ? ` · RWY ${log.telemetry.runway.ident}` : ''}
@@ -1116,8 +1118,8 @@ function Debrief({
                   <ShieldCheck size={15} />
                   <span>
                     {log.telemetry.joinedInFlight
-                      ? `Verified from MSFS telemetry: tracking joined in flight, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`
-                      : `Verified from MSFS telemetry: takeoff at ${log.telemetry.origin}, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`}
+                      ? `Verified from MSFS telemetry: tracking joined in flight, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${formatNumberAuto(log.telemetry.pathNm)} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`
+                      : `Verified from MSFS telemetry: takeoff at ${log.telemetry.origin}, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${formatNumberAuto(log.telemetry.pathNm)} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`}
                   </span>
                 </div>
               )}
@@ -1188,7 +1190,7 @@ function Debrief({
             <div className="debrief-meta">
               <div><span>Balance after sector</span><strong className="mono">{formatMoney(state.pilot.balance)}</strong></div>
               <div><span>Rank</span><strong>{newRank.name}</strong></div>
-              <div><span>XP earned</span><strong className="mono">+{log.xpEarned.toLocaleString('en-US')}</strong></div>
+              <div><span>XP earned</span><strong className="mono">+{formatNumberAuto(log.xpEarned)}</strong></div>
               <div><span>Hours added</span><strong className="mono">+{formatHours(hoursAdded, 1)}</strong></div>
               <div><span>Hours flown / scheduled</span><strong className="mono">{formatHours(hoursFlown, 1)} / {formatHours(hoursAdded, 1)}</strong></div>
               {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
@@ -1210,8 +1212,8 @@ function Debrief({
                 <ShieldCheck size={15} />
                 <span>
                   {log.telemetry.joinedInFlight
-                    ? `Verified from MSFS telemetry: tracking joined in flight, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`
-                    : `Verified from MSFS telemetry: takeoff at ${log.telemetry.origin}, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${log.telemetry.pathNm.toLocaleString('en-US')} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`}
+                    ? `Verified from MSFS telemetry: tracking joined in flight, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${formatNumberAuto(log.telemetry.pathNm)} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`
+                    : `Verified from MSFS telemetry: takeoff at ${log.telemetry.origin}, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${formatNumberAuto(log.telemetry.pathNm)} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`}
                 </span>
               </div>
             )}

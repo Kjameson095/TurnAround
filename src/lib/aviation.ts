@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import { AIRPORTS, AIRPORT_LIST, getAirport } from '../data/airports';
 import { haversineNm } from '../data/networks';
+import { formatCurrency, formatNumber, getFormatLocale } from './locale';
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -23,25 +24,19 @@ export function roundTo(value: number, step: number): number {
   return Math.round(value / step) * step;
 }
 
+/** Format a USD amount in the currency and locale chosen in settings. */
 export function formatMoney(value: number, showCents = false): string {
-  const sign = value < 0 ? '-' : '';
-  return `${sign}$${Math.abs(value).toLocaleString('en-US', {
-    minimumFractionDigits: showCents ? 2 : 0,
-    maximumFractionDigits: showCents ? 2 : 0,
-  })}`;
+  return formatCurrency(value, showCents);
 }
 
 export function formatSignedMoney(value: number): string {
   if (value > 0) return `+${formatMoney(value)}`;
   if (value < 0) return `-${formatMoney(Math.abs(value))}`;
-  return '$0';
+  return formatMoney(0);
 }
 
 export function formatHours(hours: number, decimals = 1): string {
-  return `${hours.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  })} h`;
+  return `${formatNumber(hours, decimals)} h`;
 }
 
 export function formatHoursMinutes(hours: number): string {
@@ -61,22 +56,24 @@ export function formatDuration(minutes: number): string {
 
 export function formatAltitude(ft: number): string {
   if (ft >= 18000) return `FL${String(Math.round(ft / 100)).padStart(3, '0')}`;
-  return `${ft.toLocaleString('en-US')} ft`;
+  return `${formatNumber(Math.round(ft))} ft`;
 }
 
 export function formatDate(iso: string, withTime = false): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  const datePart = date.toLocaleDateString('en-GB', {
+  const locale = getFormatLocale();
+  const datePart = date.toLocaleDateString(locale, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
     timeZone: 'UTC',
   });
   if (!withTime) return datePart;
-  const timePart = date.toLocaleTimeString('en-GB', {
+  const timePart = date.toLocaleTimeString(locale, {
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
     timeZone: 'UTC',
   });
   return `${datePart} · ${timePart}z`;
@@ -85,7 +82,7 @@ export function formatDate(iso: string, withTime = false): string {
 export function formatShortDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+  return date.toLocaleDateString(getFormatLocale(), { day: '2-digit', month: 'short', timeZone: 'UTC' });
 }
 
 export function timeAgo(iso: string, now = Date.now()): string {
@@ -104,7 +101,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
 }
 
 export function formatUtcClock(date: Date): string {
-  return date.toLocaleTimeString('en-GB', {
+  return date.toLocaleTimeString(getFormatLocale(), {
     hour: '2-digit',
     minute: '2-digit',
     timeZone: 'UTC',
@@ -113,7 +110,7 @@ export function formatUtcClock(date: Date): string {
 }
 
 export function formatUtcDate(date: Date): string {
-  return date.toLocaleDateString('en-GB', {
+  return date.toLocaleDateString(getFormatLocale(), {
     weekday: 'short',
     day: '2-digit',
     month: 'short',
@@ -358,18 +355,18 @@ export function gradeLanding(
     {
       key: 'roll',
       label: 'Landing roll',
-      inputLabel: `${Math.round(metrics.rollFt).toLocaleString('en-US')} ft`,
+      inputLabel: `${formatNumber(Math.round(metrics.rollFt))} ft`,
       score: Math.round(rollScore),
       weight: 18,
       note:
         rollRatio <= 1.0
-          ? `At or below the ${aircraft.code} baseline of ${aircraft.landingRollRef.toLocaleString('en-US')} ft.`
+          ? `At or below the ${aircraft.code} baseline of ${formatNumber(aircraft.landingRollRef)} ft.`
           : `${Math.round((rollRatio - 1) * 100)}% longer than the ${aircraft.code} baseline.`,
     },
     {
       key: 'touchdownZone',
       label: 'Touchdown zone',
-      inputLabel: `${Math.round(tdz).toLocaleString('en-US')} ft from threshold`,
+      inputLabel: `${formatNumber(Math.round(tdz))} ft from threshold`,
       score: Math.round(tdzScore),
       weight: 10,
       note:

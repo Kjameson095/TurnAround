@@ -8,6 +8,7 @@ import type {
   WeatherSourceId,
 } from '../types';
 import { getAirport } from '../data/airports';
+import { formatNumber } from './locale';
 
 export interface WeatherSourceOption {
   id: WeatherSourceId;
@@ -141,8 +142,8 @@ export function planMatchesRoute(plan: SimBriefPlan | null | undefined, route: R
 
 export function formatSimBriefWeight(kg: number | null, units: string): string {
   if (kg === null || !Number.isFinite(kg)) return '—';
-  if (units.toLowerCase() === 'lbs') return `${Math.round(kg * 2.20462).toLocaleString('en-US')} lb`;
-  return `${Math.round(kg).toLocaleString('en-US')} kg`;
+  if (units.toLowerCase() === 'lbs') return `${formatNumber(Math.round(kg * 2.20462))} lb`;
+  return `${formatNumber(Math.round(kg))} kg`;
 }
 
 export function atcSummary(airport: NetworkAirportStatus | undefined): string {
