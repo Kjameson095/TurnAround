@@ -45,6 +45,7 @@ import {
 import type { OnboardingInput } from '../lib/career';
 import { REGIONAL_PATHWAY_BONUS, formatMoney } from '../lib/aviation';
 import { formatNumber } from '../lib/locale';
+import { regionLabel, t } from '../lib/i18n';
 import { AirlineMark, BrandMark } from '../components/ui';
 
 interface OnboardingProps {
@@ -52,57 +53,60 @@ interface OnboardingProps {
   onDemo: () => void;
 }
 
-const STEPS = [
-  { n: 1, label: 'Career path' },
-  { n: 2, label: 'Starting licence' },
-  { n: 3, label: 'Airlines' },
-  { n: 4, label: 'Confirm' },
-];
+function onboardingSteps() {
+  return [
+    { n: 1, label: t('onb.stepPath') },
+    { n: 2, label: t('onb.stepLicence') },
+    { n: 3, label: t('onb.stepAirlines') },
+    { n: 4, label: t('onb.stepConfirm') },
+  ];
+}
 
 const PATH_ORDER: StartPath[] = ['regional', 'lcc', 'cargo'];
 
-const PATH_CARDS: Record<
+function buildPathCards(): Record<
   StartPath,
   { icon: LucideIcon; kicker: string; title: string; text: string; bullets: string[]; disclaimer: string }
-> = {
-  regional: {
-    icon: PlaneTakeoff,
-    kicker: 'START AT THE REGIONALS · FIRST OFFICER',
-    title: 'Begin at a regional',
-    text: 'Fly turboprops and regional jets for a regional airline. After you build hours and ratings, move to a low-cost carrier or a legacy major.',
-    bullets: [
-      'Choose up to three regional airlines in one region',
-      `Regional pathway pay bonus: +${Math.round(REGIONAL_PATHWAY_BONUS * 100)}% for your career`,
-      'Next step: low-cost carrier or legacy major',
-    ],
-    disclaimer:
-      'These starter aircraft are payware add-ons in our catalog. Choose this path only if you own one. If you do not, start at a low-cost carrier.',
-  },
-  lcc: {
-    icon: Plane,
-    kicker: 'START AT A LOW-COST CARRIER · FIRST OFFICER',
-    title: 'Begin at a low-cost carrier',
-    text: 'Fly narrowbody jets for a low-cost airline. After you build hours and ratings, move to a legacy major.',
-    bullets: [
-      'Choose up to three low-cost airlines in one region',
-      'Freeware or included MSFS options for every starter family',
-      'Next step: legacy major',
-    ],
-    disclaimer: 'These starter families have freeware or included MSFS options.',
-  },
-  cargo: {
-    icon: Package,
-    kicker: 'START IN CARGO · FEEDER PILOT',
-    title: 'Begin in cargo',
-    text: 'Start with the Cessna 208 Caravan or SkyCourier, the default cargo starter. If you own the ATR 42/72, you can start with that instead. Build time before moving up to cargo jets.',
-    bullets: [
-      'Cessna 208 is the default cargo starter',
-      'Choose the ATR only if you have it in MSFS',
-      'Choose up to three cargo airlines in one region',
-    ],
-    disclaimer: 'The Cessna 208 is the default cargo starter. Choose the ATR only if you own it in MSFS.',
-  },
-};
+> {
+  return {
+    regional: {
+      icon: PlaneTakeoff,
+      kicker: t('onb.path.regional.kicker'),
+      title: t('onb.path.regional.title'),
+      text: t('onb.path.regional.text'),
+      bullets: [
+        t('onb.path.regional.bullet1'),
+        t('onb.path.regional.bullet2', { bonus: Math.round(REGIONAL_PATHWAY_BONUS * 100) }),
+        t('onb.path.regional.bullet3'),
+      ],
+      disclaimer: t('onb.path.regional.disclaimer'),
+    },
+    lcc: {
+      icon: Plane,
+      kicker: t('onb.path.lcc.kicker'),
+      title: t('onb.path.lcc.title'),
+      text: t('onb.path.lcc.text'),
+      bullets: [
+        t('onb.path.lcc.bullet1'),
+        t('onb.path.lcc.bullet2'),
+        t('onb.path.lcc.bullet3'),
+      ],
+      disclaimer: t('onb.path.lcc.disclaimer'),
+    },
+    cargo: {
+      icon: Package,
+      kicker: t('onb.path.cargo.kicker'),
+      title: t('onb.path.cargo.title'),
+      text: t('onb.path.cargo.text'),
+      bullets: [
+        t('onb.path.cargo.bullet1'),
+        t('onb.path.cargo.bullet2'),
+        t('onb.path.cargo.bullet3'),
+      ],
+      disclaimer: t('onb.path.cargo.disclaimer'),
+    },
+  };
+}
 
 function reconcileChoices(
   nextPath: StartPath,
@@ -127,6 +131,8 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
   const [touchedLicense, setTouchedLicense] = useState(false);
   const [touchedChoices, setTouchedChoices] = useState(false);
 
+  const STEPS = onboardingSteps();
+  const PATH_CARDS = buildPathCards();
   const focus = STARTER_PATH_FOCUS[path];
   const licenseOptions = useMemo(() => starterLicenseOptions(path), [path]);
   const starterRating = starterRatingId ? RATINGS_BY_ID[starterRatingId] ?? null : null;
@@ -173,10 +179,14 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
     });
   }
 
-  const licenseIssue = !starterRatingId ? 'Select the starting licence you have for this path.' : null;
+  const licenseIssue = !starterRatingId ? t('onb.issue.license') : null;
   const choiceIssue =
     starterRatingId && selectedChoices.length === 0
-      ? `No ${STARTER_PATH_LABEL[path]} airlines in ${region} use the ${starterRating?.name ?? 'selected licence'} as their starter aircraft. Pick another region or go back to change your starting licence.`
+      ? t('onb.issue.noAirlines', {
+          path: STARTER_PATH_LABEL[path],
+          region,
+          rating: starterRating?.name ?? t('onb.fallback.selectedLicence'),
+        })
       : null;
 
   function goToAirlinesStep() {
@@ -202,7 +212,7 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
     });
   }
 
-  const displayName = name.trim() || 'Captain';
+  const displayName = name.trim() || t('onb.defaultName');
   const routeCount = formatNumber(ALL_ROUTES.length);
 
   return (
@@ -215,65 +225,62 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
           <div className="onb-left__copy">
             <div className="eyebrow eyebrow--light">
               <span className="eyebrow__tick" />
-              Airline career simulator
+              {t('onb.left.eyebrow')}
             </div>
             <h1 className="onb-headline">
-              From first officer
+              {t('onb.headlineFrom')}
               <br />
-              to <em>Captain.</em>
+              {t('onb.headlineTo')} <em>{t('onb.headlineCaptain')}</em>
             </h1>
-            <p className="onb-sub">
-              Choose where your career starts, pick the licence you own, get hired by one of your top choices and build
-              a career across the world's airlines. Every flight is graded. Every stripe is earned.
-            </p>
+            <p className="onb-sub">{t('onb.left.sub')}</p>
             <dl className="onb-stats">
               <div>
-                <dt>Real airlines</dt>
-                <dd>{AIRLINES.length}</dd>
+                <dt>{t('onb.stats.airlines')}</dt>
+                <dd>{formatNumber(AIRLINES.length)}</dd>
               </div>
               <div>
-                <dt>Real routes</dt>
+                <dt>{t('onb.stats.routes')}</dt>
                 <dd>{routeCount}</dd>
               </div>
               <div>
-                <dt>Type ratings</dt>
-                <dd>{TYPE_RATINGS.length}</dd>
+                <dt>{t('onb.stats.ratings')}</dt>
+                <dd>{formatNumber(TYPE_RATINGS.length)}</dd>
               </div>
               <div>
-                <dt>Ranks to earn</dt>
-                <dd>{RANKS.length}</dd>
+                <dt>{t('onb.stats.ranks')}</dt>
+                <dd>{formatNumber(RANKS.length)}</dd>
               </div>
             </dl>
           </div>
 
           <div className="onb-board" aria-hidden="true">
             <div className="onb-board__head">
-              <span>DEPARTURES</span>
+              <span>{t('onb.board.departures')}</span>
               <span className="onb-board__live">
-                <span className="pulse-dot" /> LIVE CAREER
+                <span className="pulse-dot" /> {t('onb.board.live')}
               </span>
             </div>
             <div className="onb-board__row">
               <span className="mono">TA 101</span>
               <span className="onb-board__route">JFK <i>→</i> LHR</span>
-              <span className="onb-board__status">BOARDING</span>
+              <span className="onb-board__status">{t('onb.board.boarding')}</span>
             </div>
             <div className="onb-board__row">
               <span className="mono">TA 204</span>
               <span className="onb-board__route">LAX <i>→</i> NRT</span>
-              <span className="onb-board__status onb-board__status--go">ON TIME</span>
+              <span className="onb-board__status onb-board__status--go">{t('onb.board.onTime')}</span>
             </div>
             <div className="onb-board__row">
               <span className="mono">TA 318</span>
               <span className="onb-board__route">FRA <i>→</i> SIN</span>
-              <span className="onb-board__status">GATE B12</span>
+              <span className="onb-board__status">{t('onb.board.gate', { gate: 'B12' })}</span>
             </div>
           </div>
         </div>
         <div className="onb-left__foot">
-          <span>LOCAL-FIRST</span>
-          <span>NO ACCOUNT REQUIRED</span>
-          <span>WORKS WITH MSFS 2024</span>
+          <span>{t('onb.foot.localFirst')}</span>
+          <span>{t('onb.foot.noAccount')}</span>
+          <span>{t('onb.foot.msfs')}</span>
         </div>
       </aside>
 
@@ -284,12 +291,12 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
           </span>
           <button type="button" className="onb-demo" onClick={onDemo}>
             <Sparkles size={15} />
-            Load demo career
+            {t('onb.demo')}
           </button>
         </div>
 
         <div className="onb-panel">
-          <ol className="onb-steps" aria-label="Setup steps">
+          <ol className="onb-steps" aria-label={t('onb.stepsAria')}>
             {STEPS.map((item, index) => {
               const state = step === item.n ? 'current' : step > item.n ? 'done' : 'todo';
               return (
@@ -306,32 +313,29 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
             {step === 1 && (
               <>
                 <div className="eyebrow">
-                  <span className="eyebrow__tick" /> Step 01 · Career path
+                  <span className="eyebrow__tick" /> {t('onb.step1.eyebrow')}
                 </div>
-                <h2 className="onb-title">Pick your runway.</h2>
-                <p className="onb-lead">
-                  Start at a regional, start at a low-cost carrier, or start in cargo. Pick the starting licence you own
-                  on the next step. Every path can lead to the majors.
-                </p>
+                <h2 className="onb-title">{t('onb.step1.title')}</h2>
+                <p className="onb-lead">{t('onb.step1.lead')}</p>
 
                 <label className="field onb-name">
                   <span className="field__label">
-                    Pilot name <small>Optional</small>
+                    {t('onb.nameLabel')} <small>{t('onb.optional')}</small>
                   </span>
                   <input
                     className="input"
                     type="text"
                     value={name}
                     maxLength={36}
-                    placeholder="e.g. Alex Morgan"
+                    placeholder={t('onb.namePlaceholder')}
                     autoComplete="name"
                     onChange={(event) => setName(event.target.value)}
                   />
-                  <span className="field__hint">Appears on your licence, PIREP forms and logbook.</span>
+                  <span className="field__hint">{t('onb.nameHint')}</span>
                 </label>
 
                 <fieldset className="onb-fieldset">
-                  <legend className="sr-only">Choose your career path</legend>
+                  <legend className="sr-only">{t('onb.choosePathLegend')}</legend>
                   <div className="onb-choice-grid onb-choice-grid--paths">
                     {PATH_ORDER.map((option) => {
                       const card = PATH_CARDS[option];
@@ -380,9 +384,9 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                 </fieldset>
 
                 <div className="onb-actions">
-                  <span className="onb-actions__hint">Step 1 of 4 · about 30 seconds</span>
+                  <span className="onb-actions__hint">{t('onb.actions.step1Hint')}</span>
                   <button type="button" className="btn btn--primary btn--lg" onClick={() => setStep(2)}>
-                    Continue <ArrowRight size={17} />
+                    {t('onb.continue')} <ArrowRight size={17} />
                   </button>
                 </div>
               </>
@@ -391,34 +395,39 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
             {(step === 2 || step === 3) && (
               <>
                 <div className="eyebrow">
-                  <span className="eyebrow__tick" /> Step 0{step} · {step === 2 ? 'Starting licence' : 'Airlines'}
+                  <span className="eyebrow__tick" />{' '}
+                  {t('onb.stepEyebrow', {
+                    step,
+                    label: step === 2 ? t('onb.stepLicence') : t('onb.stepAirlines'),
+                  })}
                 </div>
-                <h2 className="onb-title">{step === 2 ? 'Choose your starting plane.' : 'Pick your airlines.'}</h2>
+                <h2 className="onb-title">{step === 2 ? t('onb.step2.title') : t('onb.step3.title')}</h2>
                 <p className="onb-lead">
                   {step === 2
                     ? path === 'cargo'
-                      ? 'Pick the cargo starter you own and can fly in MSFS. The Cessna 208 is the default. Pick the ATR only if you have it. You will choose your airline on the next step.'
-                      : `Pick the ${STARTER_PATH_LABEL[path]} licence you own and can fly in MSFS. This type rating is included on day one and sets your starting plane. You will choose your airline on the next step.`
-                    : `Your starting licence is ${starterRating?.name ?? 'selected'}. Only airlines whose starter aircraft uses this licence are shown. Pick your region and up to three airlines.`}
+                      ? t('onb.step2.lead.cargo')
+                      : t('onb.step2.lead.other', { path: STARTER_PATH_LABEL[path] })
+                    : t('onb.step3.lead', { rating: starterRating?.name ?? t('onb.fallback.selected') })}
                 </p>
 
                 {step === 2 && (
                 <>
                 <fieldset className="onb-fieldset onb-fleet">
-                  <legend className="sr-only">Starting licence</legend>
+                  <legend className="sr-only">{t('onb.license.legend')}</legend>
                   <div className="onb-starters__head">
                     <div>
                       <h3 className="onb-subtitle">
-                        <Plane size={16} /> Licences you can get on this path
+                        <Plane size={16} /> {t('onb.license.heading')}
                       </h3>
                       <p className="onb-starters__sub">
-                        Choose only an aircraft family you know you have in MSFS. The list shows every starter licence
-                        used by {STARTER_PATH_LABEL[path]} airlines.
+                        {t('onb.license.sub', { path: STARTER_PATH_LABEL[path] })}
                       </p>
                     </div>
-                    <span className="tag tag--outline">{starterRatingId ? '1 selected' : 'Choose one'}</span>
+                    <span className="tag tag--outline">
+                      {starterRatingId ? t('onb.license.selectedOne') : t('onb.license.chooseOne')}
+                    </span>
                   </div>
-                  <div className="onb-fleet__grid" role="radiogroup" aria-label="Starting licence">
+                  <div className="onb-fleet__grid" role="radiogroup" aria-label={t('onb.license.legend')}>
                     {licenseOptions.map((rating) => {
                       const selected = starterRatingId === rating.id;
                       const availability = aircraftAvailability(rating);
@@ -441,7 +450,7 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                               {availability.label}
                             </span>
                             {path === 'cargo' && rating.id === 'c208' ? (
-                              <span className="tag tag--good onb-fleet__tag">Default cargo starter</span>
+                              <span className="tag tag--good onb-fleet__tag">{t('onb.license.defaultCargo')}</span>
                             ) : null}
                           </span>
                         </button>
@@ -451,23 +460,17 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                   {path === 'regional' ? (
                     <div className="callout callout--warn onb-license-note">
                       <AlertTriangle size={15} />
-                      <span>
-                        Regional starter aircraft are payware add-ons in our catalog. Pick one only if you own it. If
-                        you do not own any of them, go back and start at a low-cost carrier.
-                      </span>
+                      <span>{t('onb.license.regionalNote')}</span>
                     </div>
                   ) : path === 'lcc' ? (
                     <div className="callout callout--info onb-license-note">
                       <Info size={15} />
-                      <span>Every low-cost starter family has a freeware or included MSFS option.</span>
+                      <span>{t('onb.license.lccNote')}</span>
                     </div>
                   ) : (
                     <div className="callout callout--info onb-license-note">
                       <Info size={15} />
-                      <span>
-                        The Cessna 208 is the default. Choose the ATR only if you have it in MSFS. After you build hours,
-                        you can train for jet ratings and move up.
-                      </span>
+                      <span>{t('onb.license.cargoNote')}</span>
                     </div>
                   )}
                 </fieldset>
@@ -480,15 +483,12 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                   <div className="onb-starters__head">
                     <div>
                       <h3 className="onb-subtitle">
-                        <Globe size={16} /> Where do you want to fly?
+                        <Globe size={16} /> {t('onb.region.heading')}
                       </h3>
-                      <p className="onb-starters__sub">
-                        Your top-choice airlines come from this region. Offers later stay in this region too. You can
-                        change this later in the Airline office.
-                      </p>
+                      <p className="onb-starters__sub">{t('onb.region.sub')}</p>
                     </div>
                   </div>
-                  <div className="onb-region__grid" role="radiogroup" aria-label="Preferred flying region">
+                  <div className="onb-region__grid" role="radiogroup" aria-label={t('onb.region.radiogroup')}>
                     {FLYING_REGIONS.map((item) => {
                       const count = starterAirlinePool(path, item, starterRatingId).length;
                       const selected = region === item;
@@ -501,8 +501,8 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                           className={`onb-region__choice ${selected ? 'onb-region__choice--selected' : ''}`}
                           onClick={() => chooseRegion(item)}
                         >
-                          <span className="onb-region__name">{item}</span>
-                          <small>{count} starter airlines</small>
+                          <span className="onb-region__name">{regionLabel(item)}</span>
+                          <small>{t('onb.region.starterAirlines', { count: formatNumber(count) })}</small>
                         </button>
                       );
                     })}
@@ -512,30 +512,33 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                 <div className="onb-starters">
                   <div className="onb-starters__head">
                     <div>
-                      <h3 className="onb-subtitle">Pick your top choices</h3>
+                      <h3 className="onb-subtitle">{t('onb.starters.heading')}</h3>
                       <p className="onb-starters__sub">
-                        Choose up to three {STARTER_PATH_LABEL[path]} airlines in {region}. On day one we select one of
-                        your choices using the acceptance rates below. High acceptance is most likely; low acceptance is
-                        a long shot.
+                        {t('onb.starters.sub', { path: STARTER_PATH_LABEL[path], region })}
                       </p>
                     </div>
-                    <span className="tag tag--outline">{choiceIds.length} of 3 picked</span>
+                    <span className="tag tag--outline">
+                      {t('onb.starters.picked', { count: formatNumber(choiceIds.length) })}
+                    </span>
                   </div>
                   {!starterRatingId ? (
                     <div className="callout callout--info" role="status">
                       <Info size={15} />
-                      <span>Select a starting licence above to see matching airlines.</span>
+                      <span>{t('onb.starters.noLicense')}</span>
                     </div>
                   ) : regionChoices.length === 0 ? (
                     <div className="callout callout--warn" role="status">
                       <Plane size={15} />
                       <span>
-                        No {STARTER_PATH_LABEL[path]} airlines in {region} use the {starterRating?.name ?? 'selected licence'} as
-                        their starter aircraft. Pick another region or go back to change your starting licence.
+                        {t('onb.issue.noAirlines', {
+                          path: STARTER_PATH_LABEL[path],
+                          region,
+                          rating: starterRating?.name ?? t('onb.fallback.selectedLicence'),
+                        })}
                       </span>
                     </div>
                   ) : (
-                    <div className="starter-grid" role="group" aria-label="Top airline choices">
+                    <div className="starter-grid" role="group" aria-label={t('onb.airlines.groupAria')}>
                       {regionChoices.map((airline) => {
                         const order = choiceIds.indexOf(airline.id);
                         const selected = order >= 0;
@@ -563,15 +566,21 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                                 <span className={`tag tag--accept tag--accept-${band}`}>
                                   {acceptanceLabel(airline)}
                                 </span>
-                                <span className="tag tag--neutral">{airline.tier === 'lcc' ? 'Low-cost' : 'Regional'}</span>
-                                {rating ? <span className="tag tag--neutral">{rating.name} rating</span> : null}
+                                <span className="tag tag--neutral">
+                                  {airline.tier === 'lcc' ? t('onb.tier.lcc') : t('onb.tier.regional')}
+                                </span>
+                                {rating ? (
+                                  <span className="tag tag--neutral">{t('onb.airline.rating', { rating: rating.name })}</span>
+                                ) : null}
                               </span>
                               {fastTrackPartners(airline).length > 0 ? (
                                 <span className="starter-card__fasttrack">
-                                  <Star size={11} /> Partner fast-track:{' '}
-                                  {fastTrackPartners(airline)
-                                    .map((id) => AIRLINES.find((entry) => entry.id === id)?.name ?? id)
-                                    .join(' · ')}
+                                  <Star size={11} />{' '}
+                                  {t('onb.airline.fastTrack', {
+                                    partners: fastTrackPartners(airline)
+                                      .map((id) => AIRLINES.find((entry) => entry.id === id)?.name ?? id)
+                                      .join(' · '),
+                                  })}
                                 </span>
                               ) : null}
                             </span>
@@ -589,7 +598,7 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                   )}
                   {selectedChoices.length > 0 && (
                     <div className="onb-choice-order">
-                      <span className="onb-choice-order__label">Your top choices</span>
+                      <span className="onb-choice-order__label">{t('onb.choices.label')}</span>
                       <span className="onb-choice-order__list">
                         {selectedChoices.map((airline, index) => (
                           <span key={airline.id} className="onb-choice-order__item">
@@ -599,9 +608,9 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                         ))}
                       </span>
                       <p className="field__hint">
-                        We pick one of your choices on day one using acceptance rates. High acceptance is most likely;
-                        low acceptance is a long shot. You start with the {starterRating?.name ?? 'selected'} type
-                        rating included.
+                        {t('onb.choices.hint', {
+                          rating: starterRating?.name ?? t('onb.fallback.selected'),
+                        })}
                       </p>
                     </div>
                   )}
@@ -618,16 +627,16 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
 
                 <div className="onb-actions">
                   <button type="button" className="btn btn--ghost" onClick={() => setStep(step === 2 ? 1 : 2)}>
-                    <ArrowLeft size={16} /> Back
+                    <ArrowLeft size={16} /> {t('onb.back')}
                   </button>
                   <div className="onb-actions__right">
                     {step === 2 ? (
                       <button type="button" className="btn btn--primary btn--lg" onClick={goToAirlinesStep}>
-                        Continue to airlines <ArrowRight size={17} />
+                        {t('onb.continueAirlines')} <ArrowRight size={17} />
                       </button>
                     ) : (
                       <button type="button" className="btn btn--primary btn--lg" onClick={goToConfirmStep}>
-                        Review career <ArrowRight size={17} />
+                        {t('onb.reviewCareer')} <ArrowRight size={17} />
                       </button>
                     )}
                   </div>
@@ -638,70 +647,77 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
             {step === 4 && (
               <>
                 <div className="eyebrow">
-                  <span className="eyebrow__tick" /> Step 04 · Confirm
+                  <span className="eyebrow__tick" /> {t('onb.step4.eyebrow')}
                 </div>
-                <h2 className="onb-title">Ready for dispatch.</h2>
-                <p className="onb-lead">
-                  Check your starting circumstances. You cannot change your past, only where you fly next.
-                </p>
+                <h2 className="onb-title">{t('onb.step4.title')}</h2>
+                <p className="onb-lead">{t('onb.step4.lead')}</p>
 
                 <div className="onb-summary">
                   <div className="onb-summary__top">
                     <div>
-                      <span className="onb-summary__label">Pilot</span>
+                      <span className="onb-summary__label">{t('onb.summary.pilot')}</span>
                       <span className="onb-summary__name">{displayName}</span>
                     </div>
-                    <span className="tag tag--ink">{focus === 'cargo' ? 'Cargo track' : 'Passenger track'}</span>
+                    <span className="tag tag--ink">
+                      {focus === 'cargo' ? t('nav.trackCargo') : t('nav.trackPassenger')}
+                    </span>
                   </div>
                   <div className="onb-summary__grid">
                     <div>
-                      <span className="onb-summary__label">Starting role</span>
-                      <strong>First Officer</strong>
+                      <span className="onb-summary__label">{t('onb.summary.role')}</span>
+                      <strong>{t('onb.summary.roleValue')}</strong>
                       <small>
                         {path === 'regional'
-                          ? 'Regional start'
+                          ? t('onb.summary.startRegional')
                           : path === 'lcc'
-                            ? 'Low-cost start'
-                            : 'Cargo feeder start'}
+                            ? t('onb.summary.startLcc')
+                            : t('onb.summary.startCargo')}
                       </small>
                     </div>
                     <div>
-                      <span className="onb-summary__label">Starting funds</span>
+                      <span className="onb-summary__label">{t('onb.summary.funds')}</span>
                       <strong>{formatMoney(REGIONAL_ADVANCE)}</strong>
-                      <small>Joining advance</small>
+                      <small>{t('onb.summary.joiningAdvance')}</small>
                     </div>
                     <div>
-                      <span className="onb-summary__label">Flight hours</span>
-                      <strong>{REGIONAL_PRIOR_HOURS} h</strong>
-                      <small>{REGIONAL_PRIOR_FLIGHTS} sectors credited</small>
+                      <span className="onb-summary__label">{t('onb.summary.hours')}</span>
+                      <strong>{formatNumber(REGIONAL_PRIOR_HOURS)} h</strong>
+                      <small>
+                        {t('onb.summary.sectorsCredited', { count: formatNumber(REGIONAL_PRIOR_FLIGHTS) })}
+                      </small>
                     </div>
                   </div>
 
                   {selectedChoices.length > 0 ? (
                     <div className="onb-summary__airline onb-summary__airline--choices">
                       <div className="onb-summary__choice-list">
-                        <span className="onb-summary__label">Your top choices · {region}</span>
+                        <span className="onb-summary__label">
+                          {t('onb.summary.topChoices', { region })}
+                        </span>
                         {selectedChoices.map((airline, index) => (
                           <div key={airline.id} className="onb-summary__choice">
                             <AirlineMark airline={airline} size="md" />
                             <div className="onb-summary__choice-copy">
                               <strong>{index + 1}. {airline.name}</strong>
                               <small>
-                                {airline.tier === 'lcc' ? 'Low-cost carrier' : 'Regional'} · {acceptanceLabel(airline)} ·{' '}
-                                {airline.hubs.join(' · ')}
+                                {airline.tier === 'lcc' ? t('onb.summary.tierLcc') : t('onb.summary.tierRegional')} ·{' '}
+                                {acceptanceLabel(airline)} · {airline.hubs.join(' · ')}
                               </small>
                             </div>
                           </div>
                         ))}
                       </div>
                       <p className="field__hint onb-summary__choice-note">
-                        On day one we select one of these choices using acceptance rates. You start as a First Officer
-                        with the {starterRating?.name ?? 'selected starting'} type rating included.
+                        {t('onb.summary.choiceNote', {
+                          rating: starterRating?.name ?? t('onb.fallback.selectedStarting'),
+                        })}
                         {path === 'regional'
-                          ? ` As a regional starter you also keep the +${Math.round(REGIONAL_PATHWAY_BONUS * 100)}% pathway pay bonus for your whole career.`
+                          ? t('onb.summary.choiceNoteRegional', {
+                              bonus: Math.round(REGIONAL_PATHWAY_BONUS * 100),
+                            })
                           : path === 'lcc'
-                            ? ' Low-cost starters progress to legacy carriers after building hours and ratings.'
-                            : ' Cargo feeders move up to jet and heavy freighter ratings as they build hours.'}
+                            ? t('onb.summary.choiceNoteLcc')
+                            : t('onb.summary.choiceNoteCargo')}
                       </p>
                     </div>
                   ) : (
@@ -710,45 +726,43 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                         <CheckCircle size={22} />
                       </span>
                       <div className="onb-summary__airline-copy">
-                        <span className="onb-summary__label">Your airline</span>
-                        <strong>Choose your top choices</strong>
-                        <small>Go back to step 2 to pick a starting licence and up to three airlines.</small>
+                        <span className="onb-summary__label">{t('onb.summary.yourAirline')}</span>
+                        <strong>{t('onb.summary.chooseChoices')}</strong>
+                        <small>{t('onb.summary.chooseChoicesHint')}</small>
                       </div>
                     </div>
                   )}
                 </div>
 
                 <div className="onb-next">
-                  <h3 className="onb-subtitle">Your first three moves</h3>
+                  <h3 className="onb-subtitle">{t('onb.next.heading')}</h3>
                   <ol className="onb-next__list">
                     {path === 'regional' ? (
                       <>
                         <li>
                           <span className="onb-next__num">01</span>
                           <div>
-                            <strong>Start at your regional</strong>
+                            <strong>{t('onb.next.regional.startTitle')}</strong>
                             <span>
-                              You begin as a First Officer with the {starterRating?.name ?? 'selected'} type rating and a
-                              +{Math.round(REGIONAL_PATHWAY_BONUS * 100)}% regional pathway pay bonus.
+                              {t('onb.next.regional.startText', {
+                                rating: starterRating?.name ?? t('onb.fallback.selected'),
+                                bonus: Math.round(REGIONAL_PATHWAY_BONUS * 100),
+                              })}
                             </span>
                           </div>
                         </li>
                         <li>
                           <span className="onb-next__num">02</span>
                           <div>
-                            <strong>Brief, fly and file your PIREP</strong>
-                            <span>Check live weather and ATC, attach SimBrief if you use it, then log your landing metrics for a grade and pay.</span>
+                            <strong>{t('onb.next.briefTitle')}</strong>
+                            <span>{t('onb.next.briefText')}</span>
                           </div>
                         </li>
                         <li>
                           <span className="onb-next__num">03</span>
                           <div>
-                            <strong>Move to low-cost or legacy</strong>
-                            <span>
-                              Earn another rating and build strong performance. Regionals can move to low-cost carriers
-                              or straight to legacy carriers, depending on your ratings and pathway. Partner regionals
-                              fast-track strong performers at one rank earlier.
-                            </span>
+                            <strong>{t('onb.next.regional.moveTitle')}</strong>
+                            <span>{t('onb.next.regional.moveText')}</span>
                           </div>
                         </li>
                       </>
@@ -757,22 +771,24 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                         <li>
                           <span className="onb-next__num">01</span>
                           <div>
-                            <strong>Start at your low-cost carrier</strong>
-                            <span>You begin as a First Officer with the {starterRating?.name ?? 'selected'} type rating.</span>
+                            <strong>{t('onb.next.lcc.startTitle')}</strong>
+                            <span>
+                              {t('onb.next.lcc.startText', { rating: starterRating?.name ?? t('onb.fallback.selected') })}
+                            </span>
                           </div>
                         </li>
                         <li>
                           <span className="onb-next__num">02</span>
                           <div>
-                            <strong>Brief, fly and file your PIREP</strong>
-                            <span>Check live weather and ATC, attach SimBrief if you use it, then log your landing metrics for a grade and pay.</span>
+                            <strong>{t('onb.next.briefTitle')}</strong>
+                            <span>{t('onb.next.briefText')}</span>
                           </div>
                         </li>
                         <li>
                           <span className="onb-next__num">03</span>
                           <div>
-                            <strong>Move to a legacy carrier</strong>
-                            <span>Build hours, landing quality and a second rating to meet legacy carrier offers.</span>
+                            <strong>{t('onb.next.lcc.moveTitle')}</strong>
+                            <span>{t('onb.next.lcc.moveText')}</span>
                           </div>
                         </li>
                       </>
@@ -781,25 +797,24 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
                         <li>
                           <span className="onb-next__num">01</span>
                           <div>
-                            <strong>Start as a cargo feeder pilot</strong>
+                            <strong>{t('onb.next.cargo.startTitle')}</strong>
                             <span>
-                              You begin as a First Officer with the {starterRating?.name ?? 'Cessna 208'} type rating.
-                              The Cessna 208 is the default cargo starter; ATR is optional if you own it.
+                              {t('onb.next.cargo.startText', { rating: starterRating?.name ?? 'Cessna 208' })}
                             </span>
                           </div>
                         </li>
                         <li>
                           <span className="onb-next__num">02</span>
                           <div>
-                            <strong>Build hours and train for jets</strong>
-                            <span>Fly feeder sectors, then earn jet ratings in the Academy as your rank and balance grow.</span>
+                            <strong>{t('onb.next.cargo.trainTitle')}</strong>
+                            <span>{t('onb.next.cargo.trainText')}</span>
                           </div>
                         </li>
                         <li>
                           <span className="onb-next__num">03</span>
                           <div>
-                            <strong>Move up to heavy cargo</strong>
-                            <span>Use your ratings and performance to earn offers from cargo jet and major cargo carriers.</span>
+                            <strong>{t('onb.next.cargo.moveTitle')}</strong>
+                            <span>{t('onb.next.cargo.moveText')}</span>
                           </div>
                         </li>
                       </>
@@ -809,17 +824,15 @@ export function Onboarding({ onStart, onDemo }: OnboardingProps) {
 
                 <div className="onb-actions">
                   <button type="button" className="btn btn--ghost" onClick={() => setStep(3)}>
-                    <ArrowLeft size={16} /> Back
+                    <ArrowLeft size={16} /> {t('onb.back')}
                   </button>
                   <div className="onb-actions__right">
                     <button type="button" className="btn btn--primary btn--lg" onClick={launch}>
-                      Start career <ArrowRight size={17} />
+                      {t('onb.startCareer')} <ArrowRight size={17} />
                     </button>
                   </div>
                 </div>
-                <p className="onb-disclaimer">
-                  Your career is saved locally in this browser. No account, no cloud, no subscription.
-                </p>
+                <p className="onb-disclaimer">{t('onb.disclaimer')}</p>
               </>
             )}
           </div>

@@ -47,6 +47,7 @@ import {
   hoursFlownFor,
 } from '../lib/aviation';
 import { formatNumberAuto } from '../lib/locale';
+import { t } from '../lib/i18n';
 import { getRank, type CompleteFlightResult } from '../lib/career';
 import { formatSimBriefWeight, planMatchesRoute } from '../lib/weather';
 import { liveFlightStatus, realismChecks } from '../lib/live-flight';
@@ -62,28 +63,54 @@ function simulatorTimeCallout(
   const sync = telemetry?.timeSync;
   if (sync?.error) {
     const reason = sync.error.replace(/[.!?]\s*$/, '');
-    return { text: `Could not set MSFS time to ${localTime} local. ${reason}. Set it manually in MSFS.`, warn: true };
+    return {
+      text: t('active.simTime.syncError', { time: localTime, reason }),
+      warn: true,
+    };
   }
   if (sync?.appliedAt) {
     const clock = sync.simulatorClockUtc ? hmmZ(sync.simulatorClockUtc) : null;
     if (sync.clockMatches === true && clock) {
-      return { text: `MSFS local time was set to ${localTime} at ${originCity} (${active.plannedDate}). The MSFS clock confirms it: ${clock}.`, warn: false };
+      return {
+        text: t('active.simTime.setOk', {
+          time: localTime,
+          city: originCity,
+          date: active.plannedDate,
+          clock,
+        }),
+        warn: false,
+      };
     }
     if (sync.clockMatches === false && clock) {
-      return { text: `TurnAround tried to set MSFS local time to ${localTime} at ${originCity} (${active.plannedDate}), but the MSFS clock reads ${clock}. Turn off Live Time in MSFS Flight Conditions if it is on, or set the time manually.`, warn: true };
+      return {
+        text: t('active.simTime.mismatch', {
+          time: localTime,
+          city: originCity,
+          date: active.plannedDate,
+          clock,
+        }),
+        warn: true,
+      };
     }
-    return { text: `TurnAround sent MSFS local time ${localTime} at ${originCity} (${active.plannedDate}). Waiting for the MSFS clock to confirm it.`, warn: false };
+    return {
+      text: t('active.simTime.sent', {
+        time: localTime,
+        city: originCity,
+        date: active.plannedDate,
+      }),
+      warn: false,
+    };
   }
   if (telemetry && !telemetry.supported) {
-    return { text: `Automatic MSFS time setting is not available on this PC. Set MSFS to ${localTime} local manually.`, warn: true };
+    return { text: t('active.simTime.unsupported', { time: localTime }), warn: true };
   }
   if (!telemetry) {
-    return { text: `The local server is unreachable, so MSFS time was not set. Set MSFS to ${localTime} local manually.`, warn: true };
+    return { text: t('active.simTime.unreachable', { time: localTime }), warn: true };
   }
   if (telemetry.connected) {
-    return { text: `Setting MSFS local time to ${localTime} at ${originCity}…`, warn: false };
+    return { text: t('active.simTime.setting', { time: localTime, city: originCity }), warn: false };
   }
-  return { text: `MSFS local time will be set to ${localTime} at ${originCity} when MSFS connects. You can also set it manually.`, warn: false };
+  return { text: t('active.simTime.willSet', { time: localTime, city: originCity }), warn: false };
 }
 
 interface SimBriefState {
@@ -109,12 +136,12 @@ function hmmZ(iso: string): string {
 }
 
 function aircraftReportUrl(title: string, expectedRating: string): string {
-  const issueTitle = `Unrecognized MSFS aircraft: ${title}`;
+  const issueTitle = t('active.report.issueTitle', { title });
   const body = [
-    `MSFS aircraft title: ${title}`,
-    `Expected TurnAround type rating: ${expectedRating}`,
+    t('active.report.titleLine', { title }),
+    t('active.report.expectedLine', { rating: expectedRating }),
     '',
-    'Please add this aircraft title to the recognized add-on list.',
+    t('active.report.request'),
   ].join('\n');
   return `https://github.com/Kjameson095/TurnAround/issues/new?title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(body)}`;
 }
@@ -145,8 +172,8 @@ export function ActiveFlightView({
     return (
       <div className="card">
         <div className="empty-state">
-          <h3>Active sector data is incomplete</h3>
-          <p>Abort this sector from the Flight Board and start a new one.</p>
+          <h3>{t('active.incomplete.title')}</h3>
+          <p>{t('active.incomplete.text')}</p>
         </div>
       </div>
     );
@@ -156,8 +183,11 @@ export function ActiveFlightView({
   const origin = getAirport(active.origin);
   const destination = getAirport(active.destination);
   const timeCallout = simulatorTimeCallout(active, telemetry, origin?.city ?? active.origin);
-  const simAircraftMatch = matchSimAircraftTitle(telemetry?.simAircraftTitle);
+  const simAircraftTitle = telemetry?.simAircraftTitle || telemetry?.simAircraftAtcModel || '';
+  const simAircraftMatch =
+    matchSimAircraftTitle(telemetry?.simAircraftTitle) ?? matchSimAircraftTitle(telemetry?.simAircraftAtcModel);
   const ratingModels = TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.simModels ?? [];
+  const ratingName = TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId;
   const alternate = getAirport(active.alternateIata);
   const basePay = computePay(route, airline, aircraft, rank, 0, pathwayPayMultiplier(career.pilot)).basePay;
   // Prefer the OFP snapshot saved when the sector started. Older saves fall back to the live plan.
@@ -171,29 +201,32 @@ export function ActiveFlightView({
   const session = telemetry?.session && telemetry.session.flightId === active.id ? telemetry.session : null;
   const live = connected ? (telemetry?.live ?? null) : null;
   const telemetryTitle = !session
-    ? 'Starting telemetry'
+    ? t('active.telemetry.title.starting')
     : session.state === 'waiting'
-      ? 'Waiting for takeoff'
+      ? t('active.telemetry.title.waiting')
       : session.state === 'airborne'
-        ? 'Sector tracked live'
+        ? t('active.telemetry.title.airborne')
         : session.state === 'rollout'
-          ? 'Landing recorded'
+          ? t('active.telemetry.title.rollout')
           : session.state === 'complete'
-            ? 'PIREP ready'
-            : 'Telemetry check failed';
+            ? t('active.telemetry.title.complete')
+            : t('active.telemetry.title.failed');
   const telemetrySubtitle = !session
-    ? `Arming telemetry for ${active.flightNo}. This only takes a moment.`
+    ? t('active.telemetry.sub.starting', { flightNo: active.flightNo })
     : session.state === 'waiting'
       ? live
-        ? `Armed for ${active.flightNo}. Start on the ground at ${active.origin} and take off.`
-        : `Connected to ${telemetry?.sim ?? 'MSFS'}. Waiting for the first aircraft data sample from the simulator.`
+        ? t('active.telemetry.sub.waitingLive', { flightNo: active.flightNo, origin: active.origin })
+        : t('active.telemetry.sub.waitingOffline', { sim: telemetry?.sim ?? 'MSFS' })
       : session.state === 'airborne'
-        ? `Following ${active.flightNo} to ${active.destination}. Keep flying; no numbers to write down.`
+        ? t('active.telemetry.sub.airborne', {
+            flightNo: active.flightNo,
+            destination: active.destination,
+          })
         : session.state === 'rollout'
-          ? `Touchdown on runway ${session.runway?.ident ?? '—'}. Slowing to taxi speed files the PIREP.`
+          ? t('active.telemetry.sub.rollout', { runway: session.runway?.ident ?? '—' })
           : session.state === 'complete'
-            ? 'Verified. Filing the PIREP now.'
-            : 'This flight could not be verified automatically.';
+            ? t('active.telemetry.sub.complete')
+            : t('active.telemetry.sub.failed');
   const liveStatus = live ? liveFlightStatus(live, session, route) : null;
   const realism = live && liveStatus ? realismChecks(live, liveStatus.phase) : [];
   const realismWarnings = realism.filter((check) => check.tone === 'warn').length;
@@ -202,21 +235,27 @@ export function ActiveFlightView({
   return (
     <>
       <PageHeader
-        kicker={active.freeFlight ? `Active free flight · started ${hmmZ(active.startedAt)}` : `Active sector · started ${hmmZ(active.startedAt)}`}
+        kicker={
+          active.freeFlight
+            ? t('active.kicker.free', { time: hmmZ(active.startedAt) })
+            : t('active.kicker.sector', { time: hmmZ(active.startedAt) })
+        }
         title={`${active.origin} → ${active.destination}`}
         subtitle={
           <>
-            <strong>{airline.name} {active.flightNo}</strong> · {aircraft.name} · {formatDuration(active.blockMinutes)} block ·{' '}
-            {active.cargo ? 'Cargo flight' : 'Passenger flight'}
+            <strong>{airline.name} {active.flightNo}</strong> · {aircraft.name} ·{' '}
+            {t('active.header.block', { duration: formatDuration(active.blockMinutes) })} ·{' '}
+            {active.cargo ? t('active.header.cargoFlight') : t('active.header.passengerFlight')}
           </>
         }
         actions={
           <>
             <span className="active-badge">
-              <span className="pulse-dot" /> {active.freeFlight ? 'Free flight in progress' : 'Sector in progress'}
+              <span className="pulse-dot" />{' '}
+              {active.freeFlight ? t('active.badge.free') : t('active.badge.sector')}
             </span>
             <button type="button" className="btn btn--danger btn--sm" onClick={() => setAbortOpen(true)}>
-              Abort sector
+              {t('active.abortButton')}
             </button>
           </>
         }
@@ -227,28 +266,52 @@ export function ActiveFlightView({
           <Info size={15} />
           <span>
             {active.diversion
-              ? `Diversion in progress: ${active.diversion.originalDestination} → ${active.diversion.alternateIata}. Land with verified MSFS telemetry at the alternate airport. Diversion pay is 80% of sector pay.`
-              : `Delayed ${active.delayMinutes} min: ${active.delayReason ?? 'operational delay'}.${windText ? ` Arrival wind ${windText}${active.flightCategory ? ` · ${active.flightCategory}` : ''}.` : ''}`}
+              ? t('active.diversion', {
+                  original: active.diversion.originalDestination,
+                  alternate: active.diversion.alternateIata,
+                })
+              : `${t('active.delay', {
+                  minutes: active.delayMinutes ?? 0,
+                  reason: active.delayReason ?? t('active.delay.reasonDefault'),
+                })}${
+                  windText
+                    ? active.flightCategory
+                      ? t('active.delay.windCategory', { wind: windText, category: active.flightCategory })
+                      : t('active.delay.wind', { wind: windText })
+                    : ''
+                }`}
           </span>
         </div>
       )}
 
-      <ol className="sector-steps" aria-label="Sector progress">
+      <ol className="sector-steps" aria-label={t('active.steps.aria')}>
         <li className="sector-steps__item sector-steps__item--done">
           <span className="sector-steps__num"><CheckCircle size={15} /></span>
-          <span><strong>Briefing</strong><small>Weather &amp; SimBrief saved</small></span>
+          <span>
+            <strong>{t('active.steps.briefing')}</strong>
+            <small>{t('active.steps.briefingSub')}</small>
+          </span>
         </li>
         <li className="sector-steps__item sector-steps__item--current">
           <span className="sector-steps__num">2</span>
-          <span><strong>In flight</strong><small>Fly the sector in MSFS 2024</small></span>
+          <span>
+            <strong>{t('active.steps.inFlight')}</strong>
+            <small>{t('active.steps.inFlightSub')}</small>
+          </span>
         </li>
         <li className="sector-steps__item">
           <span className="sector-steps__num">3</span>
-          <span><strong>File PIREP</strong><small>{connected ? 'Automatic from MSFS telemetry' : 'Auto-imports once MSFS connects'}</small></span>
+          <span>
+            <strong>{t('active.steps.pirep')}</strong>
+            <small>{connected ? t('active.steps.pirepSubConnected') : t('active.steps.pirepSubOffline')}</small>
+          </span>
         </li>
         <li className="sector-steps__item">
           <span className="sector-steps__num">4</span>
-          <span><strong>Debrief</strong><small>{active.freeFlight ? 'Grade & hours' : 'Grade, pay & promotion'}</small></span>
+          <span>
+            <strong>{t('active.steps.debrief')}</strong>
+            <small>{active.freeFlight ? t('active.steps.debriefSubFree') : t('active.steps.debriefSubPaid')}</small>
+          </span>
         </li>
       </ol>
 
@@ -265,14 +328,19 @@ export function ActiveFlightView({
                 </div>
               </div>
               <span className="tag tag--dark-glass">
-                {active.freeFlight && <><Plane size={11} /> Free flight · </>}
-                {active.cargo ? <Package size={11} /> : <Users size={11} />} {active.cargo ? 'Cargo' : 'Passenger'}
+                {active.freeFlight && (
+                  <>
+                    <Plane size={11} /> {t('active.hero.freeFlight')} ·{' '}
+                  </>
+                )}
+                {active.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
+                {active.cargo ? t('active.cargo') : t('active.passenger')}
               </span>
             </div>
 
             <div className="active-hero__route">
               <div className="active-hero__port">
-                <span className="active-hero__kicker mono">Departure · {origin?.icao}</span>
+                <span className="active-hero__kicker mono">{t('active.hero.kickerDeparture', { icao: origin?.icao ?? '' })}</span>
                 <strong>{active.origin}</strong>
                 <span>{origin?.name ?? ''}</span>
                 <small>{origin?.city}, {origin?.country}</small>
@@ -283,7 +351,7 @@ export function ActiveFlightView({
                 <span className="active-hero__line" />
               </div>
               <div className="active-hero__port active-hero__port--right">
-                <span className="active-hero__kicker mono">Arrival · {destination?.icao}</span>
+                <span className="active-hero__kicker mono">{t('active.hero.kickerArrival', { icao: destination?.icao ?? '' })}</span>
                 <strong>{active.destination}</strong>
                 <span>{destination?.name ?? ''}</span>
                 <small>{destination?.city}, {destination?.country}</small>
@@ -291,15 +359,18 @@ export function ActiveFlightView({
             </div>
 
             <div className="active-hero__facts">
-              <div><span>Aircraft</span><strong>{aircraft.name}</strong></div>
-              <div><span>Block time</span><strong>{formatDuration(active.blockMinutes)}</strong></div>
-              <div><span>Distance</span><strong>{formatNumberAuto(active.distanceNm)} nm</strong></div>
-              <div><span>Cruise</span><strong>{formatAltitude(active.cruiseAltFt)}</strong></div>
-              <div><span>Alternate</span><strong>{active.alternateIata}</strong></div>
+              <div><span>{t('active.fact.aircraft')}</span><strong>{aircraft.name}</strong></div>
+              <div><span>{t('active.fact.blockTime')}</span><strong>{formatDuration(active.blockMinutes)}</strong></div>
+              <div><span>{t('active.fact.distance')}</span><strong>{formatNumberAuto(active.distanceNm)} nm</strong></div>
+              <div><span>{t('active.fact.cruise')}</span><strong>{formatAltitude(active.cruiseAltFt)}</strong></div>
+              <div><span>{t('active.fact.alternate')}</span><strong>{active.alternateIata}</strong></div>
               {active.plannedDepartureLocal && (
-                <div><span>Planned departure</span><strong>{active.plannedDepartureLocal} local</strong></div>
+                <div>
+                  <span>{t('active.fact.plannedDeparture')}</span>
+                  <strong>{t('active.localTime', { time: active.plannedDepartureLocal })}</strong>
+                </div>
               )}
-              <div><span>Started</span><strong>{hmmZ(active.startedAt)}</strong></div>
+              <div><span>{t('active.fact.started')}</span><strong>{hmmZ(active.startedAt)}</strong></div>
             </div>
           </section>
 
@@ -307,57 +378,63 @@ export function ActiveFlightView({
             <section className="card card--pad active-card">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Flight briefing</div>
-                  <h3 className="section-title" style={{ marginTop: 8 }}>Saved at dispatch</h3>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.briefing.eyebrow')}</div>
+                  <h3 className="section-title" style={{ marginTop: 8 }}>{t('active.briefing.title')}</h3>
                 </div>
-                <span className="tag tag--outline">Dispatch snapshot</span>
+                <span className="tag tag--outline">{t('active.briefing.snapshot')}</span>
               </div>
               <dl className="detail-list">
                 <div>
-                  <dt>Aircraft &amp; target speed</dt>
-                  <dd>{aircraft.name} <span className="mono">({active.aircraftCode})</span> · Vref {aircraft.vref} kt</dd>
+                  <dt>{t('active.briefing.aircraftSpeed')}</dt>
+                  <dd>
+                    {aircraft.name} <span className="mono">({active.aircraftCode})</span> ·{' '}
+                    {t('active.briefing.vref', { vref: aircraft.vref })}
+                  </dd>
                 </div>
                 <div>
-                  <dt>Alternate</dt>
+                  <dt>{t('active.briefing.alternate')}</dt>
                   <dd>{active.alternateIata}{alternate ? ` · ${alternate.name}` : ''}</dd>
                 </div>
                 {active.plannedDepartureLocal && (
                   <div>
-                    <dt>Planned departure</dt>
+                    <dt>{t('active.briefing.plannedDeparture')}</dt>
                     <dd>
-                      <strong className="mono">{active.plannedDepartureLocal}</strong> local at {active.origin}
+                      <strong className="mono">{active.plannedDepartureLocal}</strong>{' '}
+                      {t('active.briefing.localAtOrigin', { origin: active.origin })}
                       {active.plannedDate ? ` · ${active.plannedDate}` : ''}.{' '}
                       {active.plannedDate
-                        ? 'TurnAround sets MSFS local time to this departure when you load into the flight.'
-                        : 'Set MSFS time to match if you want that daylight.'}{' '}
-                      The timetable is only a guide.
+                        ? t('active.briefing.setTimeNote')
+                        : t('active.briefing.setTimeManual')}{' '}
+                      {t('active.briefing.timetableGuide')}
                     </dd>
                   </div>
                 )}
                 {active.freeFlight ? (
                   <div>
-                    <dt>Free flight</dt>
+                    <dt>{t('active.briefing.freeFlight')}</dt>
                     <dd>
-                      No pay, XP, seniority or rank progress. This flight adds <strong>{formatHours(active.blockMinutes / 60, 1)}</strong> to
-                      your total flight time and logbook.
+                      {t('active.briefing.freeText', { hours: formatHours(active.blockMinutes / 60, 1) })}
                     </dd>
                   </div>
                 ) : (
                   <>
                     <div>
-                      <dt>Base sector pay</dt>
-                      <dd><strong>{formatMoney(basePay)}</strong> at {rank.name} rank, before landing bonus</dd>
+                      <dt>{t('active.briefing.basePay')}</dt>
+                      <dd>
+                        <strong>{formatMoney(basePay)}</strong>{' '}
+                        {t('active.briefing.basePayAfter', { rank: rank.name })}
+                      </dd>
                     </div>
                     <div>
-                      <dt>Landing bonus</dt>
-                      <dd>Up to 15% of base pay for a 90+ arrival · 8% for 80+ · 3% for 70+</dd>
+                      <dt>{t('active.briefing.landingBonus')}</dt>
+                      <dd>{t('active.briefing.landingBonusDetail')}</dd>
                     </div>
                   </>
                 )}
                 <div>
-                  <dt>Arrival conditions</dt>
+                  <dt>{t('active.briefing.arrivalConditions')}</dt>
                   <dd>
-                    {active.conditions ?? 'No weather snapshot was saved. Check live weather before you fly.'}
+                    {active.conditions ?? t('active.briefing.noWeather')}
                     {active.weatherSource && (
                       <span className="detail-list__tag">
                         <CloudSun size={12} /> {active.weatherSource}
@@ -369,9 +446,10 @@ export function ActiveFlightView({
               <div className="callout callout--info active-note">
                 <Info size={15} />
                 <span>
-                  TurnAround reads your aircraft directly from MSFS 2024 when SimConnect telemetry is connected. Fly the
-                  sector from {active.origin} to {active.destination}; the PIREP files itself after touchdown and rollout.
-                  Manual landing reports are not accepted; MSFS telemetry is required to complete a flight.
+                  {t('active.briefing.telemetryNote', {
+                    origin: active.origin,
+                    destination: active.destination,
+                  })}
                 </span>
               </div>
               {timeCallout && (
@@ -382,22 +460,24 @@ export function ActiveFlightView({
               )}
               {ratingModels.length > 0 && (
                 <p className="telemetry-note active-addons">
-                  <Info size={13} /> Recognized MSFS add-ons for {aircraft.ratingId.toUpperCase()}:{' '}
-                  {ratingModels
-                    .map(
-                      (model) =>
-                        `${model.name} (${
-                          model.source === 'freeware'
-                            ? 'freeware'
-                            : model.source === 'payware'
-                              ? 'payware'
-                              : model.source === 'included'
-                                ? 'included'
-                                : 'MSFS add-on'
-                        })`,
-                    )
-                    .join(', ')}
-                  . Freeware aircraft are valid for this type rating.
+                  <Info size={13} />{' '}
+                  {t('active.briefing.addons', {
+                    rating: aircraft.ratingId.toUpperCase(),
+                    list: ratingModels
+                      .map(
+                        (model) =>
+                          `${model.name} (${t(
+                            model.source === 'freeware'
+                              ? 'active.addon.freeware'
+                              : model.source === 'payware'
+                                ? 'active.addon.payware'
+                                : model.source === 'included'
+                                  ? 'active.addon.included'
+                                  : 'active.addon.other',
+                          )})`,
+                      )
+                      .join(', '),
+                  })}
                 </p>
               )}
             </section>
@@ -405,54 +485,60 @@ export function ActiveFlightView({
             <section className="card card--pad active-card">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> SimBrief OFP</div>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.simbrief.eyebrow')}</div>
                   <h3 className="section-title" style={{ marginTop: 8 }}>
-                    {simPlan ? 'Attached flight plan' : active.simbriefUsed ? 'Plan no longer matches' : 'No OFP attached'}
+                    {simPlan
+                      ? t('active.simbrief.attachedPlan')
+                      : active.simbriefUsed
+                        ? t('active.simbrief.planMismatch')
+                        : t('active.simbrief.noOfp')}
                   </h3>
                 </div>
                 {simPlan ? (
-                  <span className="tag tag--good">Attached</span>
+                  <span className="tag tag--good">{t('active.simbrief.attached')}</span>
                 ) : (
-                  <span className="tag tag--outline">{active.simbriefUsed ? 'Changed' : 'Not used'}</span>
+                  <span className="tag tag--outline">
+                    {active.simbriefUsed ? t('active.simbrief.changed') : t('active.simbrief.notUsed')}
+                  </span>
                 )}
               </div>
               {simPlan ? (
                 <>
                   <div className="sb-grid sb-grid--active">
                     <div>
-                      <span>Callsign</span>
+                      <span>{t('active.simbrief.callsign')}</span>
                       <strong className="mono">{simPlan.callsign || simPlan.flightNumber || '—'}</strong>
                     </div>
                     <div>
-                      <span>Registration</span>
+                      <span>{t('active.simbrief.registration')}</span>
                       <strong className="mono">{simPlan.aircraft.registration || '—'}</strong>
                     </div>
                     <div>
-                      <span>Cruise</span>
+                      <span>{t('active.simbrief.cruise')}</span>
                       <strong>{simPlan.cruiseAltitudeFt ? formatAltitude(simPlan.cruiseAltitudeFt) : '—'}</strong>
-                      <small>Cost index {simPlan.costIndex || '—'}</small>
+                      <small>{t('active.simbrief.costIndex', { value: simPlan.costIndex || '—' })}</small>
                     </div>
                     <div>
-                      <span>Block time</span>
+                      <span>{t('active.simbrief.blockTime')}</span>
                       <strong>{simPlan.blockMinutes ? formatDuration(simPlan.blockMinutes) : '—'}</strong>
                       <small>{simPlan.distanceNm ? `${formatNumberAuto(simPlan.distanceNm)} nm` : '—'}</small>
                     </div>
                     <div>
-                      <span>Fuel</span>
+                      <span>{t('active.simbrief.fuel')}</span>
                       <strong>{formatSimBriefWeight(simPlan.fuelKg, simPlan.units)}</strong>
                     </div>
                     <div>
-                      <span>Alternate</span>
+                      <span>{t('active.simbrief.alternate')}</span>
                       <strong className="mono">{simPlan.alternate?.icao || '—'}</strong>
                     </div>
                   </div>
                   <div className="sb-route">
-                    <span>Route</span>
-                    <code>{simPlan.route || 'No route string.'}</code>
+                    <span>{t('active.simbrief.route')}</span>
+                    <code>{simPlan.route || t('active.simbrief.noRoute')}</code>
                   </div>
                   {simPlan.navlog.length > 0 && (
                     <div className="ofp-navlog">
-                      <span className="ofp-navlog__label">Navlog fixes</span>
+                      <span className="ofp-navlog__label">{t('active.simbrief.navlog')}</span>
                       <div className="ofp-navlog__chips">
                         {simPlan.navlog.slice(0, 10).map((fix, index) => (
                           <span className="ofp-fix" key={`${fix.ident}-${index}`}>
@@ -461,52 +547,57 @@ export function ActiveFlightView({
                           </span>
                         ))}
                         {simPlan.navlog.length > 10 && (
-                          <span className="ofp-fix ofp-fix--more">+{simPlan.navlog.length - 10} more</span>
+                          <span className="ofp-fix ofp-fix--more">
+                            {t('active.simbrief.more', { count: simPlan.navlog.length - 10 })}
+                          </span>
                         )}
                       </div>
                     </div>
                   )}
                   <div className="sb-foot">
-                    <span className="mono">OFP saved with this sector</span>
+                    <span className="mono">{t('active.simbrief.savedWithSector')}</span>
                     {simPlan.pdfUrl && (
                       <a className="text-link" href={simPlan.pdfUrl} target="_blank" rel="noreferrer">
-                        <FileText size={13} /> Open OFP PDF <ExternalLink size={12} />
+                        <FileText size={13} /> {t('active.simbrief.openPdf')} <ExternalLink size={12} />
                       </a>
                     )}
                   </div>
                 </>
               ) : (
                 <p className="active-muted">
-                  {active.simbriefUsed
-                    ? 'This sector was started with a matched SimBrief OFP, but the current SimBrief plan is different. You can still fly and file the sector.'
-                    : 'This sector was started without a SimBrief OFP. That is fine — you can still file the PIREP. Link SimBrief in Integrations to attach OFPs to future flights.'}
+                  {active.simbriefUsed ? t('active.simbrief.mismatchText') : t('active.simbrief.noOfpText')}
                 </p>
               )}
             </section>
 
             <section className="card card--pad active-card pirep-guide">
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> PIREP guide</div>
-              <h3 className="section-title" style={{ marginTop: 8 }}>Reading your landing data</h3>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.guide.eyebrow')}</div>
+              <h3 className="section-title" style={{ marginTop: 8 }}>{t('active.guide.title')}</h3>
               <div className="pirep-guide__grid">
                 <div>
                   <span className="pirep-guide__icon"><Gauge size={16} /></span>
-                  <strong>Touchdown rate (fpm)</strong>
-                  <p>Worst vertical speed across all touchdown contacts, including bounces. 60–180 fpm is the ideal window.</p>
+                  <strong>{t('active.guide.touchdownTitle')}</strong>
+                  <p>{t('active.guide.touchdownText')}</p>
                 </div>
                 <div>
                   <span className="pirep-guide__icon"><PlaneLanding size={16} /></span>
-                  <strong>Landing speed (kt)</strong>
-                  <p>Speed over the threshold or at touchdown. Keep it within a few knots of Vref ({aircraft.vref} kt).</p>
+                  <strong>{t('active.guide.speedTitle')}</strong>
+                  <p>{t('active.guide.speedText', { vref: aircraft.vref })}</p>
                 </div>
                 <div>
                   <span className="pirep-guide__icon"><MapPin size={16} /></span>
-                  <strong>Centerline offset (ft)</strong>
-                  <p>Distance from the runway centerline at touchdown. 0 is perfect. Use 1–3 ft for a normal arrival.</p>
+                  <strong>{t('active.guide.centerlineTitle')}</strong>
+                  <p>{t('active.guide.centerlineText')}</p>
                 </div>
                 <div>
                   <span className="pirep-guide__icon"><Flag size={16} /></span>
-                  <strong>Landing roll &amp; zone</strong>
-                  <p>Roll is the distance from touchdown to taxi speed. Touchdown zone is the distance from the threshold. {aircraft.code} baseline roll: {formatNumberAuto(aircraft.landingRollRef)} ft.</p>
+                  <strong>{t('active.guide.rollTitle')}</strong>
+                  <p>
+                    {t('active.guide.rollText', {
+                      aircraft: aircraft.code,
+                      roll: formatNumberAuto(aircraft.landingRollRef),
+                    })}
+                  </p>
                 </div>
               </div>
             </section>
@@ -518,12 +609,12 @@ export function ActiveFlightView({
             <section className="card pirep-card telemetry-card" aria-live="polite">
               <div className="pirep-card__head">
                 <div>
-                  <div className="eyebrow"><span className="eyebrow__tick" /> MSFS telemetry</div>
+                  <div className="eyebrow"><span className="eyebrow__tick" /> {t('active.telemetry.eyebrow')}</div>
                   <h2 className="pirep-card__title">{telemetryTitle}</h2>
                   <p className="pirep-card__sub">{telemetrySubtitle}</p>
                 </div>
                 <span className="tag tag--good telemetry-status">
-                  <span className="pulse-dot" /> Connected
+                  <span className="pulse-dot" /> {t('active.telemetry.connected')}
                 </span>
               </div>
 
@@ -537,17 +628,17 @@ export function ActiveFlightView({
               {session?.state === 'failed' ? (
                 <div className="callout callout--bad" role="alert">
                   <AlertTriangle size={15} />
-                  <span>{session.failure?.message ?? 'Telemetry could not verify this flight.'}</span>
+                  <span>{session.failure?.message ?? t('active.telemetry.couldNotVerify')}</span>
                 </div>
               ) : (
                 <>
                   {live && (
                     <>
                       {liveStatus && (
-                        <div className="live-status" aria-label="Current flight status">
+                        <div className="live-status" aria-label={t('active.live.statusAria')}>
                           <div className="live-status__head">
                             <div>
-                              <span className="live-status__label">Flight status</span>
+                              <span className="live-status__label">{t('active.live.label')}</span>
                               <strong>{liveStatus.label}</strong>
                             </div>
                             {liveStatus.distanceToDestinationNm !== null && (
@@ -556,9 +647,9 @@ export function ActiveFlightView({
                                   {formatNumberAuto(liveStatus.distanceToDestinationNm)} nm
                                 </strong>
                                 <span>
-                                  to {active.destination}
+                                  {t('active.live.to', { destination: active.destination })}
                                   {liveStatus.eteMinutes !== null && !live.onGround
-                                    ? ` · ~${formatDuration(liveStatus.eteMinutes)}`
+                                    ? t('active.live.ete', { duration: formatDuration(liveStatus.eteMinutes) })
                                     : ''}
                                 </span>
                               </div>
@@ -568,7 +659,7 @@ export function ActiveFlightView({
                             <div
                               className="live-status__progress"
                               role="progressbar"
-                              aria-label="Route progress"
+                              aria-label={t('active.live.progressAria')}
                               aria-valuemin={0}
                               aria-valuemax={100}
                               aria-valuenow={liveStatus.progressPct}
@@ -578,27 +669,29 @@ export function ActiveFlightView({
                           )}
                         </div>
                       )}
-                      <div className="telemetry-live" aria-label="Live aircraft telemetry">
-                        <div><span>IAS</span><strong className="mono">{live.iasKt} kt</strong></div>
-                        <div><span>Ground speed</span><strong className="mono">{live.gsKt} kt</strong></div>
-                        <div><span>Altitude AGL</span><strong className="mono">{formatNumberAuto(live.aglFt)} ft</strong></div>
-                        <div><span>Vertical speed</span><strong className="mono">{live.vsFpm > 0 ? '+' : ''}{live.vsFpm} fpm</strong></div>
-                        <div><span>Heading</span><strong className="mono">{String(live.heading).padStart(3, '0')}°</strong></div>
+                      <div className="telemetry-live" aria-label={t('active.live.telemetryAria')}>
+                        <div><span>{t('active.live.ias')}</span><strong className="mono">{live.iasKt} kt</strong></div>
+                        <div><span>{t('active.live.groundSpeed')}</span><strong className="mono">{live.gsKt} kt</strong></div>
+                        <div><span>{t('active.live.altitudeAgl')}</span><strong className="mono">{formatNumberAuto(live.aglFt)} ft</strong></div>
+                        <div><span>{t('active.live.verticalSpeed')}</span><strong className="mono">{live.vsFpm > 0 ? '+' : ''}{live.vsFpm} fpm</strong></div>
+                        <div><span>{t('active.live.heading')}</span><strong className="mono">{String(live.heading).padStart(3, '0')}°</strong></div>
                         <div>
-                          <span>Gear · flaps</span>
-                          <strong className="mono">{live.gearDown ? 'Down' : 'Up'} · {live.flapsPercent}%</strong>
+                          <span>{t('active.live.gearFlaps')}</span>
+                          <strong className="mono">
+                            {live.gearDown ? t('active.live.gearDown') : t('active.live.gearUp')} · {live.flapsPercent}%
+                          </strong>
                         </div>
                       </div>
                       {liveStatus && realism.length > 0 && (
-                        <div className="realism-panel" aria-label="Realism checks">
+                        <div className="realism-panel" aria-label={t('active.realism.panelAria')}>
                           <div className="realism-panel__head">
-                            <span className="eyebrow eyebrow--plain">Realism checks</span>
+                            <span className="eyebrow eyebrow--plain">{t('active.realism.eyebrow')}</span>
                             <span className={`tag ${realismWarnings > 0 ? 'tag--warn' : realismGood > 0 ? 'tag--good' : 'tag--outline'}`}>
                               {realismWarnings > 0
-                                ? `${realismWarnings} to check`
+                                ? t('active.realism.toCheck', { count: realismWarnings })
                                 : realismGood > 0
-                                  ? 'All OK'
-                                  : 'Monitoring'}
+                                  ? t('active.realism.allOk')
+                                  : t('active.realism.monitoring')}
                             </span>
                           </div>
                           <ul className="realism-list">
@@ -616,29 +709,33 @@ export function ActiveFlightView({
                     </>
                   )}
 
-                  {telemetry?.simAircraftTitle && (
+                  {simAircraftTitle && (
                     <p className="telemetry-note telemetry-aircraft">
-                      <Info size={13} /> MSFS aircraft: <strong>{telemetry.simAircraftTitle}</strong>
+                      <Info size={13} /> {t('active.telemetry.msfsAircraft')} <strong>{simAircraftTitle}</strong>
                       {simAircraftMatch ? (
-                        ` · recognized as ${simAircraftMatch.ratingName} (${simAircraftMatch.model.name}, ${
-                          simAircraftMatch.model.source === 'freeware'
-                            ? 'freeware'
-                            : simAircraftMatch.model.source === 'payware'
-                              ? 'payware'
-                              : simAircraftMatch.model.source === 'included'
-                                ? 'included'
-                                : 'MSFS add-on'
-                        }).`
+                        t('active.telemetry.recognized', {
+                          rating: simAircraftMatch.ratingName,
+                          model: simAircraftMatch.model.name,
+                          source: t(
+                            simAircraftMatch.model.source === 'freeware'
+                              ? 'active.addon.freeware'
+                              : simAircraftMatch.model.source === 'payware'
+                                ? 'active.addon.payware'
+                                : simAircraftMatch.model.source === 'included'
+                                  ? 'active.addon.included'
+                                  : 'active.addon.other',
+                          ),
+                        })
                       ) : (
                         <>
-                          {' · not in the recognized add-on list. '}
+                          {t('active.telemetry.notRecognized')}{' '}
                           <a
                             className="text-link"
-                            href={aircraftReportUrl(telemetry.simAircraftTitle, TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId)}
+                            href={aircraftReportUrl(simAircraftTitle, ratingName)}
                             target="_blank"
                             rel="noreferrer"
                           >
-                            Report this aircraft <ExternalLink size={12} />
+                            {t('active.telemetry.reportAircraft')} <ExternalLink size={12} />
                           </a>
                         </>
                       )}
@@ -649,46 +746,56 @@ export function ActiveFlightView({
                     <li className={session?.aircraftTitle ? 'is-done' : 'is-current'}>
                       {session?.aircraftTitle ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
                       <span>
-                        <strong>Aircraft check at takeoff</strong>
+                        <strong>{t('active.check.aircraftTitle')}</strong>
                         <small>
                           {session?.aircraftTitle
-                            ? `${session.aircraftTitle} matches the ${TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId} rating.`
-                            : `MSFS must report a ${TYPE_RATINGS.find((rating) => rating.id === aircraft.ratingId)?.name ?? aircraft.ratingId} aircraft at takeoff.`}
+                            ? t('active.check.aircraftMatch', {
+                                title: session.aircraftTitle,
+                                rating: ratingName,
+                              })
+                            : t('active.check.aircraftNeed', { rating: ratingName })}
                         </small>
                       </span>
                     </li>
                     <li className={session?.takeoffAt ? 'is-done' : 'is-current'}>
                       {session?.takeoffAt ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
                       <span>
-                        <strong>{session?.joinedInFlight ? 'Tracking from current position' : `Takeoff from ${active.origin}`}</strong>
+                        <strong>
+                          {session?.joinedInFlight
+                            ? t('active.check.trackingJoined')
+                            : t('active.check.takeoffFrom', { origin: active.origin })}
+                        </strong>
                         <small>
                           {session?.joinedInFlight && session.takeoffAt
-                            ? `Tracking joined this flight at ${hmmZ(session.takeoffAt)}. The takeoff happened before tracking started.`
+                            ? t('active.check.joinedAt', { time: hmmZ(session.takeoffAt) })
                             : session?.takeoffAt
-                              ? `Recorded at ${hmmZ(session.takeoffAt)}.`
-                              : `Start on the ground at ${active.origin} and take off.`}
+                              ? t('active.check.recordedAt', { time: hmmZ(session.takeoffAt) })
+                              : t('active.check.startGround', { origin: active.origin })}
                         </small>
                       </span>
                     </li>
                     <li className={session?.touchdownAt ? 'is-done' : session?.state === 'airborne' ? 'is-current' : ''}>
                       {session?.touchdownAt ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
                       <span>
-                        <strong>Landing on a {active.destination} runway</strong>
+                        <strong>{t('active.check.runwayTitle', { destination: active.destination })}</strong>
                         <small>
                           {session?.touchdownAt
-                            ? `Touchdown on runway ${session.runway?.ident ?? '—'} at ${hmmZ(session.touchdownAt)}.`
-                            : `Runway match, distance and position checks run automatically.`}
+                            ? t('active.check.touchdownAt', {
+                                runway: session.runway?.ident ?? '—',
+                                time: hmmZ(session.touchdownAt),
+                              })
+                            : t('active.check.runwayAuto')}
                         </small>
                       </span>
                     </li>
                     <li className={session?.state === 'complete' ? 'is-done' : session?.state === 'rollout' ? 'is-current' : ''}>
                       {session?.state === 'complete' ? <CheckCircle size={15} /> : <span className="telemetry-dot" />}
                       <span>
-                        <strong>Rollout and automatic PIREP</strong>
+                        <strong>{t('active.check.rolloutTitle')}</strong>
                         <small>
                           {session?.state === 'rollout'
-                            ? 'Slowing to taxi speed. The PIREP files when rollout ends.'
-                            : 'Files automatically when you slow to taxi speed after landing.'}
+                            ? t('active.check.rolloutSlowing')
+                            : t('active.check.rolloutAuto')}
                         </small>
                       </span>
                     </li>
@@ -696,17 +803,27 @@ export function ActiveFlightView({
 
                   {session?.takeoffAt && (
                     <div className="telemetry-meta">
-                      <span><strong className="mono">{formatNumberAuto(session.pathNm)} nm</strong> tracked</span>
-                      <span><strong className="mono">{formatNumberAuto(session.maxAglFt)} ft</strong> max AGL</span>
+                      <span>
+                        <strong className="mono">{formatNumberAuto(session.pathNm)} nm</strong>{' '}
+                        {t('active.telemetry.tracked')}
+                      </span>
+                      <span>
+                        <strong className="mono">{formatNumberAuto(session.maxAglFt)} ft</strong>{' '}
+                        {t('active.telemetry.maxAgl')}
+                      </span>
                       {session.bounces > 0 && (
-                        <span><strong className="mono">{session.bounces}</strong> bounce{session.bounces === 1 ? '' : 's'}</span>
+                        <span>
+                          <strong className="mono">{session.bounces}</strong>{' '}
+                          {session.bounces === 1
+                            ? t('active.telemetry.bounceOne')
+                            : t('active.telemetry.bounceMany')}
+                        </span>
                       )}
                     </div>
                   )}
 
                   <p className="telemetry-note">
-                    <Info size={13} /> TurnAround measures touchdown rate, speed, centerline offset, roll and touchdown
-                    zone from every simulator frame. Manual landing reports are not accepted.
+                    <Info size={13} /> {t('active.telemetry.note')}
                   </p>
                 </>
               )}
@@ -714,10 +831,10 @@ export function ActiveFlightView({
               {session?.state === 'failed' && (
                 <>
                   <p className="telemetry-note">
-                    <Info size={13} /> MSFS telemetry is required. Restart tracking or abort this sector.
+                    <Info size={13} /> {t('active.telemetry.failedNote')}
                   </p>
                   <button type="button" className="btn btn--ink btn--block" onClick={() => void onRestartTelemetry()}>
-                    <RefreshCw size={15} /> Restart tracking
+                    <RefreshCw size={15} /> {t('active.telemetry.restart')}
                   </button>
                 </>
               )}
@@ -728,15 +845,19 @@ export function ActiveFlightView({
             <section className="card pirep-card telemetry-card telemetry-card--offline" aria-live="polite">
               <div className="pirep-card__head">
                 <div>
-                  <div className="eyebrow"><span className="eyebrow__tick" /> MSFS telemetry</div>
-                  <h2 className="pirep-card__title">{supported ? 'MSFS not detected' : 'Telemetry needs Windows'}</h2>
+                  <div className="eyebrow"><span className="eyebrow__tick" /> {t('active.telemetry.eyebrow')}</div>
+                  <h2 className="pirep-card__title">
+                    {supported ? t('active.telemetry.offlineNotDetected') : t('active.telemetry.offlineWindows')}
+                  </h2>
                   <p className="pirep-card__sub">
                     {supported
-                      ? `Start MSFS 2024 and load a flight on the ground at ${active.origin}. Telemetry connects by itself and the PIREP imports after landing.`
-                      : 'TurnAround reads MSFS telemetry only on Windows, where Microsoft Flight Simulator runs.'}
+                      ? t('active.telemetry.offlineStart', { origin: active.origin })
+                      : t('active.telemetry.offlineWindowsNote')}
                   </p>
                 </div>
-                <span className="tag tag--outline"><WifiOff size={11} /> Offline</span>
+                <span className="tag tag--outline">
+                  <WifiOff size={11} /> {t('active.telemetry.offline')}
+                </span>
               </div>
 
               {supported && telemetry?.error && (
@@ -746,7 +867,7 @@ export function ActiveFlightView({
               {session?.state === 'failed' && (
                 <div className="callout callout--bad" role="alert">
                   <AlertTriangle size={15} />
-                  <span>{session.failure?.message ?? 'Telemetry could not verify this flight.'}</span>
+                  <span>{session.failure?.message ?? t('active.telemetry.couldNotVerify')}</span>
                 </div>
               )}
 
@@ -755,11 +876,13 @@ export function ActiveFlightView({
                   <li className="is-current">
                     <span className="telemetry-dot" />
                     <span>
-                      <strong>Telemetry armed for {active.origin} → {active.destination}</strong>
+                      <strong>
+                        {t('active.telemetry.armed', { origin: active.origin, destination: active.destination })}
+                      </strong>
                       <small>
                         {session
-                          ? `Tracking session started ${hmmZ(session.armedAt)}. Waiting for MSFS to connect.`
-                          : 'Preparing this sector for automatic import.'}
+                          ? t('active.telemetry.sessionStarted', { time: hmmZ(session.armedAt) })
+                          : t('active.telemetry.preparing')}
                       </small>
                     </span>
                   </li>
@@ -767,8 +890,7 @@ export function ActiveFlightView({
               )}
 
               <p className="telemetry-note">
-                <Info size={13} /> MSFS telemetry is required to complete this flight. Manual landing reports are not
-                accepted. Start MSFS 2024 and load the flight on the ground at {active.origin}, or abort this sector.
+                <Info size={13} /> {t('active.telemetry.requiredNote', { origin: active.origin })}
               </p>
             </section>
           )}
@@ -779,13 +901,13 @@ export function ActiveFlightView({
       <Modal
         open={abortOpen}
         onClose={() => setAbortOpen(false)}
-        kicker="Active sector"
-        title="Abort this sector?"
+        kicker={t('active.modal.kicker')}
+        title={t('active.modal.title')}
         size="sm"
         footer={
           <>
             <button type="button" className="btn btn--outline" onClick={() => setAbortOpen(false)}>
-              Keep flying
+              {t('active.modal.keep')}
             </button>
             <button
               type="button"
@@ -795,16 +917,18 @@ export function ActiveFlightView({
                 onAbortFlight();
               }}
             >
-              Abort sector
+              {t('active.abortButton')}
             </button>
           </>
         }
       >
         <p className="muted">
-          Aborting {active.flightNo} ({active.origin} → {active.destination}) records no hours or logbook entry.{' '}
-          {active.freeFlight
-            ? 'The route stays on the Free flight board so you can start it again later.'
-            : 'No pay is recorded. The sector stays on the Flight Board so you can start it again later.'}
+          {t('active.modal.body', {
+            flightNo: active.flightNo,
+            origin: active.origin,
+            destination: active.destination,
+          })}{' '}
+          {active.freeFlight ? t('active.modal.freeTail') : t('active.modal.paidTail')}
         </p>
       </Modal>
     </>
@@ -839,8 +963,12 @@ function Debrief({
   return (
     <>
       <PageHeader
-        kicker={isFree ? `Free flight complete · ${formatDate(log.date, true)}` : `PIREP accepted · ${formatDate(log.date, true)}`}
-        title={isFree ? 'Free flight complete.' : 'Sector complete.'}
+        kicker={
+          isFree
+            ? t('active.debrief.kickerFree', { date: formatDate(log.date, true) })
+            : t('active.debrief.kickerPirep', { date: formatDate(log.date, true) })
+        }
+        title={isFree ? t('active.debrief.titleFree') : t('active.debrief.titlePirep')}
         subtitle={
           <>
             {log.flightNo} · {origin?.name ?? log.origin} ({log.origin}) → {destination?.name ?? log.destination} ({log.destination}) ·{' '}
@@ -850,10 +978,11 @@ function Debrief({
         actions={
           <>
             <button type="button" className="btn btn--outline" onClick={() => onFinishDebrief('logbook')}>
-              <BookOpen size={16} /> View logbook
+              <BookOpen size={16} /> {t('active.debrief.viewLogbook')}
             </button>
             <button type="button" className="btn btn--primary" onClick={() => onFinishDebrief(isFree ? 'freeflight' : 'flights')}>
-              {isFree ? 'Fly another free flight' : 'Fly another sector'} <ArrowRight size={16} />
+              {isFree ? t('active.debrief.flyAnotherFree') : t('active.debrief.flyAnotherSector')}{' '}
+              <ArrowRight size={16} />
             </button>
           </>
         }
@@ -863,19 +992,27 @@ function Debrief({
         <section className="promo-banner">
           <span className="promo-banner__icon"><Award size={26} /></span>
           <div className="promo-banner__copy">
-            <span className="eyebrow eyebrow--light"><span className="eyebrow__tick" /> Promotion</span>
+            <span className="eyebrow eyebrow--light"><span className="eyebrow__tick" /> {t('active.debrief.promotion')}</span>
             <h2>
-              {promotions.length === 1
-                ? `You have been promoted to ${promotions[0].name}.`
-                : `You have been promoted to ${promotions[promotions.length - 1].name}.`}
+              {t('active.debrief.promoted', {
+                rank: promotions[promotions.length - 1].name,
+              })}
             </h2>
             <p>
-              {promotions.map((promo) => `${promo.name} (x${promo.payMultiplier.toFixed(2)} pay)`).join(' · ')}. Your new
-              rank is active immediately and the promotion bonus is already in your balance.
+              {t('active.debrief.promoDetail', {
+                list: promotions
+                  .map((promo) =>
+                    t('active.debrief.promoRate', {
+                      name: promo.name,
+                      factor: promo.payMultiplier.toFixed(2),
+                    }),
+                  )
+                  .join(' · '),
+              })}
             </p>
           </div>
           <div className="promo-banner__bonus">
-            <span>Bonus credited</span>
+            <span>{t('active.debrief.bonusCredited')}</span>
             <strong>+{formatMoney(promotions.reduce((sum, promo) => sum + promo.promotionBonus, 0))}</strong>
           </div>
         </section>
@@ -884,7 +1021,9 @@ function Debrief({
       <section className={`debrief-grade card card--dark debrief-grade--${landingTone}`}>
         <div className="debrief-grade__pattern" aria-hidden="true" />
         <div className="debrief-grade__left">
-          <div className="eyebrow eyebrow--light"><span className="eyebrow__tick" /> Landing report · {log.aircraftCode}</div>
+          <div className="eyebrow eyebrow--light">
+            <span className="eyebrow__tick" /> {t('active.debrief.landingReport', { code: log.aircraftCode })}
+          </div>
           <div className="debrief-grade__headline">
             <GradeBadge grade={landing.grade} overall={landing.overall} size="lg" />
             <div>
@@ -893,28 +1032,51 @@ function Debrief({
             </div>
           </div>
           <div className="debrief-grade__tags">
-            {isFree && <span className="tag tag--dark-glass"><Plane size={11} /> Free flight</span>}
-            <span className="tag tag--dark-glass">{log.cargo ? <Package size={11} /> : <Users size={11} />} {log.cargo ? 'Cargo' : 'Passenger'}</span>
-            <span className="tag tag--dark-glass">{formatDuration(log.blockMinutes)} block</span>
+            {isFree && (
+              <span className="tag tag--dark-glass">
+                <Plane size={11} /> {t('active.debrief.tagFree')}
+              </span>
+            )}
+            <span className="tag tag--dark-glass">
+              {log.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
+              {log.cargo ? t('active.cargo') : t('active.passenger')}
+            </span>
+            <span className="tag tag--dark-glass">
+              {t('active.debrief.tagBlock', { duration: formatDuration(log.blockMinutes) })}
+            </span>
             <span className="tag tag--dark-glass">{formatNumberAuto(log.distanceNm)} nm</span>
             {log.telemetry?.verified && (
               <span className="tag tag--dark-glass">
-                <ShieldCheck size={11} /> MSFS telemetry verified{log.telemetry.runway ? ` · RWY ${log.telemetry.runway.ident}` : ''}
+                <ShieldCheck size={11} />{' '}
+                {log.telemetry.runway
+                  ? t('active.debrief.tagVerifiedRunway', { runway: log.telemetry.runway.ident })
+                  : t('active.debrief.tagVerified')}
               </span>
             )}
-            {log.simbriefUsed && <span className="tag tag--dark-glass"><CheckCircle size={11} /> SimBrief OFP used</span>}
+            {log.simbriefUsed && (
+              <span className="tag tag--dark-glass">
+                <CheckCircle size={11} /> {t('active.debrief.tagOfp')}
+              </span>
+            )}
             {realism && (
               <span className="tag tag--dark-glass">
-                <ShieldCheck size={11} /> Realism {realism.score}/100 · {realism.label}
+                <ShieldCheck size={11} />{' '}
+                {t('active.debrief.tagRealism', { score: realism.score, label: realism.label })}
               </span>
             )}
             {log.weatherSource && <span className="tag tag--dark-glass"><CloudSun size={11} /> {log.weatherSource}</span>}
           </div>
         </div>
         <div className="debrief-grade__ring">
-          <ProgressRing value={landing.overall} size={148} stroke={11} tone="brand" ariaLabel={`Landing score ${landing.overall} out of 100`}>
+          <ProgressRing
+            value={landing.overall}
+            size={148}
+            stroke={11}
+            tone="brand"
+            ariaLabel={t('active.debrief.landingScoreAria', { score: landing.overall })}
+          >
             <strong className="debrief-grade__score">{landing.overall}</strong>
-            <span className="debrief-grade__of">out of 100</span>
+            <span className="debrief-grade__of">{t('active.debrief.outOf100')}</span>
           </ProgressRing>
         </div>
       </section>
@@ -924,10 +1086,10 @@ function Debrief({
           <section className="card card--pad">
             <div className="section-head">
               <div>
-                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Score breakdown</div>
-                <h3 className="section-title" style={{ marginTop: 8 }}>How the landing scored</h3>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.debrief.scoreBreakdown')}</div>
+                <h3 className="section-title" style={{ marginTop: 8 }}>{t('active.debrief.howScored')}</h3>
               </div>
-              <span className="tag tag--outline">Weighted average</span>
+              <span className="tag tag--outline">{t('active.debrief.weightedAverage')}</span>
             </div>
             <div className="score-rows">
               {landing.subscores.map((subscore) => (
@@ -939,7 +1101,7 @@ function Debrief({
                     </div>
                     <div className="score-row__score">
                       <strong className="mono">{subscore.score}</strong>
-                      <small>weight {subscore.weight}%</small>
+                      <small>{t('active.debrief.weight', { weight: subscore.weight })}</small>
                     </div>
                   </div>
                   <div className="score-row__bar">
@@ -955,12 +1117,16 @@ function Debrief({
                 <div className="score-row score-row--penalty">
                   <div className="score-row__head">
                     <div>
-                      <strong>Bounce penalty</strong>
-                      <span className="mono">{log.metrics.bounces} bounce{log.metrics.bounces === 1 ? '' : 's'} after touchdown</span>
+                      <strong>{t('active.debrief.bouncePenalty')}</strong>
+                      <span className="mono">
+                        {log.metrics.bounces === 1
+                          ? t('active.debrief.bounceAfterOne', { count: log.metrics.bounces })
+                          : t('active.debrief.bounceAfterMany', { count: log.metrics.bounces })}
+                      </span>
                     </div>
                     <div className="score-row__score">
                       <strong className="mono">-{landing.bouncePenalty}</strong>
-                      <small>8 per bounce · max 30</small>
+                      <small>{t('active.debrief.bounceRule')}</small>
                     </div>
                   </div>
                 </div>
@@ -969,12 +1135,16 @@ function Debrief({
                 <div className="score-row score-row--penalty">
                   <div className="score-row__head">
                     <div>
-                      <strong>Wind penalty</strong>
+                      <strong>{t('active.debrief.windPenalty')}</strong>
                       <span className="mono">{landing.windSummary}</span>
                     </div>
                     <div className="score-row__score">
                       <strong className="mono">-{landing.windPenalty}</strong>
-                      <small>{runwayLabel ? `Runway ${runwayLabel}` : 'Runway wind'}</small>
+                      <small>
+                        {runwayLabel
+                          ? t('active.debrief.runwayRef', { runway: runwayLabel })
+                          : t('active.debrief.runwayWind')}
+                      </small>
                     </div>
                   </div>
                 </div>
@@ -983,12 +1153,12 @@ function Debrief({
                 <div className="score-row score-row--penalty">
                   <div className="score-row__head">
                     <div>
-                      <strong>Unstable approach penalty</strong>
+                      <strong>{t('active.debrief.stabilityPenalty')}</strong>
                       <span className="mono">{landing.stabilitySummary}</span>
                     </div>
                     <div className="score-row__score">
                       <strong className="mono">-{landing.stabilityPenalty}</strong>
-                      <small>Telemetry check</small>
+                      <small>{t('active.debrief.telemetryCheck')}</small>
                     </div>
                   </div>
                 </div>
@@ -997,12 +1167,19 @@ function Debrief({
                 <div className="score-row score-row--penalty">
                   <div className="score-row__head">
                     <div>
-                      <strong>Time acceleration penalty</strong>
-                      <span className="mono">Peak simulator rate {landing.timeAccelMaxRate ?? log.telemetry?.maxSimRate ?? 'above 1'}×</span>
+                      <strong>{t('active.debrief.timeAccelPenalty')}</strong>
+                      <span className="mono">
+                        {t('active.debrief.peakRate', {
+                          rate:
+                            landing.timeAccelMaxRate ??
+                            log.telemetry?.maxSimRate ??
+                            t('active.debrief.rateAboveOne'),
+                        })}
+                      </span>
                     </div>
                     <div className="score-row__score">
                       <strong className="mono">-{landing.timeAccelPenalty}</strong>
-                      <small>Still verified and rated</small>
+                      <small>{t('active.debrief.stillVerified')}</small>
                     </div>
                   </div>
                 </div>
@@ -1012,15 +1189,28 @@ function Debrief({
               <div className="debrief-conditions">
                 <CloudSun size={15} />
                 <span>
-                  {log.comfort ? `Cabin comfort ${log.comfort.score}/100 · ${log.comfort.label}. ` : ''}
-                  {windLabel ? `Arrival wind ${windLabel}${runwayLabel ? ` · Runway ${runwayLabel}` : ''}${landing.windSummary ? ` · ${landing.windSummary}` : ''}.` : ''}
+                  {log.comfort
+                    ? `${t('active.debrief.cabinComfort', {
+                        score: log.comfort.score,
+                        label: log.comfort.label,
+                      })} `
+                    : ''}
+                  {windLabel
+                    ? t('active.debrief.arrivalWindLine', {
+                        wind: windLabel,
+                        runway: runwayLabel
+                          ? ` · ${t('active.debrief.runwayRef', { runway: runwayLabel })}`
+                          : '',
+                        summary: landing.windSummary ? ` · ${landing.windSummary}` : '',
+                      })
+                    : ''}
                 </span>
               </div>
             )}
 
             {log.remarks && (
               <div className="debrief-remarks">
-                <span className="eyebrow eyebrow--plain">Pilot remarks</span>
+                <span className="eyebrow eyebrow--plain">{t('active.debrief.pilotRemarks')}</span>
                 <p>“{log.remarks}”</p>
               </div>
             )}
@@ -1036,17 +1226,14 @@ function Debrief({
             <section className="card card--pad debrief-realism">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Realism report</div>
-                  <h3 className="section-title" style={{ marginTop: 8 }}>How the sector was flown</h3>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.debrief.realismReport')}</div>
+                  <h3 className="section-title" style={{ marginTop: 8 }}>{t('active.debrief.howFlown')}</h3>
                 </div>
                 <span className={`tag ${realism.score >= 85 ? 'tag--good' : realism.score >= 65 ? 'tag--warn' : 'tag--bad'}`}>
                   {realism.score}/100 · {realism.label}
                 </span>
               </div>
-              <p className="debrief-realism__lead">
-                TurnAround checks lights, taxi speed and gear through every phase of the flight. Higher scores mean the
-                switches and speeds matched standard practice for longer.
-              </p>
+              <p className="debrief-realism__lead">{t('active.debrief.realismLead')}</p>
               {realism.checks.length > 0 ? (
                 <ul className="realism-report">
                   {realism.checks.map((check) => (
@@ -1063,14 +1250,17 @@ function Debrief({
                       </div>
                       <small>
                         {check.flaggedSeconds > 0
-                          ? `Flagged for ${check.flaggedSeconds}s of ${check.trackedSeconds}s checked`
-                          : `No warnings across ${check.trackedSeconds}s checked`}
+                          ? t('active.debrief.flagged', {
+                              flagged: check.flaggedSeconds,
+                              tracked: check.trackedSeconds,
+                            })
+                          : t('active.debrief.noWarnings', { tracked: check.trackedSeconds })}
                       </small>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="debrief-realism__empty">No realism checks were applicable on this sector.</p>
+                <p className="debrief-realism__empty">{t('active.debrief.realismEmpty')}</p>
               )}
             </section>
           )}
@@ -1081,75 +1271,83 @@ function Debrief({
             <section className="card card--pad debrief-pay">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Free flight</div>
-                  <h3 className="section-title" style={{ marginTop: 8 }}>Flight time added</h3>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.debrief.freeFlight')}</div>
+                  <h3 className="section-title" style={{ marginTop: 8 }}>{t('active.debrief.timeAdded')}</h3>
                 </div>
                 <span className="debrief-pay__icon"><Plane size={18} /></span>
               </div>
               <dl className="pay-rows">
                 <div>
-                  <dt>Pay <span className="pay-rows__rate">free flight</span></dt>
-                  <dd className="mono">None</dd>
+                  <dt>{t('active.debrief.pay')} <span className="pay-rows__rate">{t('active.debrief.rateFree')}</span></dt>
+                  <dd className="mono">{t('active.debrief.none')}</dd>
                 </div>
                 <div>
-                  <dt>XP <span className="pay-rows__rate">not counted</span></dt>
+                  <dt>{t('active.debrief.xp')} <span className="pay-rows__rate">{t('active.debrief.notCounted')}</span></dt>
                   <dd className="mono">+0</dd>
                 </div>
                 <div className="pay-rows__total">
-                  <dt>Hours added to total time</dt>
+                  <dt>{t('active.debrief.hoursAddedTotal')}</dt>
                   <dd className="mono">+{formatHours(hoursAdded, 1)}</dd>
                 </div>
                 <div>
-                  <dt>Hours flown / scheduled</dt>
+                  <dt>{t('active.debrief.hoursFlownScheduled')}</dt>
                   <dd className="mono">{formatHours(hoursFlown, 1)} / {formatHours(hoursAdded, 1)}</dd>
                 </div>
               </dl>
               <div className="debrief-meta">
-                <div><span>Total flight hours</span><strong className="mono">{formatHours(state.pilot.hours, 1)}</strong></div>
-                <div><span>Free-flight hours</span><strong className="mono">{formatHours(state.pilot.freeHours ?? 0, 1)}</strong></div>
-                <div><span>Rank</span><strong>{newRank.name} · unchanged</strong></div>
-                {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
-                {log.flightTimes && <div><span>Airborne</span><strong className="mono">{formatDuration(Math.round((log.flightTimes.airborneMinutes ?? 0)))}</strong></div>}
-                {log.flightTimes && <div><span>Gate to gate</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.blockMinutes))}</strong></div>}
-                {log.tailNumber && <div><span>Aircraft</span><strong className="mono">{log.tailNumber}</strong></div>}
+                <div><span>{t('active.debrief.totalFlightHours')}</span><strong className="mono">{formatHours(state.pilot.hours, 1)}</strong></div>
+                <div><span>{t('active.debrief.freeHours')}</span><strong className="mono">{formatHours(state.pilot.freeHours ?? 0, 1)}</strong></div>
+                <div><span>{t('active.debrief.rank')}</span><strong>{newRank.name} {t('active.debrief.unchanged')}</strong></div>
+                {log.comfort && <div><span>{t('active.debrief.cabinComfortLabel')}</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
+                {log.flightTimes && <div><span>{t('active.debrief.airborne')}</span><strong className="mono">{formatDuration(Math.round((log.flightTimes.airborneMinutes ?? 0)))}</strong></div>}
+                {log.flightTimes && <div><span>{t('active.debrief.gateToGate')}</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.blockMinutes))}</strong></div>}
+                {log.tailNumber && <div><span>{t('active.debrief.aircraft')}</span><strong className="mono">{log.tailNumber}</strong></div>}
               </div>
               {log.telemetry?.verified && (
                 <div className="callout callout--good" style={{ marginTop: 16 }}>
                   <ShieldCheck size={15} />
                   <span>
                     {log.telemetry.joinedInFlight
-                      ? `Verified from MSFS telemetry: tracking joined in flight, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${formatNumberAuto(log.telemetry.pathNm)} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`
-                      : `Verified from MSFS telemetry: takeoff at ${log.telemetry.origin}, runway ${log.telemetry.runway.ident} landing at ${log.telemetry.destination}, ${formatNumberAuto(log.telemetry.pathNm)} nm tracked in ${Math.max(1, Math.round(log.telemetry.flightMinutes))} min.`}
+                      ? t('active.debrief.verifiedJoined', {
+                          runway: log.telemetry.runway.ident,
+                          destination: log.telemetry.destination,
+                          nm: formatNumberAuto(log.telemetry.pathNm),
+                          minutes: Math.max(1, Math.round(log.telemetry.flightMinutes)),
+                        })
+                      : t('active.debrief.verifiedTakeoff', {
+                          origin: log.telemetry.origin,
+                          runway: log.telemetry.runway.ident,
+                          destination: log.telemetry.destination,
+                          nm: formatNumberAuto(log.telemetry.pathNm),
+                          minutes: Math.max(1, Math.round(log.telemetry.flightMinutes)),
+                        })}
                   </span>
                 </div>
               )}
               <div className="callout callout--warn" style={{ marginTop: 16 }}>
                 <Info size={15} />
-                <span>
-                  Free flight: this sector counts toward your total flight time and logbook only. It does not add pay, XP,
-                  landing average, airline seniority, rank progress or offers from other airlines.
-                </span>
+                <span>{t('active.debrief.freeWarning')}</span>
               </div>
             </section>
           ) : (
           <section className="card card--pad debrief-pay">
             <div className="section-head">
               <div>
-                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Pay statement</div>
-                <h3 className="section-title" style={{ marginTop: 8 }}>What you earned</h3>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('active.debrief.payStatement')}</div>
+                <h3 className="section-title" style={{ marginTop: 8 }}>{t('active.debrief.whatEarned')}</h3>
               </div>
               <span className="debrief-pay__icon"><Wallet size={18} /></span>
             </div>
             <dl className="pay-rows">
               <div>
-                <dt>Base sector pay</dt>
+                <dt>{t('active.debrief.baseSectorPay')}</dt>
                 <dd className="mono">{formatMoney(pay.basePay)}</dd>
               </div>
               <div>
                 <dt>
-                  Landing bonus{' '}
+                  {t('active.debrief.landingBonus')}{' '}
                   <span className="pay-rows__rate">
-                    {bonusPct > 0 ? `${bonusPct}%` : 'no bonus below 70'}
+                    {bonusPct > 0 ? `${bonusPct}%` : t('active.debrief.noBonusBelow70')}
                   </span>
                 </dt>
                 <dd className={`mono ${pay.landingBonus > 0 ? 'text-good' : ''}`}>{formatSignedMoney(pay.landingBonus)}</dd>
@@ -1157,30 +1355,45 @@ function Debrief({
               {pay.reviewFee > 0 && (
                 <div className="pay-rows__fee">
                   <dt>
-                    Landing review fee <span className="pay-rows__rate">grade below 60</span>
+                    {t('active.debrief.reviewFee')}{' '}
+                    <span className="pay-rows__rate">{t('active.debrief.gradeBelow60')}</span>
                   </dt>
                   <dd className="mono text-bad">-{formatMoney(pay.reviewFee)}</dd>
                 </div>
               )}
               {(log.perDiem ?? 0) > 0 && (
                 <div>
-                  <dt>Trip per diem <span className="pay-rows__rate">{formatDuration(log.blockMinutes)}</span></dt>
+                  <dt>
+                    {t('active.debrief.perDiem')}{' '}
+                    <span className="pay-rows__rate">{formatDuration(log.blockMinutes)}</span>
+                  </dt>
                   <dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd>
                 </div>
               )}
               {(log.payloadBonus ?? 0) > 0 && (
                 <div>
-                  <dt>Payload bonus <span className="pay-rows__rate">{Math.round((log.payloadFactor ?? 0) * 100)}% load</span></dt>
+                  <dt>
+                    {t('active.debrief.payloadBonus')}{' '}
+                    <span className="pay-rows__rate">
+                      {t('active.debrief.loadPct', {
+                        percent: Math.round((log.payloadFactor ?? 0) * 100),
+                      })}
+                    </span>
+                  </dt>
                   <dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd>
                 </div>
               )}
               <div className="pay-rows__total">
-                <dt>Total credited</dt>
+                <dt>{t('active.debrief.totalCredited')}</dt>
                 <dd className="mono">{formatMoney(totalCredited)}</dd>
               </div>
               {promotions.length > 0 && (
                 <div className="pay-rows__promo">
-                  <dt>Promotion bonus{promotions.length > 1 ? 'es' : ''}</dt>
+                  <dt>
+                    {promotions.length > 1
+                      ? t('active.debrief.promotionBonusPlural')
+                      : t('active.debrief.promotionBonus')}
+                  </dt>
                   <dd className="mono text-good">
                     +{formatMoney(promotions.reduce((sum, promo) => sum + promo.promotionBonus, 0))}
                   </dd>
@@ -1188,22 +1401,24 @@ function Debrief({
               )}
             </dl>
             <div className="debrief-meta">
-              <div><span>Balance after sector</span><strong className="mono">{formatMoney(state.pilot.balance)}</strong></div>
-              <div><span>Rank</span><strong>{newRank.name}</strong></div>
-              <div><span>XP earned</span><strong className="mono">+{formatNumberAuto(log.xpEarned)}</strong></div>
-              <div><span>Hours added</span><strong className="mono">+{formatHours(hoursAdded, 1)}</strong></div>
-              <div><span>Hours flown / scheduled</span><strong className="mono">{formatHours(hoursFlown, 1)} / {formatHours(hoursAdded, 1)}</strong></div>
-              {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
-              {log.flightTimes && <div><span>Airborne</span><strong className="mono">{formatDuration(Math.round((log.flightTimes.airborneMinutes ?? 0)))}</strong></div>}
-              {log.flightTimes && <div><span>Gate to gate</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.blockMinutes))}</strong></div>}
-              {log.tailNumber && <div><span>Aircraft</span><strong className="mono">{log.tailNumber}</strong></div>}
+              <div><span>{t('active.debrief.balanceAfter')}</span><strong className="mono">{formatMoney(state.pilot.balance)}</strong></div>
+              <div><span>{t('active.debrief.rank')}</span><strong>{newRank.name}</strong></div>
+              <div><span>{t('active.debrief.xpEarned')}</span><strong className="mono">+{formatNumberAuto(log.xpEarned)}</strong></div>
+              <div><span>{t('active.debrief.hoursAdded')}</span><strong className="mono">+{formatHours(hoursAdded, 1)}</strong></div>
+              <div><span>{t('active.debrief.hoursFlownScheduled')}</span><strong className="mono">{formatHours(hoursFlown, 1)} / {formatHours(hoursAdded, 1)}</strong></div>
+              {log.comfort && <div><span>{t('active.debrief.cabinComfortLabel')}</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong></div>}
+              {log.flightTimes && <div><span>{t('active.debrief.airborne')}</span><strong className="mono">{formatDuration(Math.round((log.flightTimes.airborneMinutes ?? 0)))}</strong></div>}
+              {log.flightTimes && <div><span>{t('active.debrief.gateToGate')}</span><strong className="mono">{formatDuration(Math.round(log.flightTimes.blockMinutes))}</strong></div>}
+              {log.tailNumber && <div><span>{t('active.debrief.aircraft')}</span><strong className="mono">{log.tailNumber}</strong></div>}
             </div>
             {log.diversion && (
               <div className="callout callout--warn" style={{ marginTop: 16 }}>
                 <MapPin size={15} />
                 <span>
-                  Diversion to {log.diversion.alternateIata} from {log.diversion.originalDestination}. Diversion pay is 80% of
-                  sector pay and the landing is recorded as unverified.
+                  {t('active.debrief.diversionNote', {
+                    alternate: log.diversion.alternateIata,
+                    original: log.diversion.originalDestination,
+                  })}
                 </span>
               </div>
             )}
@@ -1219,21 +1434,29 @@ function Debrief({
             )}
             <div className="callout callout--good" style={{ marginTop: 16 }}>
               <CheckCircle size={15} />
-              <span>Saved to your logbook and ledger. Landing average is now {state.pilot.landingCount > 0 ? (state.pilot.landingSum / state.pilot.landingCount).toFixed(1) : '—'} across {state.pilot.landingCount} logged landings.</span>
+              <span>
+                {t('active.debrief.savedLogbook', {
+                  average:
+                    state.pilot.landingCount > 0
+                      ? formatNumberAuto(state.pilot.landingSum / state.pilot.landingCount)
+                      : '—',
+                  count: state.pilot.landingCount,
+                })}
+              </span>
             </div>
           </section>
           )}
 
           <div className="debrief-actions">
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={() => onFinishDebrief(isFree ? 'freeflight' : 'flights')}>
-              <PlaneTakeoff size={17} /> {isFree ? 'Fly another free flight' : 'Fly another sector'}
+              <PlaneTakeoff size={17} /> {isFree ? t('active.debrief.flyAnotherFree') : t('active.debrief.flyAnotherSector')}
             </button>
             <div className="debrief-actions__row">
               <button type="button" className="btn btn--outline" onClick={() => onFinishDebrief('logbook')}>
-                <BookOpen size={15} /> View logbook
+                <BookOpen size={15} /> {t('active.debrief.viewLogbook')}
               </button>
               <button type="button" className="btn btn--outline" onClick={() => onFinishDebrief('overview')}>
-                <Sparkles size={15} /> Overview
+                <Sparkles size={15} /> {t('active.debrief.overview')}
               </button>
             </div>
           </div>
@@ -1241,7 +1464,7 @@ function Debrief({
       </div>
 
       <div className="debrief-footnote">
-        <Info size={14} /> Keep this result for your records or open the Logbook to review the full breakdown at any time.
+        <Info size={14} /> {t('active.debrief.footnote')}
       </div>
     </>
   );

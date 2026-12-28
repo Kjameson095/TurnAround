@@ -2,7 +2,7 @@
 // It receives simulated-aircraft samples from server/telemetry.mjs (or tests) and
 // turns a tracked sector into landing metrics plus a verification record.
 import { randomBytes, randomUUID } from 'node:crypto';
-import { matchAircraftTitle, ratingNameForId } from './aircraft-match.mjs';
+import { aircraftModelLabel, matchAircraftTitle, ratingNameForId } from './aircraft-match.mjs';
 import {
   accumulateRealism,
   finaliseRealism,
@@ -376,6 +376,7 @@ export class FlightTracker {
       windDirection: finiteNumber(input.windDirection),
       windSpeedKt: finiteNumber(input.windSpeedKt),
       aircraftTitle: typeof input.aircraftTitle === 'string' ? input.aircraftTitle : null,
+      aircraftAtcModel: typeof input.aircraftAtcModel === 'string' ? input.aircraftAtcModel : null,
     };
     const vx = finiteNumber(input.velocityXFps);
     const vz = finiteNumber(input.velocityZFps);
@@ -543,7 +544,9 @@ export class FlightTracker {
   _checkAircraftTitle(session, sample, stage) {
     const expectedName = ratingNameForId(session.expectedRatingId);
     const title = typeof sample.aircraftTitle === 'string' ? sample.aircraftTitle.trim().slice(0, 160) : '';
-    if (!title) {
+    const atcModel = typeof sample.aircraftAtcModel === 'string' ? sample.aircraftAtcModel.trim().slice(0, 160) : '';
+    const reported = title || atcModel;
+    if (!reported) {
       this._fail(
         session,
         `MSFS did not report an aircraft title ${stage}, so the aircraft cannot be verified. This sector needs the ${expectedName}. The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
@@ -551,25 +554,30 @@ export class FlightTracker {
       );
       return null;
     }
-    const matched = matchAircraftTitle(title);
+    // MSFS 2024 can hide the title of an encrypted add-on behind a short code.
+    // Fall back to the ATC model (for example "ATCCOM.AC_MODEL A319.0.text").
+    const titleMatch = matchAircraftTitle(title);
+    const matched = titleMatch || (atcModel ? matchAircraftTitle(atcModel) : null);
     if (!matched) {
+      const modelNote = title && atcModel ? ` (ATC model "${atcModel}")` : '';
       this._fail(
         session,
-        `MSFS reports "${title}" ${stage}, which is not a recognized aircraft for TurnAround. This sector needs the ${expectedName}. The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
+        `MSFS reports "${reported}"${modelNote} ${stage}, which is not a recognized aircraft for TurnAround. This sector needs the ${expectedName}. The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
         sample.t,
       );
       return null;
     }
+    const identity = titleMatch ? title : aircraftModelLabel(atcModel);
     if (matched.ratingId !== session.expectedRatingId) {
       const switched = stage === 'at takeoff' ? '' : ' The aircraft may have changed during the flight.';
       this._fail(
         session,
-        `MSFS reports ${matched.ratingName} ("${title}") ${stage}, but this sector needs the ${expectedName}.${switched} The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
+        `MSFS reports ${matched.ratingName} ("${identity}") ${stage}, but this sector needs the ${expectedName}.${switched} The verified PIREP is blocked. Restart tracking in a matching aircraft.`,
         sample.t,
       );
       return null;
     }
-    return { title, matched };
+    return { title: identity, matched };
   }
 
   _currentLatchFpm(sample) {

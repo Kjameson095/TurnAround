@@ -16,6 +16,8 @@ import { REGIONAL_PATHWAY_BONUS, formatDate, formatMoney, formatSignedMoney, pat
 import { claimMonthlySalary, getRank, nextSalaryAvailableAt } from '../lib/career';
 import { monthlySalaryFor } from '../lib/aviation';
 import { PageHeader } from '../components/ui';
+import { formatNumberAuto } from '../lib/locale';
+import { t } from '../lib/i18n';
 
 interface FinancesViewProps {
   career: CareerState;
@@ -24,16 +26,16 @@ interface FinancesViewProps {
 
 type LedgerFilter = 'all' | 'in' | 'out';
 
-const LEDGER_META: Record<LedgerType, { label: string; tone: 'neutral' | 'good' | 'warn' | 'brand' | 'bad' }> = {
-  opening: { label: 'Opening', tone: 'neutral' },
-  flight: { label: 'Sector pay', tone: 'good' },
-  training: { label: 'Training', tone: 'neutral' },
-  signing: { label: 'Signing bonus', tone: 'brand' },
-  promotion: { label: 'Promotion', tone: 'brand' },
-  fee: { label: 'Review fee', tone: 'bad' },
-  salary: { label: 'Salary', tone: 'good' },
-  recurrent: { label: 'Recurrent check', tone: 'neutral' },
-  other: { label: 'Other', tone: 'neutral' },
+const LEDGER_META: Record<LedgerType, { labelKey: string; tone: 'neutral' | 'good' | 'warn' | 'brand' | 'bad' }> = {
+  opening: { labelKey: 'fin.ledger.opening', tone: 'neutral' },
+  flight: { labelKey: 'fin.ledger.flight', tone: 'good' },
+  training: { labelKey: 'fin.ledger.training', tone: 'neutral' },
+  signing: { labelKey: 'fin.ledger.signing', tone: 'brand' },
+  promotion: { labelKey: 'fin.ledger.promotion', tone: 'brand' },
+  fee: { labelKey: 'fin.ledger.fee', tone: 'bad' },
+  salary: { labelKey: 'fin.ledger.salary', tone: 'good' },
+  recurrent: { labelKey: 'fin.ledger.recurrent', tone: 'neutral' },
+  other: { labelKey: 'fin.ledger.other', tone: 'neutral' },
 };
 
 interface BalanceRow {
@@ -63,7 +65,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
       setSalaryError(null);
       onCareerChange(claimMonthlySalary(career));
     } catch (error) {
-      setSalaryError(error instanceof Error ? error.message : 'Could not claim salary.');
+      setSalaryError(error instanceof Error ? error.message : t('fin.error.claimSalary'));
     }
   }
 
@@ -114,50 +116,50 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
   const expenseMax = Math.max(totals.training, totals.recurrent, totals.fees, 1);
 
   const incomeRows = [
-    { label: 'Opening funds & advances', value: totals.opening, tone: 'neutral' as const },
-    { label: 'Sector pay, per diem & bonuses', value: totals.flightPay, tone: 'good' as const },
-    { label: 'Monthly salary', value: totals.salary, tone: 'good' as const },
-    { label: 'Signing bonuses', value: totals.signing, tone: 'brand' as const },
-    { label: 'Promotion bonuses', value: totals.promotion, tone: 'gold' as const },
+    { label: t('fin.income.opening'), value: totals.opening, tone: 'neutral' as const },
+    { label: t('fin.income.sectorPay'), value: totals.flightPay, tone: 'good' as const },
+    { label: t('fin.income.salary'), value: totals.salary, tone: 'good' as const },
+    { label: t('fin.income.signing'), value: totals.signing, tone: 'brand' as const },
+    { label: t('fin.income.promotion'), value: totals.promotion, tone: 'gold' as const },
   ];
   const expenseRows = [
-    { label: 'Type ratings & training', value: totals.training, tone: 'neutral' as const },
-    { label: 'Recurrent line checks', value: totals.recurrent, tone: 'neutral' as const },
-    { label: 'Landing review fees', value: totals.fees, tone: 'bad' as const },
+    { label: t('fin.expense.training'), value: totals.training, tone: 'neutral' as const },
+    { label: t('fin.expense.recurrent'), value: totals.recurrent, tone: 'neutral' as const },
+    { label: t('fin.expense.fees'), value: totals.fees, tone: 'bad' as const },
   ];
 
   return (
     <>
-      <PageHeader
-        kicker="Finances · Ledger"
-        title="Pilot economy"
-        subtitle="Sector pay, landing bonuses, signing and promotion bonuses, training costs and review fees. Every movement is recorded in your ledger."
-      />
+      <PageHeader kicker={t('fin.kicker')} title={t('fin.title')} subtitle={t('fin.subtitle')} />
 
       <div className="fin-top">
         <section className="card card--dark fin-balance">
           <div className="fin-balance__pattern" aria-hidden="true" />
           <div className="fin-balance__head">
-            <div className="eyebrow eyebrow--light"><span className="eyebrow__tick" /> Available balance</div>
-            <span className="tag tag--dark-glass"><Landmark size={11} /> Local simulation</span>
+            <div className="eyebrow eyebrow--light"><span className="eyebrow__tick" /> {t('fin.balance.available')}</div>
+            <span className="tag tag--dark-glass"><Landmark size={11} /> {t('fin.balance.local')}</span>
           </div>
           <strong className="fin-balance__value">{formatMoney(pilot.balance)}</strong>
           <p className="fin-balance__sub">
-            {rank.name}{airline ? ` · ${airline.name}` : ' · Free agent'} · x{rank.payMultiplier.toFixed(2)} rank multiplier
-            {airline ? ` · x${airline.payMultiplier.toFixed(2)} airline multiplier` : ''}
-            {pathwayMultiplier > 1 ? ` · x${pathwayMultiplier.toFixed(2)} regional pathway bonus` : ''}
+            {rank.name}
+            {airline ? ` · ${airline.name}` : ` · ${t('nav.freeAgent')}`} ·{' '}
+            {t('fin.balance.rankMultiplier', { value: rank.payMultiplier.toFixed(2) })}
+            {airline ? ` · ${t('fin.balance.airlineMultiplier', { value: airline.payMultiplier.toFixed(2) })}` : ''}
+            {pathwayMultiplier > 1
+              ? ` · ${t('fin.balance.pathwayBonus', { value: pathwayMultiplier.toFixed(2) })}`
+              : ''}
           </p>
           <div className="fin-balance__foot">
             <div>
-              <span>Total in</span>
+              <span>{t('fin.balance.totalIn')}</span>
               <strong className="mono">+{formatMoney(totals.income)}</strong>
             </div>
             <div>
-              <span>Total out</span>
+              <span>{t('fin.balance.totalOut')}</span>
               <strong className="mono">-{formatMoney(totals.spent)}</strong>
             </div>
             <div>
-              <span>Net career earnings</span>
+              <span>{t('fin.balance.net')}</span>
               <strong className="mono">{formatSignedMoney(totals.income - totals.opening - totals.spent)}</strong>
             </div>
           </div>
@@ -166,38 +168,51 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
         <div className="fin-stats">
           <div className="card fin-stat">
             <span className="fin-stat__icon"><PlaneTakeoff size={17} /></span>
-            <span className="fin-stat__label">Sector pay earned</span>
+            <span className="fin-stat__label">{t('fin.stat.sectorPay')}</span>
             <strong>{formatMoney(totals.flightPay)}</strong>
-            <small>Base pay plus landing bonuses</small>
+            <small>{t('fin.stat.sectorPaySub')}</small>
           </div>
           <div className="card fin-stat">
             <span className="fin-stat__icon"><Award size={17} /></span>
-            <span className="fin-stat__label">Signing &amp; promotion bonuses</span>
+            <span className="fin-stat__label">{t('fin.stat.bonuses')}</span>
             <strong>{formatMoney(totals.signing + totals.promotion)}</strong>
-            <small>{formatMoney(totals.signing)} signing · {formatMoney(totals.promotion)} promotion</small>
+            <small>
+              {t('fin.stat.bonusesSub', {
+                signing: formatMoney(totals.signing),
+                promotion: formatMoney(totals.promotion),
+              })}
+            </small>
           </div>
           <div className="card fin-stat">
             <span className="fin-stat__icon"><GraduationCap size={17} /></span>
-            <span className="fin-stat__label">Training invested</span>
+            <span className="fin-stat__label">{t('fin.stat.training')}</span>
             <strong>{formatMoney(totals.training)}</strong>
-            <small>{pilot.ratingIds.length} type rating{pilot.ratingIds.length === 1 ? '' : 's'} on your licence</small>
+            <small>
+              {pilot.ratingIds.length === 1
+                ? t('fin.stat.ratingsOne')
+                : t('fin.stat.ratingsMany', { count: formatNumberAuto(pilot.ratingIds.length) })}
+            </small>
           </div>
           <div className="card fin-stat">
             <span className="fin-stat__icon"><Receipt size={17} /></span>
-            <span className="fin-stat__label">Landing review fees</span>
+            <span className="fin-stat__label">{t('fin.stat.fees')}</span>
             <strong>{formatMoney(totals.fees)}</strong>
-            <small>{totals.fees === 0 ? 'No unsatisfactory arrivals' : `${formatMoney(2000)} per grade below 60`}</small>
+            <small>
+              {totals.fees === 0 ? t('fin.stat.noFees') : t('fin.stat.feePerGrade', { fee: formatMoney(2000) })}
+            </small>
           </div>
           <div className="card fin-stat">
             <span className="fin-stat__icon"><Landmark size={17} /></span>
-            <span className="fin-stat__label">Monthly salary</span>
+            <span className="fin-stat__label">{t('fin.stat.salary')}</span>
             <strong>{airline ? formatMoney(salaryAmount) : '—'}</strong>
             {airline ? (
               <button type="button" className="btn btn--sm btn--primary" disabled={!canClaimSalary} onClick={handleClaimSalary}>
-                {canClaimSalary ? `Collect ${formatMoney(salaryAmount)}` : `Next on ${nextSalaryAt?.slice(0, 10)}`}
+                {canClaimSalary
+                  ? t('fin.salary.collect', { amount: formatMoney(salaryAmount) })
+                  : t('fin.salary.nextOn', { date: nextSalaryAt?.slice(0, 10) ?? '' })}
               </button>
             ) : (
-              <small>Sign an airline contract to earn a monthly salary</small>
+              <small>{t('fin.salary.noEmployer')}</small>
             )}
             {salaryError && <small className="text-bad">{salaryError}</small>}
           </div>
@@ -208,13 +223,13 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
         <section className="card card--pad fin-breakdown">
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Cash flow</div>
-              <h2 className="section-title" style={{ marginTop: 8 }}>Where the money moves</h2>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('fin.cash.eyebrow')}</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>{t('fin.cash.title')}</h2>
             </div>
           </div>
           <div className="fin-cols">
             <div>
-              <h3 className="fin-col-title"><TrendingUp size={15} /> Income <span className="mono">{formatMoney(totals.income)}</span></h3>
+              <h3 className="fin-col-title"><TrendingUp size={15} /> {t('fin.cash.income')} <span className="mono">{formatMoney(totals.income)}</span></h3>
               <div className="flow-list">
                 {incomeRows.map((row) => (
                   <div className="flow-row" key={row.label}>
@@ -230,7 +245,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
               </div>
             </div>
             <div>
-              <h3 className="fin-col-title fin-col-title--out"><Receipt size={15} /> Expenses <span className="mono">{formatMoney(totals.spent)}</span></h3>
+              <h3 className="fin-col-title fin-col-title--out"><Receipt size={15} /> {t('fin.cash.expenses')} <span className="mono">{formatMoney(totals.spent)}</span></h3>
               <div className="flow-list">
                 {expenseRows.map((row) => (
                   <div className="flow-row" key={row.label}>
@@ -246,10 +261,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
               </div>
               <div className="fin-expense-note">
                 <Info size={14} />
-                <span>
-                  Type ratings are paid once from your balance. A landing grade below 60 costs a {formatMoney(2000)} review fee,
-                  which is deducted from the same sector’s pay.
-                </span>
+                <span>{t('fin.cash.note', { fee: formatMoney(2000) })}</span>
               </div>
             </div>
           </div>
@@ -258,84 +270,83 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
         <section className="card card--pad fin-rules">
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Pay model</div>
-              <h2 className="section-title" style={{ marginTop: 8 }}>How pay is worked out</h2>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('fin.pay.eyebrow')}</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>{t('fin.pay.title')}</h2>
             </div>
           </div>
           <div className="pay-formula">
-            <span>Base pay</span>
+            <span>{t('fin.pay.basePay')}</span>
             <code>({pilot.focus === 'cargo' ? '900 + nm × 5.2' : '700 + nm × 4.8'} × aircraft factor) × airline × rank</code>
           </div>
           <ul className="rule-list">
             <li>
               <span className="rule-list__icon"><PlaneTakeoff size={15} /></span>
               <div>
-                <strong>Sector pay</strong>
-                <p>
-                  Passenger flights start at $700 and $4.8 per nautical mile; cargo flights start at $900 and $5.2 per nautical
-                  mile. The aircraft pay factor, then airline and rank multipliers, scale the total.
-                </p>
+                <strong>{t('fin.rule.sectorPay')}</strong>
+                <p>{t('fin.rule.sectorPayText')}</p>
               </div>
             </li>
             <li>
               <span className="rule-list__icon"><Award size={15} /></span>
               <div>
-                <strong>Landing bonus</strong>
-                <p>15% of base pay for a landing score of 90+, 8% for 80+, and 3% for 70+. Below 70 earns no bonus.</p>
+                <strong>{t('fin.rule.landingBonus')}</strong>
+                <p>{t('fin.rule.landingBonusText')}</p>
               </div>
             </li>
             <li>
               <span className="rule-list__icon"><Receipt size={15} /></span>
               <div>
-                <strong>Review fee</strong>
-                <p>Any landing graded below 60 triggers a $2,000 landing review fee, taken from the same sector’s pay.</p>
+                <strong>{t('fin.rule.reviewFee')}</strong>
+                <p>{t('fin.rule.reviewFeeText')}</p>
               </div>
             </li>
             <li>
               <span className="rule-list__icon"><Wallet size={15} /></span>
               <div>
-                <strong>Per diem, payload &amp; salary</strong>
-                <p>Trip per diem pays $65/h at regionals, $85/h at low-cost carriers and $110/h at majors (cargo adds 10%). Carrying a fuller SimBrief load adds up to 8% of base pay. Claim a monthly salary once every 30 days while employed. Pilots who started at a regional keep a +{Math.round(REGIONAL_PATHWAY_BONUS * 100)}% pathway bonus on sector pay and salary.</p>
+                <strong>{t('fin.rule.perDiem')}</strong>
+                <p>{t('fin.rule.perDiemText', { percent: Math.round(REGIONAL_PATHWAY_BONUS * 100) })}</p>
               </div>
             </li>
             <li>
               <span className="rule-list__icon"><TrendingUp size={15} /></span>
               <div>
-                <strong>Rank &amp; promotion</strong>
+                <strong>{t('fin.rule.rank')}</strong>
                 <p>
-                  Each rank raises your pay multiplier, from x0.80 at Cadet to x2.00 at Fleet Commander. Promotions also pay a
-                  one-off bonus, from {formatMoney(RANKS[1].promotionBonus)} to {formatMoney(RANKS[RANKS.length - 1].promotionBonus)}.
+                  {t('fin.rule.rankText', {
+                    low: formatMoney(RANKS[1].promotionBonus),
+                    high: formatMoney(RANKS[RANKS.length - 1].promotionBonus),
+                  })}
                 </p>
               </div>
             </li>
           </ul>
           <div className="fin-multipliers">
             <div>
-              <span>Your rank multiplier</span>
+              <span>{t('fin.mult.rank')}</span>
               <strong>x{rank.payMultiplier.toFixed(2)}</strong>
               <small>{rank.name}</small>
             </div>
             <div>
-              <span>Your airline multiplier</span>
+              <span>{t('fin.mult.airline')}</span>
               <strong>{airline ? `x${airline.payMultiplier.toFixed(2)}` : '—'}</strong>
-              <small>{airline?.name ?? 'No employer yet'}</small>
+              <small>{airline?.name ?? t('ov.rank.noEmployer')}</small>
             </div>
             {pathwayMultiplier > 1 && (
               <div>
-                <span>Regional pathway bonus</span>
+                <span>{t('fin.mult.pathway')}</span>
                 <strong>x{pathwayMultiplier.toFixed(2)}</strong>
-                <small>+{Math.round(REGIONAL_PATHWAY_BONUS * 100)}% sector pay and salary</small>
+                <small>{t('fin.mult.pathwayText', { percent: Math.round(REGIONAL_PATHWAY_BONUS * 100) })}</small>
               </div>
             )}
           </div>
           {averageSector ? (
             <div className="fin-averages">
-              <div><span>Avg base pay</span><strong className="mono">{formatMoney(averageSector.base)}</strong></div>
-              <div><span>Avg landing bonus</span><strong className="mono">{formatMoney(averageSector.bonus)}</strong></div>
-              <div><span>Avg total / sector</span><strong className="mono">{formatMoney(averageSector.total)}</strong></div>
+              <div><span>{t('fin.avg.base')}</span><strong className="mono">{formatMoney(averageSector.base)}</strong></div>
+              <div><span>{t('fin.avg.bonus')}</span><strong className="mono">{formatMoney(averageSector.bonus)}</strong></div>
+              <div><span>{t('fin.avg.total')}</span><strong className="mono">{formatMoney(averageSector.total)}</strong></div>
             </div>
           ) : (
-            <p className="fin-noavg">File your first sector to see your average pay here.</p>
+            <p className="fin-noavg">{t('fin.avg.empty')}</p>
           )}
         </section>
       </div>
@@ -343,16 +354,16 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
       <section className="card fin-ledger">
         <div className="logbook-toolbar">
           <div className="logbook-toolbar__title">
-            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Transaction ledger</div>
-            <h2 className="section-title" style={{ marginTop: 8 }}>Every movement</h2>
+            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('fin.ledger.eyebrow')}</div>
+            <h2 className="section-title" style={{ marginTop: 8 }}>{t('fin.ledger.title')}</h2>
           </div>
           <div className="logbook-toolbar__controls">
-            <div className="seg seg--sm" role="group" aria-label="Filter ledger">
+            <div className="seg seg--sm" role="group" aria-label={t('fin.ledger.filterLabel')}>
               {(
                 [
-                  ['all', 'All entries'],
-                  ['in', 'Income'],
-                  ['out', 'Expenses'],
+                  ['all', t('fin.filter.all')],
+                  ['in', t('fin.filter.in')],
+                  ['out', t('fin.filter.out')],
                 ] as [LedgerFilter, string][]
               ).map(([value, label]) => (
                 <button
@@ -375,8 +386,10 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
         {filteredRows.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state__icon"><Wallet size={22} /></span>
-            <h3>No entries</h3>
-            <p>There are no {filter === 'in' ? 'income' : 'expense'} entries in your ledger yet.</p>
+            <h3>{t('fin.empty.title')}</h3>
+            <p>
+              {t('fin.empty.text', { kind: t(filter === 'in' ? 'fin.empty.income' : 'fin.empty.expense') })}
+            </p>
           </div>
         ) : (
           <>
@@ -384,11 +397,11 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
               <table className="ledger-table">
                 <thead>
                   <tr>
-                    <th>Date (UTC)</th>
-                    <th>Type</th>
-                    <th>Description</th>
-                    <th className="is-right">Amount</th>
-                    <th className="is-right">Balance</th>
+                    <th>{t('fin.table.date')}</th>
+                    <th>{t('fin.table.type')}</th>
+                    <th>{t('fin.table.description')}</th>
+                    <th className="is-right">{t('fin.table.amount')}</th>
+                    <th className="is-right">{t('fin.table.balance')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -396,13 +409,13 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
                     const meta = LEDGER_META[entry.type] ?? LEDGER_META.other;
                     return (
                       <tr key={entry.id}>
-                        <td data-label="Date" className="mono ledger-table__date">{formatDate(entry.timestamp, true)}</td>
-                        <td data-label="Type"><span className={`tag tag--${meta.tone}`}>{meta.label}</span></td>
-                        <td data-label="Description" className="ledger-table__desc">{entry.description}</td>
-                        <td data-label="Amount" className={`mono is-right ledger-table__amount ${entry.amount >= 0 ? 'is-in' : 'is-out'}`}>
+                        <td data-label={t('fin.col.date')} className="mono ledger-table__date">{formatDate(entry.timestamp, true)}</td>
+                        <td data-label={t('fin.table.type')}><span className={`tag tag--${meta.tone}`}>{t(meta.labelKey)}</span></td>
+                        <td data-label={t('fin.table.description')} className="ledger-table__desc">{entry.description}</td>
+                        <td data-label={t('fin.table.amount')} className={`mono is-right ledger-table__amount ${entry.amount >= 0 ? 'is-in' : 'is-out'}`}>
                           {formatSignedMoney(entry.amount)}
                         </td>
-                        <td data-label="Balance" className="mono is-right ledger-table__balance">{formatMoney(balance)}</td>
+                        <td data-label={t('fin.table.balance')} className="mono is-right ledger-table__balance">{formatMoney(balance)}</td>
                       </tr>
                     );
                   })}
@@ -412,7 +425,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
             {filteredRows.length > visibleCount && (
               <div className="logbook-more">
                 <button type="button" className="btn btn--outline" onClick={() => setVisibleCount((value) => value + 15)}>
-                  Show more entries ({filteredRows.length - visibleCount} remaining)
+                  {t('fin.ledger.showMore', { remaining: formatNumberAuto(filteredRows.length - visibleCount) })}
                 </button>
               </div>
             )}
@@ -421,8 +434,7 @@ export function FinancesView({ career, onCareerChange }: FinancesViewProps) {
       </section>
 
       <p className="fin-footnote">
-        <Info size={13} /> TurnAround is a single-player simulation. All amounts are virtual career currency and have no
-        real-world value.
+        <Info size={13} /> {t('fin.footnote')}
       </p>
     </>
   );

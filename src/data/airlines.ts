@@ -1,4 +1,5 @@
 import type { AcceptanceBand, Airline, CareerFocus } from '../types';
+import { t } from '../lib/i18n';
 import { AIRCRAFT, RATINGS_BY_ID } from './fleet';
 import { EXTRA_AIRLINES } from './airlines-extra';
 import { WORLD_AIRLINES } from './airlines-world';
@@ -872,9 +873,15 @@ export const FLYING_REGIONS = ['North America', 'Caribbean', 'South America', 'E
 
 export const ACCEPTANCE_CHANCE: Record<AcceptanceBand, number> = { high: 100, medium: 25, low: 0 };
 export const ACCEPTANCE_LABEL: Record<AcceptanceBand, string> = {
-  high: 'High acceptance',
-  medium: 'Medium acceptance',
-  low: 'Low acceptance',
+  get high() {
+    return t('liba.acceptance.high');
+  },
+  get medium() {
+    return t('liba.acceptance.medium');
+  },
+  get low() {
+    return t('liba.acceptance.low');
+  },
 };
 
 // Every entry-aircraft rating needs at least one high-acceptance airline, so a free

@@ -15,6 +15,7 @@ import type {
 import { AIRPORTS, AIRPORT_LIST, getAirport } from '../data/airports';
 import { haversineNm } from '../data/networks';
 import { formatCurrency, formatNumber, getFormatLocale } from './locale';
+import { t } from './i18n';
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -90,14 +91,14 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (Number.isNaN(then)) return '—';
   const diff = Math.max(0, now - then);
   const minutes = Math.floor(diff / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1) return t('libb.time.justNow');
+  if (minutes < 60) return t('libb.time.minutesAgo', { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return t('libb.time.hoursAgo', { count: hours });
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
+  if (days < 30) return t('libb.time.daysAgo', { count: days });
   const months = Math.floor(days / 30);
-  return `${months}mo ago`;
+  return t('libb.time.monthsAgo', { count: months });
 }
 
 export function formatUtcClock(date: Date): string {
@@ -178,25 +179,25 @@ export function scoreTouchdownZone(tdzFt: number): number {
 
 function fpmNote(fpm: number): string {
   const v = Math.abs(fpm);
-  if (v >= 60 && v <= 180) return 'In the ideal 60–180 fpm window.';
-  if (v < 60) return 'Very gentle. Watch for floating in ground effect.';
-  if (v <= 300) return 'Firm, but well within a normal touchdown rate.';
-  if (v <= 600) return 'Hard arrival. Reduce the descent rate in the flare.';
-  return 'Very hard landing. A go-around is the safer choice.';
+  if (v >= 60 && v <= 180) return t('libb.fpm.ideal');
+  if (v < 60) return t('libb.fpm.veryGentle');
+  if (v <= 300) return t('libb.fpm.firm');
+  if (v <= 600) return t('libb.fpm.hard');
+  return t('libb.fpm.veryHard');
 }
 
 function gradeFor(overall: number): { grade: string; label: string } {
-  if (overall >= 97) return { grade: 'A+', label: 'Butter' };
-  if (overall >= 93) return { grade: 'A', label: 'Textbook' };
-  if (overall >= 89) return { grade: 'A-', label: 'Excellent' };
-  if (overall >= 85) return { grade: 'B+', label: 'Stable' };
-  if (overall >= 81) return { grade: 'B', label: 'Good' };
-  if (overall >= 77) return { grade: 'B-', label: 'Satisfactory' };
-  if (overall >= 73) return { grade: 'C+', label: 'Passable' };
-  if (overall >= 69) return { grade: 'C', label: 'Needs polish' };
-  if (overall >= 65) return { grade: 'C-', label: 'Marginal' };
-  if (overall >= 58) return { grade: 'D', label: 'Firm arrival' };
-  return { grade: 'F', label: 'Unsatisfactory' };
+  if (overall >= 97) return { grade: 'A+', label: t('libb.grade.butter') };
+  if (overall >= 93) return { grade: 'A', label: t('libb.grade.textbook') };
+  if (overall >= 89) return { grade: 'A-', label: t('libb.grade.excellent') };
+  if (overall >= 85) return { grade: 'B+', label: t('libb.grade.stable') };
+  if (overall >= 81) return { grade: 'B', label: t('libb.grade.good') };
+  if (overall >= 77) return { grade: 'B-', label: t('libb.grade.satisfactory') };
+  if (overall >= 73) return { grade: 'C+', label: t('libb.grade.passable') };
+  if (overall >= 69) return { grade: 'C', label: t('libb.grade.needsPolish') };
+  if (overall >= 65) return { grade: 'C-', label: t('libb.grade.marginal') };
+  if (overall >= 58) return { grade: 'D', label: t('libb.grade.firmArrival') };
+  return { grade: 'F', label: t('libb.grade.unsatisfactory') };
 }
 
 export function gradeTone(grade: string): 'excellent' | 'good' | 'fair' | 'poor' {
@@ -243,17 +244,17 @@ function windPenaltyFor(context: LandingContext | null): { penalty: number; summ
   if (tailwind > 5) {
     const extra = Math.min(15, Math.round((tailwind - 5) * 1.5));
     penalty += extra;
-    notes.push(`Tailwind ${Math.round(tailwind)} kt (-${extra})`);
+    notes.push(t('libb.penalty.tailwind', { value: Math.round(tailwind), penalty: extra }));
   }
   if (crosswindKt > 15) {
     const extra = Math.min(10, Math.round((crosswindKt - 15) * 0.5));
     penalty += extra;
-    notes.push(`Crosswind ${Math.round(crosswindKt)} kt (-${extra})`);
+    notes.push(t('libb.penalty.crosswind', { value: Math.round(crosswindKt), penalty: extra }));
   }
   const gustSpread = (context.wind.gustKt ?? context.wind.speedKt) - context.wind.speedKt;
   if (gustSpread > 10 && crosswindKt > 8) {
     penalty += 2;
-    notes.push(`Gust spread ${Math.round(gustSpread)} kt (-2)`);
+    notes.push(t('libb.penalty.gust', { value: Math.round(gustSpread), penalty: 2 }));
   }
   penalty = Math.min(20, penalty);
   return { penalty, summary: notes.join(' · ') };
@@ -265,23 +266,23 @@ function stabilityPenaltyFor(approach: ApproachData | null): { penalty: number; 
   const notes: string[] = [];
   if (!approach.gearDown) {
     penalty += 10;
-    notes.push('Gear not down in the approach (-10)');
+    notes.push(t('libb.penalty.gear'));
   }
   if (approach.flapsPercent < 50) {
     penalty += 5;
-    notes.push('Flaps not set for landing (-5)');
+    notes.push(t('libb.penalty.flaps'));
   }
   if (approach.maxBankDeg > 15) {
     penalty += 5;
-    notes.push(`Bank ${Math.round(approach.maxBankDeg)}° below 1,000 ft (-5)`);
+    notes.push(t('libb.penalty.bank', { value: Math.round(approach.maxBankDeg) }));
   }
   if (!approach.landingLights) {
     penalty += 3;
-    notes.push('Landing lights off (-3)');
+    notes.push(t('libb.penalty.lights'));
   }
   if (approach.maxG > 1.35) {
     penalty += 4;
-    notes.push(`Load ${approach.maxG.toFixed(1)} g (-4)`);
+    notes.push(t('libb.penalty.load', { value: approach.maxG.toFixed(1) }));
   }
   penalty = Math.min(20, penalty);
   return { penalty, summary: notes.join(' · ') };
@@ -320,61 +321,61 @@ export function gradeLanding(
   const subscores: LandingSubscore[] = [
     {
       key: 'fpm',
-      label: 'Touchdown rate',
-      inputLabel: `${Math.round(Math.abs(fpm))} fpm`,
+      label: t('libb.sub.fpm'),
+      inputLabel: t('libb.input.fpm', { value: Math.round(Math.abs(fpm)) }),
       score: Math.round(fpmScore),
       weight: 30,
       note: fpmNote(fpm),
     },
     {
       key: 'speed',
-      label: 'Landing speed',
-      inputLabel: `${metrics.speed} kt vs ${metrics.vref} kt Vref`,
+      label: t('libb.sub.speed'),
+      inputLabel: t('libb.input.speed', { speed: metrics.speed, vref: metrics.vref }),
       score: Math.round(speedScore),
       weight: 22,
       note:
         speedDev <= 2
-          ? 'On target, within 2 kt of Vref.'
+          ? t('libb.note.speedOnTarget')
           : speedDev <= 6
-            ? `${speedDev} kt off Vref. Small correction needed.`
-            : `${speedDev} kt off Vref. Stabilise the approach speed earlier.`,
+            ? t('libb.note.speedClose', { value: speedDev })
+            : t('libb.note.speedFar', { value: speedDev }),
     },
     {
       key: 'centerline',
-      label: 'Centerline',
-      inputLabel: `${centerlineFt.toFixed(1)} ft off`,
+      label: t('libb.sub.centerline'),
+      inputLabel: t('libb.input.centerline', { value: centerlineFt.toFixed(1) }),
       score: Math.round(centerScore),
       weight: 20,
       note:
         centerlineFt <= 1.5
-          ? 'On the stripes at touchdown.'
+          ? t('libb.note.centerOn')
           : centerlineFt <= 8
-            ? 'Close to the centerline. Minor drift.'
-            : 'Significant offset. Correct with rudder before touchdown.',
+            ? t('libb.note.centerClose')
+            : t('libb.note.centerOff'),
     },
     {
       key: 'roll',
-      label: 'Landing roll',
-      inputLabel: `${formatNumber(Math.round(metrics.rollFt))} ft`,
+      label: t('libb.sub.roll'),
+      inputLabel: t('libb.input.roll', { value: formatNumber(Math.round(metrics.rollFt)) }),
       score: Math.round(rollScore),
       weight: 18,
       note:
         rollRatio <= 1.0
-          ? `At or below the ${aircraft.code} baseline of ${formatNumber(aircraft.landingRollRef)} ft.`
-          : `${Math.round((rollRatio - 1) * 100)}% longer than the ${aircraft.code} baseline.`,
+          ? t('libb.note.rollOk', { code: aircraft.code, value: formatNumber(aircraft.landingRollRef) })
+          : t('libb.note.rollLong', { value: Math.round((rollRatio - 1) * 100), code: aircraft.code }),
     },
     {
       key: 'touchdownZone',
-      label: 'Touchdown zone',
-      inputLabel: `${formatNumber(Math.round(tdz))} ft from threshold`,
+      label: t('libb.sub.tdz'),
+      inputLabel: t('libb.input.tdz', { value: formatNumber(Math.round(tdz)) }),
       score: Math.round(tdzScore),
       weight: 10,
       note:
         tdz >= 500 && tdz <= 2500
-          ? 'Inside the touchdown zone.'
+          ? t('libb.note.tdzOk')
           : tdz < 500
-            ? 'Too early. Risk of undershoot or tail strike.'
-            : 'Too deep. Use less float and a stable glide path.',
+            ? t('libb.note.tdzEarly')
+            : t('libb.note.tdzDeep'),
     },
   ];
 
@@ -388,17 +389,27 @@ export function gradeLanding(
   const { grade, label } = gradeFor(overall);
 
   const weakest = [...subscores].sort((a, b) => a.score - b.score)[0];
-  let summary = 'A balanced arrival across every metric. Keep it consistent.';
+  const focusKeys: Record<string, string> = {
+    fpm: 'libb.focus.fpm',
+    speed: 'libb.focus.speed',
+    centerline: 'libb.focus.centerline',
+    roll: 'libb.focus.roll',
+    touchdownZone: 'libb.focus.tdz',
+  };
+  let summary = t('libb.summary.balanced');
   if (stability.penalty > 0) {
-    summary = `Unstable approach: ${stability.summary}.`;
+    summary = t('libb.summary.unstable', { detail: stability.summary });
   } else if (bouncePenalty > 0) {
-    summary = 'Bounces cost you points. Hold the flare and avoid taxiing back into the air.';
+    summary = t('libb.summary.bounces');
   } else if (wind.penalty > 0) {
-    summary = `Conditions cost you points: ${wind.summary}.`;
+    summary = t('libb.summary.conditions', { detail: wind.summary });
   } else if (weakest && weakest.score < 85) {
-    summary = `Focus next: ${weakest.label.toLowerCase()}. ${weakest.note}`;
+    summary = t('libb.summary.focusNext', {
+      label: t(focusKeys[weakest.key] ?? 'libb.sub.fpm'),
+      note: weakest.note,
+    });
   } else if (overall >= 93) {
-    summary = 'Textbook arrival. Smooth, centred and on speed.';
+    summary = t('libb.summary.textbook');
   }
 
   const result: LandingResult = { overall, grade, label, subscores, bouncePenalty, summary };
@@ -429,61 +440,72 @@ export function computeComfort(
   if (fpm > 300) {
     const d = Math.min(18, Math.round((fpm - 300) / 60) * 3);
     score -= d;
-    notes.push(`${Math.round(fpm)} fpm touchdown (-${d})`);
+    notes.push(t('libb.comfort.fpmHard', { value: Math.round(fpm), penalty: d }));
   } else if (fpm < 60) {
     score -= 3;
-    notes.push('Very gentle touchdown, long float (-3)');
+    notes.push(t('libb.comfort.fpmGentle'));
   }
   const speedDev = Math.abs(metrics.speed - metrics.vref);
   if (speedDev > 10) {
     score -= 5;
-    notes.push(`Speed ${Math.round(speedDev)} kt off Vref (-5)`);
+    notes.push(t('libb.comfort.speed', { value: Math.round(speedDev) }));
   }
   const rollRatio = metrics.rollFt / aircraft.landingRollRef;
   if (rollRatio > 1.25) {
     score -= 6;
-    notes.push('Long landing roll (-6)');
+    notes.push(t('libb.comfort.roll'));
   }
   if (metrics.bounces > 0) {
     const d = Math.min(20, metrics.bounces * 8);
     score -= d;
-    notes.push(`${metrics.bounces} bounce${metrics.bounces === 1 ? '' : 's'} (-${d})`);
+    notes.push(
+      metrics.bounces === 1
+        ? t('libb.comfort.bounceOne', { penalty: d })
+        : t('libb.comfort.bounceMany', { count: metrics.bounces, penalty: d }),
+    );
   }
   if (metrics.centerlineFt > 15) {
     score -= 4;
-    notes.push('Well off the centerline (-4)');
+    notes.push(t('libb.comfort.center'));
   }
   if (approach) {
     if (approach.maxBankDeg > 10) {
       score -= Math.min(10, Math.round((approach.maxBankDeg - 10) / 3) * 2);
-      notes.push(`Bank ${Math.round(approach.maxBankDeg)}° in the flare (-2 per 3°)`);
+      notes.push(t('libb.comfort.bank', { value: Math.round(approach.maxBankDeg) }));
     }
     if (Math.abs(approach.maxG - 1) > 0.25) {
       score -= 6;
-      notes.push(`Load ${approach.maxG.toFixed(1)} g (-6)`);
+      notes.push(t('libb.comfort.load', { value: approach.maxG.toFixed(1) }));
     }
   }
   score = Math.round(clamp(score, 0, 100));
-  const label = score >= 95 ? 'Silk smooth' : score >= 85 ? 'Comfortable' : score >= 70 ? 'Noticeable' : 'Uncomfortable';
-  if (notes.length === 0) notes.push('No discomfort reported in the cabin.');
+  const label =
+    score >= 95
+      ? t('libb.comfort.silkSmooth')
+      : score >= 85
+        ? t('libb.comfort.comfortable')
+        : score >= 70
+          ? t('libb.comfort.noticeable')
+          : t('libb.comfort.uncomfortable');
+  if (notes.length === 0) notes.push(t('libb.comfort.none'));
   return { score, label, notes };
 }
 
 export function validateLandingMetrics(metrics: LandingMetrics): string | null {
   if (!Number.isFinite(metrics.fpm) || metrics.fpm <= 0 || metrics.fpm > 3000)
-    return 'Touchdown rate must be between 1 and 3,000 fpm.';
+    return t('libb.valid.fpm');
   if (!Number.isFinite(metrics.speed) || metrics.speed < 60 || metrics.speed > 220)
-    return 'Landing speed must be between 60 and 220 kt.';
+    return t('libb.valid.speed');
   if (!Number.isFinite(metrics.vref) || metrics.vref < 60 || metrics.vref > 200)
-    return 'Vref must be between 60 and 200 kt.';
+    return t('libb.valid.vref');
   if (!Number.isFinite(metrics.centerlineFt) || metrics.centerlineFt < 0 || metrics.centerlineFt > 200)
-    return 'Centerline offset must be between 0 and 200 ft.';
+    return t('libb.valid.centerline');
   if (!Number.isFinite(metrics.rollFt) || metrics.rollFt < 500 || metrics.rollFt > 12000)
-    return 'Landing roll must be between 500 and 12,000 ft.';
+    return t('libb.valid.roll');
   if (!Number.isFinite(metrics.touchdownZoneFt) || metrics.touchdownZoneFt < 0 || metrics.touchdownZoneFt > 10000)
-    return 'Touchdown zone distance must be between 0 and 10,000 ft.';
+    return t('libb.valid.tdz');
   if (!Number.isInteger(metrics.bounces) || metrics.bounces < 0 || metrics.bounces > 5)
-    return 'Bounces must be a whole number between 0 and 5.';
+    return t('libb.valid.bounces');
   return null;
 }
 

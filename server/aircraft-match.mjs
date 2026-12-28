@@ -50,6 +50,14 @@ export function matchAircraftTitle(title) {
   return best ? { ratingId: best.ratingId, ratingName: best.ratingName } : null;
 }
 
+/** Turn an MSFS ATC MODEL value into a readable identity, e.g. "ATCCOM.AC_MODEL A319.0.text" -> "A319". */
+export function aircraftModelLabel(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return '';
+  const match = raw.match(/AC_MODEL[\s._-]*([A-Za-z0-9]+)/i);
+  return (match ? match[1] : raw).slice(0, 160);
+}
+
 /** Type rating required for a TurnAround aircraft code (for example A320 -> a320). */
 export function ratingIdForAircraftCode(code) {
   const key = typeof code === 'string' ? code.trim().toUpperCase() : '';

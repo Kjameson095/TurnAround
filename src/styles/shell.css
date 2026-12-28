@@ -801,10 +801,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
   padding: 2px 8px 18px;
+}
+.sidebar__brand .brand {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+}
+.sidebar__brand .brand__mark {
+  width: 38px;
+  height: 38px;
+}
+.sidebar__brand .brand__text {
+  min-width: 0;
+}
+.sidebar__brand .brand__tag {
+  line-height: 1.35;
 }
 .sidebar__close {
   display: none;
+  flex: none;
 }
 .sidebar__employer {
   display: flex;
@@ -1167,6 +1184,8 @@
   }
   .sidebar__close {
     display: inline-grid;
+    width: 30px;
+    height: 30px;
   }
   .sidebar-scrim {
     display: block;

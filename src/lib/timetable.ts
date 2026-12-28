@@ -1,6 +1,7 @@
 import type { Airport } from '../data/airports';
 import { getAirport } from '../data/airports';
 import type { RouteDef } from '../types';
+import { t } from './i18n';
 
 export type DaylightKind = 'day' | 'night' | 'mixed';
 
@@ -176,10 +177,10 @@ function routeHash(route: RouteDef): number {
 }
 
 const DAILY_BANKS = [
-  { id: 'morning', label: 'Morning', start: 6 * 60, span: 150 },
-  { id: 'midday', label: 'Midday', start: 10 * 60 + 45, span: 150 },
-  { id: 'afternoon', label: 'Afternoon', start: 14 * 60, span: 195 },
-  { id: 'evening', label: 'Evening', start: 18 * 60, span: 210 },
+  { id: 'morning', labelKey: 'liba.timetable.morning', start: 6 * 60, span: 150 },
+  { id: 'midday', labelKey: 'liba.timetable.midday', start: 10 * 60 + 45, span: 150 },
+  { id: 'afternoon', labelKey: 'liba.timetable.afternoon', start: 14 * 60, span: 195 },
+  { id: 'evening', labelKey: 'liba.timetable.evening', start: 18 * 60, span: 210 },
 ] as const;
 
 /**
@@ -214,7 +215,7 @@ export function buildTimetable(route: RouteDef, dateLocal: string): TimetableSlo
             : 'mixed';
     return {
       id: bank.id,
-      label: bank.label,
+      label: t(bank.labelKey),
       departureDateLocal: dateLocal,
       departureLocal,
       arrivalLocal,
@@ -240,7 +241,7 @@ export function nextTimetableDeparture(route: RouteDef, now = new Date()): Timet
 }
 
 export function daylightLabel(kind: DaylightKind): string {
-  if (kind === 'day') return 'Daylight';
-  if (kind === 'night') return 'Night';
-  return 'Day / night';
+  if (kind === 'day') return t('liba.timetable.daylight');
+  if (kind === 'night') return t('liba.timetable.night');
+  return t('liba.timetable.mixed');
 }

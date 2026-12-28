@@ -59,6 +59,7 @@ import {
   vrefForPayload,
 } from './aviation';
 import type { LandingContext, LandingWind } from '../types';
+import { t } from './i18n';
 import { rosterWeekStart } from './roster';
 import { isValidHhmm, isValidLocalDate } from './timetable';
 
@@ -127,25 +128,25 @@ export function getRankRequirements(pilot: Pilot, targetRankIndex: number): Requ
   const reqs: RequirementStatus[] = [
     {
       key: 'hours',
-      label: 'Career flight hours',
+      label: t('liba.req.hours.label'),
       met: hours >= rank.minHours,
       current: hours,
       target: rank.minHours,
       ratio: rank.minHours === 0 ? 1 : Math.min(1, hours / rank.minHours),
-      detail: `${hours.toFixed(1)} / ${rank.minHours} h`,
+      detail: t('liba.req.hours.detail', { hours: hours.toFixed(1), target: rank.minHours }),
     },
     {
       key: 'flights',
-      label: 'Sectors flown',
+      label: t('liba.req.flights.label'),
       met: pilot.flights >= rank.minFlights,
       current: pilot.flights,
       target: rank.minFlights,
       ratio: rank.minFlights === 0 ? 1 : Math.min(1, pilot.flights / rank.minFlights),
-      detail: `${pilot.flights} / ${rank.minFlights} sectors`,
+      detail: t('liba.req.flights.detail', { count: pilot.flights, target: rank.minFlights }),
     },
     {
       key: 'landing',
-      label: 'Landing average',
+      label: t('liba.req.landing.label'),
       met: rank.minLanding === 0 || (hasLanding && avg >= rank.minLanding),
       current: avg,
       target: rank.minLanding,
@@ -157,19 +158,19 @@ export function getRankRequirements(pilot: Pilot, targetRankIndex: number): Requ
             : 0,
       detail:
         rank.minLanding === 0
-          ? 'No minimum'
+          ? t('liba.req.landing.noMinimum')
           : hasLanding
-            ? `${avg.toFixed(1)} / ${rank.minLanding} average`
-            : `Log a telemetry-verified landing to set your average (${rank.minLanding} needed)`,
+            ? t('liba.req.landing.detail', { avg: avg.toFixed(1), target: rank.minLanding })
+            : t('liba.req.landing.notLogged', { target: rank.minLanding }),
     },
     {
       key: 'ratings',
-      label: 'Type ratings',
+      label: t('liba.req.ratings.label'),
       met: ratingCount >= rank.minRatings,
       current: ratingCount,
       target: rank.minRatings,
       ratio: rank.minRatings === 0 ? 1 : Math.min(1, ratingCount / rank.minRatings),
-      detail: `${ratingCount} / ${rank.minRatings} held`,
+      detail: t('liba.req.ratings.detail', { count: ratingCount, target: rank.minRatings }),
     },
   ];
   return reqs;
@@ -225,7 +226,7 @@ export function applyPromotions(state: CareerState): PromotionsResult {
     const next = RANKS[nextIndex];
     state.pilot.rankIndex = nextIndex;
     if (next.promotionBonus > 0) {
-      addLedger(state, 'promotion', `Promotion bonus — ${next.name}`, next.promotionBonus);
+      addLedger(state, 'promotion', t('liba.ledger.promotionBonus', { rank: next.name }), next.promotionBonus);
     }
     promotions.push(next);
   }
@@ -235,9 +236,9 @@ export function applyPromotions(state: CareerState): PromotionsResult {
 // ───────────────────────────── Airline offers ─────────────────────────────
 
 export function roleTitleFor(pilot: Pilot): string {
-  if (pilot.rankIndex >= 4) return 'Captain';
-  if (pilot.rankIndex >= 1) return 'First Officer';
-  return 'Cadet Pilot';
+  if (pilot.rankIndex >= 4) return t('liba.role.captain');
+  if (pilot.rankIndex >= 1) return t('liba.role.firstOfficer');
+  return t('liba.role.cadetPilot');
 }
 
 export function signingBonusFor(airline: Airline, pilot: Pilot): number {
@@ -286,9 +287,9 @@ export function baseDemandFor(airline: Airline, baseIata: string): BaseDemandLev
 }
 
 export function baseDemandLabel(level: BaseDemandLevel): string {
-  if (level === 'high') return 'High demand';
-  if (level === 'medium') return 'Medium demand';
-  return 'Standard demand';
+  if (level === 'high') return t('liba.demand.high');
+  if (level === 'medium') return t('liba.demand.medium');
+  return t('liba.demand.standard');
 }
 
 export function baseSeniorityRequirement(airline: Airline, baseIata: string): number {
@@ -327,19 +328,19 @@ export function awardBase(
   preferences?: string[],
   nowMs = Date.now(),
 ): BaseAward {
-  if (airline.hubs.length === 0) throw new Error(`${airline.name} has no bases listed.`);
+  if (airline.hubs.length === 0) throw new Error(t('liba.base.noBases', { airline: airline.name }));
   const cleaned: string[] = [];
   if (preferences !== undefined) {
     for (const raw of preferences) {
       const code = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
       if (!code) continue;
-      if (!airline.hubs.includes(code)) throw new Error(`${code} is not a base for ${airline.name}.`);
-      if (cleaned.includes(code)) throw new Error('Choose a different base for each preference.');
+      if (!airline.hubs.includes(code)) throw new Error(t('liba.base.notBase', { code, airline: airline.name }));
+      if (cleaned.includes(code)) throw new Error(t('liba.base.different'));
       cleaned.push(code);
     }
   }
   const choices = (cleaned.length > 0 ? cleaned : airline.hubs).slice(0, 3);
-  if (cleaned.length > 3) throw new Error('Choose up to three base preferences.');
+  if (cleaned.length > 3) throw new Error(t('liba.base.maxThree'));
   const seniority = seniorityPoints(pilot, nowMs);
   const evaluated = choices.map((code, index) => ({
     code,
@@ -353,12 +354,26 @@ export function awardBase(
     ?? [...evaluated].sort((a, b) => a.required - b.required || a.rank - b.rank)[0];
   const juniorAssignment = !eligible && !onlyBase;
   const message = onlyBase
-    ? `${airline.name} has one base. You are assigned to ${pick.code}.`
+    ? t('liba.base.awardSingle', { airline: airline.name, base: pick.code })
     : juniorAssignment
-      ? `${airline.name} assigned ${pick.code} as a junior base (choice ${pick.rank} of ${evaluated.length}). It needs ${pick.required} seniority points; you have ${seniority}.`
+      ? t('liba.base.awardJunior', {
+          airline: airline.name,
+          base: pick.code,
+          choice: pick.rank,
+          total: evaluated.length,
+          required: pick.required,
+          seniority,
+        })
       : pick.rank === 1
-        ? `${airline.name} awarded ${pick.code}, your first choice (${seniority} seniority points).`
-        : `${airline.name} awarded ${pick.code}, choice ${pick.rank} of ${evaluated.length}. Choice ${pick.rank - 1} needs more seniority (you have ${seniority} points).`;
+        ? t('liba.base.awardFirst', { airline: airline.name, base: pick.code, seniority })
+        : t('liba.base.awardOther', {
+            airline: airline.name,
+            base: pick.code,
+            choice: pick.rank,
+            total: evaluated.length,
+            previous: pick.rank - 1,
+            seniority,
+          });
   return {
     baseIata: pick.code,
     demand: pick.demand,
@@ -377,15 +392,20 @@ export function requestBaseTransfer(
   nowMs = Date.now(),
 ): { state: CareerState; fromBaseIata: string; baseIata: string; seniority: number; requiredSeniority: number; message: string } {
   const airline = getAirline(state.pilot.employerId);
-  if (!airline) throw new Error('You need an airline contract before you can request a base transfer.');
+  if (!airline) throw new Error(t('liba.base.needContract'));
   const code = targetIata.trim().toUpperCase();
-  if (!airline.hubs.includes(code)) throw new Error(`${code} is not a base for ${airline.name}.`);
-  if (code === state.pilot.baseIata) throw new Error(`You are already based at ${code}.`);
+  if (!airline.hubs.includes(code)) throw new Error(t('liba.base.notBase', { code, airline: airline.name }));
+  if (code === state.pilot.baseIata) throw new Error(t('liba.base.alreadyThere', { code }));
   const required = baseSeniorityRequirement(airline, code);
   const seniority = seniorityPoints(state.pilot, nowMs);
   if (seniority < required) {
     throw new Error(
-      `${code} is a ${baseDemandLabel(baseDemandFor(airline, code)).toLowerCase()} base and needs ${required} seniority points. You have ${seniority}.`,
+      t('liba.base.transferInsufficient', {
+        code,
+        demand: baseDemandLabel(baseDemandFor(airline, code)).toLowerCase(),
+        required,
+        seniority,
+      }),
     );
   }
   const next = structuredClone(state);
@@ -405,7 +425,7 @@ export function requestBaseTransfer(
     baseIata: code,
     seniority,
     requiredSeniority: required,
-    message: `Base transfer approved: ${fromBaseIata} → ${code}.`,
+    message: t('liba.base.transferApproved', { from: fromBaseIata, to: code }),
   };
 }
 
@@ -421,31 +441,31 @@ export function pilotPerformance(pilot: Pilot): PilotPerformance {
     return {
       score,
       tier: 'elite',
-      label: 'High performer',
-      note: 'Legacy carriers can fast-track you at Senior First Officer with 110 hours and two ratings.',
+      label: t('liba.perf.elite.label'),
+      note: t('liba.perf.elite.note'),
     };
   }
   if (score >= 68) {
     return {
       score,
       tier: 'strong',
-      label: 'Strong',
-      note: 'Legacy carriers can offer you at Senior First Officer with 150 hours and two ratings.',
+      label: t('liba.perf.strong.label'),
+      note: t('liba.perf.strong.note'),
     };
   }
   if (score >= 52) {
     return {
       score,
       tier: 'steady',
-      label: 'Steady',
-      note: 'Legacy carriers need Captain rank, 180 hours and two ratings.',
+      label: t('liba.perf.steady.label'),
+      note: t('liba.perf.steady.note'),
     };
   }
   return {
     score,
     tier: 'developing',
-    label: 'Developing',
-    note: 'Legacy carriers need Captain rank, 200 hours and two ratings. Regional and smaller carriers will make more offers.',
+    label: t('liba.perf.developing.label'),
+    note: t('liba.perf.developing.note'),
   };
 }
 
@@ -456,15 +476,15 @@ export function majorOfferThresholds(
   if (partnerFastTrack && (performance.tier === 'elite' || performance.tier === 'strong')) {
     return {
       rankIndex: 2,
-      rankName: 'First Officer',
+      rankName: t('rank.fo.name'),
       hours: performance.tier === 'elite' ? 66 : 90,
       ratings: 2,
     };
   }
-  if (performance.tier === 'elite') return { rankIndex: 3, rankName: 'Senior First Officer', hours: 110, ratings: 2 };
-  if (performance.tier === 'strong') return { rankIndex: 3, rankName: 'Senior First Officer', hours: 150, ratings: 2 };
-  if (performance.tier === 'steady') return { rankIndex: 4, rankName: 'Captain', hours: 180, ratings: 2 };
-  return { rankIndex: 4, rankName: 'Captain', hours: 200, ratings: 2 };
+  if (performance.tier === 'elite') return { rankIndex: 3, rankName: t('rank.sfo.name'), hours: 110, ratings: 2 };
+  if (performance.tier === 'strong') return { rankIndex: 3, rankName: t('rank.sfo.name'), hours: 150, ratings: 2 };
+  if (performance.tier === 'steady') return { rankIndex: 4, rankName: t('rank.captain.name'), hours: 180, ratings: 2 };
+  return { rankIndex: 4, rankName: t('rank.captain.name'), hours: 200, ratings: 2 };
 }
 
 // ───────────────────────────── Airline applications ─────────────────────────────
@@ -519,26 +539,26 @@ export function applyToAirlines(
   nowMs = Date.now(),
 ): { state: CareerState; results: ApplicationResult[] } {
   const pilot = state.pilot;
-  if (pilot.employerId) throw new Error('You already have an airline contract.');
+  if (pilot.employerId) throw new Error(t('liba.apply.alreadyEmployed'));
   const unique = Array.from(new Set(airlineIds.map((id) => id.trim()).filter(Boolean)));
-  if (unique.length === 0) throw new Error('Choose at least one airline to apply to.');
-  if (unique.length > 3) throw new Error('Choose up to three airlines per application round.');
+  if (unique.length === 0) throw new Error(t('liba.apply.chooseOne'));
+  if (unique.length > 3) throw new Error(t('liba.apply.maxThree'));
   const existing = pilot.applications ?? [];
   const nowIso = new Date(nowMs).toISOString();
   const additions: AirlineApplication[] = [];
   const results: ApplicationResult[] = [];
   for (const airlineId of unique) {
     const airline = getAirline(airlineId);
-    if (!airline) throw new Error('That airline does not exist.');
-    if (airline.cargo !== (pilot.focus === 'cargo')) throw new Error('That airline is not on your career track.');
+    if (!airline) throw new Error(t('liba.apply.noAirline'));
+    if (airline.cargo !== (pilot.focus === 'cargo')) throw new Error(t('liba.apply.wrongTrack'));
     if (airline.tier !== 'regional' && airline.tier !== 'lcc') {
-      throw new Error('You can apply directly to regional and low-cost airlines. Legacy carriers make offers after you build time.');
+      throw new Error(t('liba.apply.onlyEntry'));
     }
     if (!airlineRatingIds(airline).some((ratingId) => pilot.ratingIds.includes(ratingId))) {
-      throw new Error(`${airline.name} does not fly an aircraft on your licence.`);
+      throw new Error(t('liba.apply.noRating', { airline: airline.name }));
     }
     if (existing.some((entry) => entry.airlineId === airlineId) || additions.some((entry) => entry.airlineId === airlineId)) {
-      throw new Error(`You already applied to ${airline.name}.`);
+      throw new Error(t('liba.apply.alreadyApplied', { airline: airline.name }));
     }
     const band = airlineAcceptanceBand(airline);
     const chance = ACCEPTANCE_CHANCE[band];
@@ -581,81 +601,99 @@ export function buildOffer(pilot: Pilot, airline: Airline, performance: PilotPer
   const requiredRatingNames = airlineRatingIds(airline).map((id) => RATINGS_BY_ID[id]?.name ?? id);
   const requirements: Offer['requirements'] = [
     {
-      label: 'Fleet type rating',
+      label: t('liba.offer.fleetRating'),
       met: compatibleRatingIds.length > 0,
       detail:
         compatibleRatingIds.length > 0
-          ? `Holds ${compatibleRatingIds.map((id) => RATINGS_BY_ID[id]?.name ?? id).join(', ')}`
-          : `Needs one of: ${requiredRatingNames.join(', ')}`,
+          ? t('liba.offer.holdsRatings', {
+              ratings: compatibleRatingIds.map((id) => RATINGS_BY_ID[id]?.name ?? id).join(', '),
+            })
+          : t('liba.offer.needsOneOf', { ratings: requiredRatingNames.join(', ') }),
     },
   ];
   if (airline.tier === 'major') {
     const thresholds = majorOfferThresholds(performance, partnerFastTrack);
     const rankLabel = partnerFastTrack
-      ? `${thresholds.rankName} rank (partner fast-track)`
+      ? t('liba.offer.rankLabelPartner', { rank: thresholds.rankName })
       : performance.tier === 'elite' || performance.tier === 'strong'
-        ? `${thresholds.rankName} rank (performance fast-track)`
-        : `${thresholds.rankName} rank`;
+        ? t('liba.offer.rankLabelPerformance', { rank: thresholds.rankName })
+        : t('liba.offer.rankLabel', { rank: thresholds.rankName });
+    const track = partnerFastTrack ? t('liba.offer.trackPartner') : performance.label;
     requirements.push(
       {
         label: rankLabel,
         met: pilot.rankIndex >= thresholds.rankIndex,
         detail:
           pilot.rankIndex >= thresholds.rankIndex
-            ? `${getRank(pilot.rankIndex).name} · ${partnerFastTrack ? 'partner' : performance.label} fast-track path`
-            : `Reach ${thresholds.rankName} (currently ${getRank(pilot.rankIndex).name})`,
+            ? t('liba.offer.rankDetailMet', { rank: getRank(pilot.rankIndex).name, track })
+            : t('liba.offer.rankDetailNeed', {
+                rank: thresholds.rankName,
+                current: getRank(pilot.rankIndex).name,
+              }),
       },
       {
-        label: `${thresholds.hours}+ flight hours`,
+        label: t('liba.offer.hoursLabel', { hours: thresholds.hours }),
         met: careerHours(pilot) >= thresholds.hours,
-        detail: `${careerHours(pilot).toFixed(1)} / ${thresholds.hours} h · ${partnerFastTrack ? 'partner' : performance.label} fast-track path`,
+        detail: t('liba.offer.hoursDetail', {
+          hours: careerHours(pilot).toFixed(1),
+          target: thresholds.hours,
+          track,
+        }),
       },
       {
-        label: `Two type ratings`,
+        label: t('liba.offer.twoRatings'),
         met: pilot.ratingIds.length >= thresholds.ratings,
         detail:
           pilot.ratingIds.length >= thresholds.ratings
-            ? `${pilot.ratingIds.length} ratings held`
-            : `${pilot.ratingIds.length} of ${thresholds.ratings} held`,
+            ? t('liba.offer.ratingsHeld', { count: pilot.ratingIds.length })
+            : t('liba.offer.ratingsOf', { count: pilot.ratingIds.length, target: thresholds.ratings }),
       },
     );
   }
   if (airline.tier === 'lcc' && airline.payMultiplier >= 0.98) {
     requirements.push({
-      label: 'Performance score 52+',
+      label: t('liba.offer.perfLabel'),
       met: performance.score >= 52,
       detail:
         performance.score >= 52
-          ? `Score ${performance.score}/100 (${performance.label})`
-          : `Score ${performance.score}/100 — needs 52. Build your landing average, hours and ratings.`,
+          ? t('liba.offer.perfDetailMet', { score: performance.score, label: performance.label })
+          : t('liba.offer.perfDetailNeed', { score: performance.score }),
     });
   }
   if (currentEmployer && currentEmployer.id !== airline.id) {
     const stepUp = TIER_VALUE[airline.tier] > TIER_VALUE[currentEmployer.tier];
     const lateralRegional = !stepUp && lateralRegionalEligible(pilot, currentEmployer, airline, performance);
     requirements.push({
-      label: lateralRegional ? 'Regional lateral offer' : 'Move up a tier',
+      label: lateralRegional ? t('liba.offer.regionalLateral') : t('liba.offer.moveUp'),
       met: stepUp || lateralRegional,
       detail: lateralRegional
         ? performance.score < 68
-          ? `${currentEmployer.name} → ${airline.name} · offered on your current performance (${performance.label})`
-          : `${currentEmployer.name} → ${airline.name} · new type on your licence`
+          ? t('liba.offer.lateralPerf', {
+              from: currentEmployer.name,
+              to: airline.name,
+              label: performance.label,
+            })
+          : t('liba.offer.lateralNewType', { from: currentEmployer.name, to: airline.name })
         : stepUp
-          ? `${currentEmployer.name} → ${airline.name}`
-          : 'You already fly at this tier or higher. Finish your current chapter first.',
+          ? t('liba.offer.stepUp', { from: currentEmployer.name, to: airline.name })
+          : t('liba.offer.alreadyTier'),
     });
   }
   const eligible = requirements.every((r) => r.met);
   const aircraftCode = ownedCompatible[0] ?? airline.fleet[0];
   const offerLabel = partnerFastTrack
-    ? `Partner fast-track · ${airline.cargo ? 'Major cargo' : 'Legacy carrier'}`
+    ? t('liba.offer.labelPartnerFastTrack', {
+        track: airline.cargo ? t('liba.offer.trackMajorCargo') : t('liba.offer.trackLegacy'),
+      })
     : currentEmployer && currentEmployer.id !== airline.id && currentEmployer.tier === 'regional' && airline.tier === 'regional'
-      ? 'Regional lateral offer'
+      ? t('liba.offer.regionalLateral')
       : airline.tier === 'major'
-        ? airline.cargo ? 'Major cargo offer' : 'Legacy carrier offer'
+        ? airline.cargo
+          ? t('liba.offer.labelMajorCargo')
+          : t('liba.offer.labelLegacy')
         : airline.tier === 'lcc'
-          ? 'Low-cost carrier offer'
-          : 'Regional offer';
+          ? t('liba.offer.labelLcc')
+          : t('liba.offer.labelRegional');
   return {
     airlineId: airline.id,
     role: roleTitleFor(pilot),
@@ -727,11 +765,11 @@ export function acceptOffer(
 ): { state: CareerState; offer: Offer; baseAward: BaseAward } {
   const next = structuredClone(state);
   const airline = getAirline(airlineId);
-  if (!airline) throw new Error('That airline does not exist.');
-  if (airline.cargo !== (next.pilot.focus === 'cargo')) throw new Error('That airline is not on your career track.');
-  if (next.pilot.employerId === airlineId) throw new Error('You already fly for this airline.');
+  if (!airline) throw new Error(t('liba.apply.noAirline'));
+  if (airline.cargo !== (next.pilot.focus === 'cargo')) throw new Error(t('liba.apply.wrongTrack'));
+  if (next.pilot.employerId === airlineId) throw new Error(t('liba.accept.alreadyFly'));
   const offer = buildOffer(next.pilot, airline);
-  if (!offer.eligible) throw new Error(offer.blockers.join(' ') || 'You do not meet the requirements yet.');
+  if (!offer.eligible) throw new Error(offer.blockers.join(' ') || t('liba.accept.notEligible'));
   // An offer is a guaranteed contract. Accepting it never rolls for rejection.
   const nowIso = new Date().toISOString();
   const award = awardBase(airline, { ...next.pilot, hiredAt: nowIso }, basePreferences, Date.parse(nowIso));
@@ -755,7 +793,7 @@ export function acceptOffer(
     },
   ];
   offer.baseIata = award.baseIata;
-  addLedger(next, 'signing', `Signing bonus — ${airline.name}`, offer.signingBonus);
+  addLedger(next, 'signing', t('liba.ledger.signingBonus', { airline: airline.name }), offer.signingBonus);
   next.pilot.xp += 500;
   return { state: next, offer, baseAward: award };
 }
@@ -826,9 +864,13 @@ function switchRequiredRatingId(pilot: Pilot, current: Airline, airline: Airline
 }
 
 function trackOfferLabel(airline: Airline, toFocus: CareerFocus): string {
-  if (airline.tier === 'regional') return toFocus === 'cargo' ? 'Cargo feeder offer' : 'Passenger regional offer';
-  if (airline.tier === 'lcc') return toFocus === 'cargo' ? 'Cargo carrier offer' : 'Low-cost carrier offer';
-  return toFocus === 'cargo' ? 'Major cargo offer' : 'Legacy carrier offer';
+  if (airline.tier === 'regional') {
+    return toFocus === 'cargo' ? t('liba.offer.labelCargoFeeder') : t('liba.offer.labelPassengerRegional');
+  }
+  if (airline.tier === 'lcc') {
+    return toFocus === 'cargo' ? t('liba.offer.labelCargoCarrier') : t('liba.offer.labelLcc');
+  }
+  return toFocus === 'cargo' ? t('liba.offer.labelMajorCargo') : t('liba.offer.labelLegacy');
 }
 
 function buildTrackOffer(
@@ -847,18 +889,26 @@ function buildTrackOffer(
   const newMonthlyPay = estimatedMonthlyPayFor(pilot, airline, aircraftCode);
   const requirements: TrackOffer['requirements'] = [
     {
-      label: `${requiredRating.name} licence`,
+      label: t('liba.track.licenceLabel', { name: requiredRating.name }),
       met: held,
       detail: held
-        ? `${requiredRating.name} is on your licence.`
-        : `Buy the ${requiredRating.name} licence in the Academy for ${formatMoney(requiredRating.cost)}.`,
+        ? t('liba.track.licenceHeld', { name: requiredRating.name })
+        : t('liba.track.licenceBuy', {
+            name: requiredRating.name,
+            cost: formatMoney(requiredRating.cost),
+          }),
     },
   ];
   if (!hasRank) {
     requirements.push({
-      label: `${RANKS[requiredRating.minRank]?.name ?? 'Higher'} rank`,
+      label: t('liba.track.rankLabel', {
+        rank: RANKS[requiredRating.minRank]?.name ?? t('liba.track.higher'),
+      }),
       met: false,
-      detail: `Needs ${RANKS[requiredRating.minRank]?.name ?? 'higher'} rank (you are ${getRank(pilot.rankIndex).name}).`,
+      detail: t('liba.track.rankDetail', {
+        rank: RANKS[requiredRating.minRank]?.name ?? t('liba.track.higherLower'),
+        current: getRank(pilot.rankIndex).name,
+      }),
     });
   }
   const eligible = requirements.every((requirement) => requirement.met);
@@ -940,7 +990,7 @@ export function readyOfferCount(state: CareerState): number {
 /** Decline a track offer. It stays hidden until the next sector refresh. */
 export function declineTrackOffer(state: CareerState, airlineId: string): CareerState {
   const offer = getTrackOffers(state).find((item) => item.airlineId === airlineId);
-  if (!offer) throw new Error('That track offer is no longer available.');
+  if (!offer) throw new Error(t('liba.accept.trackUnavailable'));
   const next = structuredClone(state);
   const refreshIndex = trackOfferRefreshIndex(next.pilot);
   const kept = (next.pilot.declinedTrackOffers ?? []).filter(
@@ -957,15 +1007,15 @@ export function acceptTrackOffer(
   basePreferences?: string[],
 ): { state: CareerState; offer: TrackOffer; baseAward: BaseAward } {
   const next = structuredClone(state);
-  if (next.activeFlight) throw new Error('Finish or abort your active sector before accepting a new contract.');
+  if (next.activeFlight) throw new Error(t('liba.accept.finishActive'));
   const airline = getAirline(airlineId);
   const current = getAirline(next.pilot.employerId);
-  if (!airline) throw new Error('That airline does not exist.');
-  if (!current) throw new Error('You need a current airline contract to accept a track switch offer.');
+  if (!airline) throw new Error(t('liba.apply.noAirline'));
+  if (!current) throw new Error(t('liba.accept.needCurrentContract'));
   const offer = getTrackOffers(next).find((item) => item.airlineId === airlineId);
-  if (!offer) throw new Error('That track offer is no longer available.');
+  if (!offer) throw new Error(t('liba.accept.trackUnavailable'));
   if (!offer.eligible) {
-    throw new Error(offer.blockers.join(' ') || 'You must purchase the required licence before you accept this offer.');
+    throw new Error(offer.blockers.join(' ') || t('liba.accept.buyLicence'));
   }
   const nowIso = new Date().toISOString();
   const award = awardBase(airline, { ...next.pilot, hiredAt: nowIso }, basePreferences, Date.parse(nowIso));
@@ -992,7 +1042,7 @@ export function acceptTrackOffer(
       demand: award.demand,
     },
   ];
-  addLedger(next, 'signing', `Signing bonus — ${airline.name}`, offer.signingBonus);
+  addLedger(next, 'signing', t('liba.ledger.signingBonus', { airline: airline.name }), offer.signingBonus);
   next.pilot.xp += 500;
   return { state: next, offer: { ...offer, baseIata: award.baseIata }, baseAward: award };
 }
@@ -1014,7 +1064,7 @@ function majorOfferReadyForRating(pilot: Pilot, ratingId: string): boolean {
     .some((airline) => {
       const offer = buildOffer(pilot, airline, performance);
       return offer.requirements
-        .filter((requirement) => requirement.label !== 'Fleet type rating')
+        .filter((requirement) => requirement.label !== t('liba.offer.fleetRating'))
         .every((requirement) => requirement.met);
     });
 }
@@ -1022,13 +1072,17 @@ function majorOfferReadyForRating(pilot: Pilot, ratingId: string): boolean {
 export function ratingEligibility(state: CareerState, ratingId: string): RatingEligibility {
   const rating = RATINGS_BY_ID[ratingId];
   const reasons: string[] = [];
-  if (!rating) return { eligible: false, reasons: ['Unknown type rating.'] };
+  if (!rating) return { eligible: false, reasons: [t('liba.elig.unknownRating')] };
   const { pilot } = state;
   const switchOffer = getTrackOffers(state).find((offer) => offer.requiredRatingId === ratingId) ?? null;
-  if (!rating.uses.includes(pilot.focus) && !switchOffer) reasons.push('Not used on your career track.');
-  if (pilot.ratingIds.includes(ratingId)) reasons.push('Already on your licence.');
+  if (!rating.uses.includes(pilot.focus) && !switchOffer) reasons.push(t('liba.elig.notOnTrack'));
+  if (pilot.ratingIds.includes(ratingId)) reasons.push(t('liba.elig.alreadyHeld'));
   if (pilot.rankIndex < rating.minRank) {
-    reasons.push(`Requires ${RANKS[rating.minRank]?.name ?? 'a higher rank'} rank.`);
+    reasons.push(
+      RANKS[rating.minRank]
+        ? t('liba.elig.needRank', { rank: RANKS[rating.minRank].name })
+        : t('liba.elig.needHigherRank'),
+    );
   }
   if (rating.widebody && !switchOffer) {
     const employer = pilot.employerId ? getAirline(pilot.employerId) : null;
@@ -1036,13 +1090,13 @@ export function ratingEligibility(state: CareerState, ratingId: string): RatingE
     if (!employerFliesType && !majorOfferReadyForRating(pilot, ratingId)) {
       reasons.push(
         employer
-          ? `${rating.name} is a widebody type your airline does not fly. Unlock it at an airline that flies it, or meet every other requirement for a major offer that needs it.`
-          : `${rating.name} is a widebody type. Get hired by an airline that flies it, or meet every other requirement for a major offer that needs it.`,
+          ? t('liba.elig.widebodyEmployer', { name: rating.name })
+          : t('liba.elig.widebodyNoEmployer', { name: rating.name }),
       );
     }
   }
   if (pilot.balance < rating.cost) {
-    reasons.push(`Insufficient funds — ${formatMoney(rating.cost - pilot.balance)} more needed.`);
+    reasons.push(t('liba.elig.insufficient', { amount: formatMoney(rating.cost - pilot.balance) }));
   }
   return { eligible: reasons.length === 0, reasons };
 }
@@ -1052,11 +1106,11 @@ export function completeTypeRating(
   ratingId: string,
 ): { state: CareerState; rating: typeof TYPE_RATINGS[number]; promotions: Rank[] } {
   const rating = RATINGS_BY_ID[ratingId];
-  if (!rating) throw new Error('Unknown type rating.');
+  if (!rating) throw new Error(t('liba.elig.unknownRating'));
   const check = ratingEligibility(state, ratingId);
   if (!check.eligible) throw new Error(check.reasons.join(' '));
   const next = structuredClone(state);
-  addLedger(next, 'training', `Type rating — ${rating.name}`, -rating.cost);
+  addLedger(next, 'training', t('liba.ledger.typeRating', { name: rating.name }), -rating.cost);
   next.pilot.ratingIds.push(ratingId);
   next.pilot.xp += 400;
   const promoted = applyPromotions(next);
@@ -1067,14 +1121,19 @@ export function completeTypeRating(
 
 export function canFlyRoute(state: CareerState, route: RouteDef): { ok: boolean; reason: string | null } {
   const { pilot } = state;
-  if (!pilot.employerId) return { ok: false, reason: 'You need an airline job before you can fly a line sector.' };
-  if (route.airlineId !== pilot.employerId) return { ok: false, reason: 'This sector belongs to another airline.' };
+  if (!pilot.employerId) return { ok: false, reason: t('liba.flight.noAirlineJob') };
+  if (route.airlineId !== pilot.employerId) return { ok: false, reason: t('liba.flight.otherAirline') };
   const aircraft = AIRCRAFT[route.aircraftCode];
-  if (!aircraft) return { ok: false, reason: 'Unknown aircraft type.' };
+  if (!aircraft) return { ok: false, reason: t('liba.flight.unknownAircraft') };
   if (!pilot.ratingIds.includes(aircraft.ratingId)) {
-    return { ok: false, reason: `Requires the ${RATINGS_BY_ID[aircraft.ratingId]?.name ?? aircraft.ratingId} type rating.` };
+    return {
+      ok: false,
+      reason: t('liba.flight.needsRating', {
+        rating: RATINGS_BY_ID[aircraft.ratingId]?.name ?? aircraft.ratingId,
+      }),
+    };
   }
-  if (state.activeFlight) return { ok: false, reason: 'Finish or abort your active sector first.' };
+  if (state.activeFlight) return { ok: false, reason: t('liba.flight.finishActive') };
   return { ok: true, reason: null };
 }
 
@@ -1147,9 +1206,12 @@ export function dutyStatus(logs: FlightLog[], nowIso: string, pendingBlockMinute
   let reason: string | null = null;
   if (pendingBlockMinutes > 0) {
     if (onRest && sectors >= MAX_SECTORS_PER_DUTY) {
-      reason = `Duty limit reached: ${sectors} of ${MAX_SECTORS_PER_DUTY} sectors flown in this duty period. Rest 10 hours before the next sector.`;
+      reason = t('liba.duty.limitSectors', { sectors, max: MAX_SECTORS_PER_DUTY });
     } else if (projectedMinutes > DUTY_LIMIT_MINUTES) {
-      reason = `Flight duty limit reached: this sector would make ${(projectedMinutes / 60).toFixed(1)} h of duty, above the ${DUTY_LIMIT_MINUTES / 60} h limit. Rest 10 hours before the next duty period.`;
+      reason = t('liba.duty.limitHours', {
+        hours: (projectedMinutes / 60).toFixed(1),
+        limit: DUTY_LIMIT_MINUTES / 60,
+      });
     }
   }
   return {
@@ -1188,9 +1250,13 @@ export function currencyStatus(career: CareerState, nowIso: string): CurrencySta
   const current = landingsLast90 >= CURRENCY_LANDINGS || inGrace;
   const detail = current
     ? inGrace && landingsLast90 < CURRENCY_LANDINGS
-      ? `In initial currency grace until ${new Date(graceUntilMs).toISOString().slice(0, 10)} (${landingsLast90} of ${CURRENCY_LANDINGS} landings in 90 days)`
-      : `${landingsLast90} landings in the last 90 days`
-    : `Landing currency lapsed: ${landingsLast90} of ${CURRENCY_LANDINGS} landings in 90 days. Complete recurrent training in the Academy.`;
+      ? t('liba.currency.grace', {
+          date: new Date(graceUntilMs).toISOString().slice(0, 10),
+          landings: landingsLast90,
+          required: CURRENCY_LANDINGS,
+        })
+      : t('liba.currency.current', { landings: landingsLast90 })
+    : t('liba.currency.lapsed', { landings: landingsLast90, required: CURRENCY_LANDINGS });
   return {
     current,
     landingsLast90,
@@ -1210,8 +1276,8 @@ function delayFor(routeId: string, conditions: string | null, nowMs: number): { 
   if (hash % 100 < 45) return { minutes: 0, reason: null };
   const badWeather = conditions ? /IFR|LIFR/i.test(conditions) : false;
   const reasons = badWeather
-    ? ['Weather holding', 'Flow control into arrival', 'Low visibility arrival spacing']
-    : ['ATC flow control', 'Late inbound aircraft', 'Gate hold', 'Holding pattern for arrival spacing'];
+    ? [t('liba.delay.weatherHolding'), t('liba.delay.flowControlArrival'), t('liba.delay.lowVisibilitySpacing')]
+    : [t('liba.delay.atcFlowControl'), t('liba.delay.lateInbound'), t('liba.delay.gateHold'), t('liba.delay.holdingSpacing')];
   return { minutes: 10 + (hash % 36), reason: reasons[hash % reasons.length] };
 }
 
@@ -1228,19 +1294,21 @@ function payloadFactorFor(aircraft: { seats: number; payloadT: number }, plan: S
 
 export function startFlight(state: CareerState, routeId: string, intel: FlightIntel = {}): CareerState {
   const route = getRoute(routeId);
-  if (!route) throw new Error('That route is no longer in the schedule.');
+  if (!route) throw new Error(t('liba.flight.routeGone'));
   const check = canFlyRoute(state, route);
-  if (!check.ok) throw new Error(check.reason ?? 'You cannot fly this sector.');
+  if (!check.ok) throw new Error(check.reason ?? t('liba.flight.cannotFly'));
   const nowIso = new Date().toISOString();
   if (state.pilot.employerId) {
     const currency = currencyStatus(state, nowIso);
-    if (!currency.current) throw new Error(`${currency.detail} You cannot start a sector until you are current again.`);
+    if (!currency.current) {
+      throw new Error(t('liba.currency.blocked', { detail: currency.detail }));
+    }
   }
   const airline = getAirline(route.airlineId);
   const aircraft = AIRCRAFT[route.aircraftCode];
   const delay = delayFor(route.id, intel.conditions ?? null, Date.parse(nowIso));
   const duty = dutyStatus(state.log, nowIso, route.blockMinutes, delay.minutes);
-  if (!duty.canStart) throw new Error(duty.reason ?? 'Duty limit reached.');
+  if (!duty.canStart) throw new Error(duty.reason ?? t('liba.duty.limitReached'));
   const next = structuredClone(state);
   const flightId = uid('flt');
   const active: ActiveFlight = {
@@ -1286,16 +1354,21 @@ export function isAircraftAllowedForFreeRoute(airline: Airline, route: RouteDef,
 
 /** Start a free flight. It skips airline, rating, currency and duty rules, and never touches the roster or a reservation. The player may choose any aircraft in the airline fleet that can fly the route. */
 export function startFreeFlight(state: CareerState, routeId: string, aircraftCode?: string): CareerState {
-  if (state.activeFlight) throw new Error('Finish or abort your active sector before starting another.');
+  if (state.activeFlight) throw new Error(t('liba.flight.finishBeforeAnother'));
   const route = getRoute(routeId);
-  if (!route) throw new Error('That route is no longer in the schedule.');
+  if (!route) throw new Error(t('liba.flight.routeGone'));
   const airline = getAirline(route.airlineId);
   const chosenCode = typeof aircraftCode === 'string' && aircraftCode.trim() ? aircraftCode.trim().toUpperCase() : route.aircraftCode;
   const aircraft = AIRCRAFT[chosenCode];
-  if (!airline || !aircraft) throw new Error('That route or aircraft is incomplete.');
+  if (!airline || !aircraft) throw new Error(t('liba.flight.routeAircraftIncomplete'));
   if (!isAircraftAllowedForFreeRoute(airline, route, aircraft)) {
     throw new Error(
-      `${airline.name} cannot fly the ${aircraft.name} on ${route.origin} → ${route.destination}. Pick an aircraft in the airline fleet that matches the route cargo type and range.`,
+      t('liba.flight.freeNotAllowed', {
+        airline: airline.name,
+        aircraft: aircraft.name,
+        origin: route.origin,
+        destination: route.destination,
+      }),
     );
   }
   const blockMinutes = blockMinutesFor(route.distanceNm, aircraft.cruiseKt);
@@ -1338,10 +1411,10 @@ export function startFreeFlight(state: CareerState, routeId: string, aircraftCod
 }
 
 export function divertFlight(state: CareerState): CareerState {
-  if (!state.activeFlight) throw new Error('There is no active flight to divert.');
-  if (state.activeFlight.diversion) throw new Error('This sector is already diverting.');
+  if (!state.activeFlight) throw new Error(t('liba.flight.noActiveToDivert'));
+  if (state.activeFlight.diversion) throw new Error(t('liba.flight.alreadyDiverting'));
   const alternate = state.activeFlight.alternateIata;
-  if (!alternate || alternate === state.activeFlight.destination) throw new Error('This sector has no alternate airport.');
+  if (!alternate || alternate === state.activeFlight.destination) throw new Error(t('liba.flight.noAlternate'));
   const next = structuredClone(state);
   const active = next.activeFlight!;
   const originalDestination = active.destination;
@@ -1352,7 +1425,7 @@ export function divertFlight(state: CareerState): CareerState {
 }
 
 export function bidRoster(state: CareerState, lineId: 'A' | 'B' | 'C', nowIso = new Date().toISOString()): CareerState {
-  if (!['A', 'B', 'C'].includes(lineId)) throw new Error('Choose a valid roster line.');
+  if (!['A', 'B', 'C'].includes(lineId)) throw new Error(t('liba.flight.invalidRosterLine'));
   const next = structuredClone(state);
   next.roster = { weekStart: rosterWeekStart(nowIso), lineId, bidAt: nowIso };
   return next;
@@ -1367,9 +1440,9 @@ export function reserveFlight(
   nowIso = new Date().toISOString(),
 ): CareerState {
   const route = getRoute(routeId);
-  if (!route) throw new Error('That route is no longer in the schedule.');
-  if (!isValidLocalDate(plannedDate)) throw new Error('Choose a valid local date for the reservation.');
-  if (!isValidHhmm(plannedDepartureLocal)) throw new Error('Choose a valid local departure time for the reservation.');
+  if (!route) throw new Error(t('liba.flight.routeGone'));
+  if (!isValidLocalDate(plannedDate)) throw new Error(t('liba.flight.invalidReserveDate'));
+  if (!isValidHhmm(plannedDepartureLocal)) throw new Error(t('liba.flight.invalidReserveTime'));
   const next = structuredClone(state);
   next.reservation = { routeId, plannedDate, plannedDepartureLocal, reservedAt: nowIso };
   return next;
@@ -1442,17 +1515,17 @@ export function completeFlight(
   telemetry: TelemetryVerification | null = null,
 ): CompleteFlightResult {
   const active = state.activeFlight;
-  if (!active) throw new Error('There is no active flight to file.');
+  if (!active) throw new Error(t('liba.flight.noActiveToFile'));
   const route = getRoute(active.routeId);
   const airline = getAirline(active.airlineId);
   const aircraft = AIRCRAFT[active.aircraftCode];
-  if (!route || !airline || !aircraft) throw new Error('The active flight data is incomplete.');
+  if (!route || !airline || !aircraft) throw new Error(t('liba.flight.activeIncomplete'));
   if (!telemetry) {
-    throw new Error('Career sectors and free flights need verified MSFS telemetry. Manual PIREPs are not accepted.');
+    throw new Error(t('liba.flight.telemetryRequired'));
   }
   if (telemetry) {
     if (telemetry.verified !== true || telemetry.source !== 'simconnect') {
-      throw new Error('Only verified MSFS telemetry can be attached to a PIREP.');
+      throw new Error(t('liba.flight.telemetryUnverified'));
     }
     if (
       typeof telemetry.logId !== 'string' ||
@@ -1460,26 +1533,30 @@ export function completeFlight(
       typeof telemetry.receipt !== 'string' ||
       !telemetry.receipt.trim()
     ) {
-      throw new Error('A verified PIREP needs a receipt issued by the local TurnAround server. Restart tracking and land again.');
+      throw new Error(t('liba.flight.telemetryReceipt'));
     }
     if (telemetry.origin !== active.origin || telemetry.destination !== active.destination) {
-      throw new Error('Telemetry does not match the active sector route.');
+      throw new Error(t('liba.flight.telemetryRouteMismatch'));
     }
     const aircraftTitle = typeof telemetry.aircraftTitle === 'string' ? telemetry.aircraftTitle.trim() : '';
     if (!aircraftTitle || typeof telemetry.aircraftRatingId !== 'string' || !telemetry.aircraftRatingId.trim()) {
-      throw new Error('Verified telemetry is missing the MSFS aircraft check. Restart tracking and land again.');
+      throw new Error(t('liba.flight.telemetryAircraftMissing'));
     }
     const titleMatch = matchSimAircraftTitle(aircraftTitle);
     if (!titleMatch) {
-      throw new Error(`MSFS reported "${aircraftTitle}", which is not a recognized aircraft. The verified PIREP is blocked.`);
+      throw new Error(t('liba.flight.telemetryAircraftUnknown', { title: aircraftTitle }));
     }
     if (titleMatch.ratingId !== telemetry.aircraftRatingId) {
-      throw new Error('The MSFS aircraft title does not match its verified type rating. The verified PIREP is blocked.');
+      throw new Error(t('liba.flight.telemetryTitleMismatch'));
     }
     if (telemetry.aircraftRatingId !== aircraft.ratingId) {
       const expectedName = RATINGS_BY_ID[aircraft.ratingId]?.name ?? aircraft.ratingId;
       throw new Error(
-        `This sector needs the ${expectedName}, but MSFS reported ${titleMatch.ratingName} ("${aircraftTitle}"). The verified PIREP is blocked.`,
+        t('liba.flight.telemetryTypeMismatch', {
+          expected: expectedName,
+          reported: titleMatch.ratingName,
+          title: aircraftTitle,
+        }),
       );
     }
   }
@@ -1499,7 +1576,7 @@ export function completeFlight(
     const signed = telemetry.metrics;
     const metricKeys = ['fpm', 'speed', 'centerlineFt', 'rollFt', 'touchdownZoneFt', 'bounces'] as const;
     if (!signed || metricKeys.some((key) => !Number.isFinite(signed[key]) || signed[key] !== cleanMetrics[key])) {
-      throw new Error('Telemetry landing metrics do not match the filed PIREP.');
+      throw new Error(t('liba.flight.metricsMismatch'));
     }
   }
 
@@ -1632,12 +1709,22 @@ export function completeFlight(
     addLedger(
       next,
       'flight',
-      `${active.flightNo} · ${active.origin} → ${active.destination} · Sector pay`,
+      t('liba.ledger.sectorPay', {
+        flightNo: active.flightNo,
+        origin: active.origin,
+        destination: active.destination,
+      }),
       pay.basePay + pay.landingBonus + perDiem + payloadBonus,
       now,
     );
     if (pay.reviewFee > 0) {
-      addLedger(next, 'fee', `Landing review — ${active.flightNo} (unsatisfactory arrival)`, -pay.reviewFee, now);
+      addLedger(
+        next,
+        'fee',
+        t('liba.ledger.landingReviewUnsatisfactory', { flightNo: active.flightNo }),
+        -pay.reviewFee,
+        now,
+      );
     }
   }
   next.activeFlight = null;
@@ -1650,12 +1737,17 @@ export function completeFlight(
 // ───────────────────────────── Currency, salary and roster actions ─────────────────────────────
 
 export function completeRecurrentTraining(state: CareerState, nowIso = new Date().toISOString()): CareerState {
-  if (!state.pilot.employerId) throw new Error('Recurrent training is for line pilots with an airline. Earn a type rating and sign a contract first.');
+  if (!state.pilot.employerId) throw new Error(t('liba.training.recurrentNoAirline'));
   if (state.pilot.balance < RECURRENT_COST) {
-    throw new Error(`Recurrent training costs ${formatMoney(RECURRENT_COST)}; your balance is ${formatMoney(state.pilot.balance)}.`);
+    throw new Error(
+      t('liba.training.recurrentCost', {
+        cost: formatMoney(RECURRENT_COST),
+        balance: formatMoney(state.pilot.balance),
+      }),
+    );
   }
   const next = structuredClone(state);
-  addLedger(next, 'recurrent', 'Recurrent training — Line check', -RECURRENT_COST, nowIso);
+  addLedger(next, 'recurrent', t('liba.ledger.recurrentTraining'), -RECURRENT_COST, nowIso);
   next.pilot.xp += RECURRENT_XP;
   return next;
 }
@@ -1670,16 +1762,16 @@ export function nextSalaryAvailableAt(state: CareerState): string | null {
 
 export function claimMonthlySalary(state: CareerState, nowIso = new Date().toISOString()): CareerState {
   const airline = getAirline(state.pilot.employerId);
-  if (!airline) throw new Error('You need an airline contract to earn a monthly salary.');
+  if (!airline) throw new Error(t('liba.salary.noAirline'));
   const next = nextSalaryAvailableAt(state);
   const now = Date.parse(nowIso);
   if (next && now < Date.parse(next) - 1000) {
-    throw new Error(`Your next monthly salary is available on ${next.slice(0, 10)}.`);
+    throw new Error(t('liba.salary.nextAvailable', { date: next.slice(0, 10) }));
   }
   const rank = getRank(state.pilot.rankIndex);
   const amount = monthlySalaryFor(airline, rank, pathwayPayMultiplier(state.pilot));
   const cloned = structuredClone(state);
-  addLedger(cloned, 'salary', `Monthly salary — ${airline.name}`, amount, nowIso);
+  addLedger(cloned, 'salary', t('liba.ledger.monthlySalary', { airline: airline.name }), amount, nowIso);
   return cloned;
 }
 
@@ -1721,17 +1813,17 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
   if (starterPath) {
     const starterFocus = STARTER_PATH_FOCUS[starterPath];
     const starterRatingId = input.starterRatingId ?? STARTER_DEFAULT_LICENSE[starterPath];
-    if (!starterRatingId || !RATINGS_BY_ID[starterRatingId]) throw new Error('Choose a starting licence.');
+    if (!starterRatingId || !RATINGS_BY_ID[starterRatingId]) throw new Error(t('liba.onb.chooseLicence'));
     if (!STARTER_LICENSES[starterPath].includes(starterRatingId)) {
-      throw new Error('That starting licence is not available for this career path.');
+      throw new Error(t('liba.onb.licenceUnavailable'));
     }
     const topChoices = Array.from(new Set((input.starterAirlineIds ?? []).map((id) => id.trim()).filter(Boolean))).slice(0, 3);
-    if (topChoices.length === 0) throw new Error('Choose at least one airline for your start.');
+    if (topChoices.length === 0) throw new Error(t('liba.onb.chooseStartAirline'));
     const choiceAirlines = topChoices.map((id) => {
       const airline = getAirline(id);
-      if (!airline) throw new Error('Choose an airline from the list.');
+      if (!airline) throw new Error(t('liba.onb.chooseAirlineFromList'));
       if (!airlineMatchesStarter(starterPath, airline, starterRatingId)) {
-        throw new Error('Choose airlines that match your starting licence and career path.');
+        throw new Error(t('liba.onb.airlineMismatch'));
       }
       return airline;
     });
@@ -1757,7 +1849,7 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
       status: index === selectedIndex ? 'hired' : 'denied',
     }));
     const starterCode = starterAircraftCodeFor(hiredAirline) ?? hiredAirline.fleet.find((code) => AIRCRAFT[code]?.ratingId === starterRatingId) ?? null;
-    if (!starterCode) throw new Error('No starter aircraft is available for the selected airline.');
+    if (!starterCode) throw new Error(t('liba.onb.noStarterAircraft'));
     const pilot: Pilot = {
       name,
       focus: starterFocus,
@@ -1797,7 +1889,7 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
         id: uid('led'),
         timestamp: now,
         type: 'opening',
-        description: `First officer joining advance — ${hiredAirline.name}`,
+        description: t('liba.ledger.joiningAdvance', { airline: hiredAirline.name }),
         amount: REGIONAL_ADVANCE,
       },
     ];
@@ -1809,16 +1901,16 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
     if (topChoices.length > 0) {
       const choiceAirlines = topChoices.map((id) => {
         const airline = getAirline(id);
-        if (!airline) throw new Error('Choose an airline from the list.');
-        if (airline.cargo !== (focus === 'cargo')) throw new Error('Choose an airline that matches your career focus.');
+        if (!airline) throw new Error(t('liba.onb.chooseAirlineFromList'));
+        if (airline.cargo !== (focus === 'cargo')) throw new Error(t('liba.onb.chooseAirlineFocus'));
         if (airline.tier !== 'regional' && airline.tier !== 'lcc') {
-          throw new Error('Choose regional or low-cost airlines for your fast start.');
+          throw new Error(t('liba.onb.chooseRegionalOrLcc'));
         }
         return airline;
       });
       const firstAirline = choiceAirlines[0];
       const firstAircraftCode = starterAircraftCodeFor(firstAirline);
-      if (!firstAircraftCode) throw new Error('No starter aircraft is available for your first airline choice.');
+      if (!firstAircraftCode) throw new Error(t('liba.onb.noStarterAircraftFirst'));
       const firstAircraft = AIRCRAFT[firstAircraftCode];
       const pilot: Pilot = {
         name,
@@ -1881,7 +1973,7 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
           id: uid('led'),
           timestamp: now,
           type: 'opening',
-          description: `First officer joining advance — ${openingAirline.name}`,
+          description: t('liba.ledger.joiningAdvance', { airline: openingAirline.name }),
           amount: REGIONAL_ADVANCE,
         },
       ];
@@ -1890,10 +1982,10 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
 
     const airline = getAirline(input.starterAirlineId);
     if (!airline || airline.tier !== 'regional' || !airline.starterAircraft) {
-      throw new Error('Choose a regional partner airline to start your career.');
+      throw new Error(t('liba.onb.chooseRegionalPartner'));
     }
     if (airline.cargo !== (focus === 'cargo')) {
-      throw new Error('Choose a regional airline that matches your career focus.');
+      throw new Error(t('liba.onb.chooseRegionalFocus'));
     }
     const aircraft = AIRCRAFT[airline.starterAircraft];
     const pilot: Pilot = {
@@ -1934,7 +2026,7 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
         id: uid('led'),
         timestamp: now,
         type: 'opening',
-        description: `First officer joining advance — ${airline.name}`,
+        description: t('liba.ledger.joiningAdvance', { airline: airline.name }),
         amount: REGIONAL_ADVANCE,
       },
     ];
@@ -1967,7 +2059,7 @@ export function createCareer(input: OnboardingInput, options: { roll?: () => num
       id: uid('led'),
       timestamp: now,
       type: 'opening',
-      description: 'Cadet training fund',
+      description: t('liba.ledger.cadetFund'),
       amount: CADET_FUNDS,
     },
   ];
@@ -2075,49 +2167,49 @@ export function createDemoCareer(): CareerState {
       id: uid('led'),
       timestamp: new Date(now - 470 * 86400000).toISOString(),
       type: 'opening',
-      description: 'Career opening balance',
+      description: t('liba.ledger.openingBalance'),
       amount: 30000,
     },
     {
       id: uid('led'),
       timestamp: new Date(now - 420 * 86400000).toISOString(),
       type: 'training',
-      description: 'Type rating — Airbus A320 family',
+      description: t('liba.ledger.typeRating', { name: 'Airbus A320 family' }),
       amount: -19500,
     },
     {
       id: uid('led'),
       timestamp: new Date(now - 350 * 86400000).toISOString(),
       type: 'training',
-      description: 'Type rating — Boeing 787',
+      description: t('liba.ledger.typeRating', { name: 'Boeing 787' }),
       amount: -30000,
     },
     {
       id: uid('led'),
       timestamp: new Date(now - 290 * 86400000).toISOString(),
       type: 'training',
-      description: 'Type rating — Boeing 777',
+      description: t('liba.ledger.typeRating', { name: 'Boeing 777' }),
       amount: -34000,
     },
     {
       id: uid('led'),
       timestamp: new Date(now - 260 * 86400000).toISOString(),
       type: 'promotion',
-      description: 'Promotion bonus — Senior First Officer',
+      description: t('liba.ledger.promotionBonus', { rank: t('rank.sfo.name') }),
       amount: 5000,
     },
     {
       id: uid('led'),
       timestamp: new Date(now - 215 * 86400000).toISOString(),
       type: 'promotion',
-      description: 'Promotion bonus — Captain',
+      description: t('liba.ledger.promotionBonus', { rank: t('rank.captain.name') }),
       amount: 10000,
     },
     {
       id: uid('led'),
       timestamp: hiredAt,
       type: 'signing',
-      description: 'Signing bonus — JetBlue Airways',
+      description: t('liba.ledger.signingBonus', { airline: 'JetBlue Airways' }),
       amount: 22000,
     },
   );
@@ -2195,7 +2287,11 @@ export function createDemoCareer(): CareerState {
       id: uid('led'),
       timestamp: date,
       type: 'flight',
-      description: `${route.flightNo} · ${route.origin} → ${route.destination} · Sector pay`,
+      description: t('liba.ledger.sectorPay', {
+        flightNo: route.flightNo,
+        origin: route.origin,
+        destination: route.destination,
+      }),
       amount: pay.basePay + pay.landingBonus,
     });
     if (pay.reviewFee > 0) {
@@ -2203,7 +2299,7 @@ export function createDemoCareer(): CareerState {
         id: uid('led'),
         timestamp: date,
         type: 'fee',
-        description: `Landing review — ${route.flightNo}`,
+        description: t('liba.ledger.landingReview', { flightNo: route.flightNo }),
         amount: -pay.reviewFee,
       });
     }

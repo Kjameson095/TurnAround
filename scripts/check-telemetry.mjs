@@ -66,6 +66,7 @@ function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, s
     sample.slew ? 1 : 0,
     sample.simRate ?? 1,
     sample.simTime ?? sample.t / 1000,
+    sample.gearExtPct === undefined ? (sample.gearDown === false ? 0 : 100) : sample.gearExtPct,
   ];
   const ints = [
     sample.onGround ? 1 : 0,
@@ -92,6 +93,18 @@ function emitSimObjectData(handle, sample, zulu = { year: 0, month: 0, day: 0, s
     remaining: () => titleBytes,
   };
   handle.emit('simObjectData', { requestID: 2, data: buffer });
+}
+
+function emitAtcModelData(handle, atcModel, modelBytes = 256) {
+  const buffer = {
+    readString256: () => {
+      if (modelBytes < 256) throw new RangeError('Illegal offset: short ATC model');
+      return atcModel;
+    },
+    readString: (length) => String(atcModel).slice(0, length),
+    remaining: () => modelBytes,
+  };
+  handle.emit('simObjectData', { requestID: 4, data: buffer });
 }
 
 let checks = 0;
@@ -158,6 +171,7 @@ function buildFlight({
   windDirection = 280,
   windSpeedKt = 8,
   aircraftTitle = 'FlyByWire A32NX',
+  aircraftAtcModel = null,
 } = {}) {
   const map = customAirports || airports;
   const originAp = map[origin];
@@ -172,7 +186,7 @@ function buildFlight({
   const samples = [];
   let t = Date.parse('2026-12-23T12:00:00Z');
   const push = (dtSeconds, sample) => {
-    samples.push({ aircraftTitle, simRate: timeScale, t, ...sample });
+    samples.push({ aircraftTitle, aircraftAtcModel, simRate: timeScale, t, ...sample });
     t += (dtSeconds * 1000) / timeScale;
   };
 
@@ -663,6 +677,23 @@ console.log('Anti-cheat and verification failures');
   ok(/verified PIREP is blocked/i.test(unknownAircraft.session.failure.message), 'unknown aircraft message says the verified PIREP is blocked');
 }
 {
+  // MSFS 2024 can report a short encrypted title (for example O1AEWF for the Fenix A320 family).
+  // The ATC model then names the variant: ATCCOM.AC_MODEL A319/A320/A321.0.text.
+  for (const variant of ['A319', 'A320', 'A321']) {
+    const fenix = runFlight({ aircraftTitle: 'ENCRYPTED CODE', aircraftAtcModel: `ATCCOM.AC_MODEL ${variant}.0.text` });
+    eq(fenix.session.state, 'complete', `Fenix ${variant} with an encrypted title completes through the ATC model`);
+    eq(fenix.session.verification.aircraftTitle, variant, `ATC model fallback records ${variant} as the aircraft identity`);
+    eq(fenix.session.verification.aircraftRatingId, 'a320', `ATC model fallback records the A320 family rating for ${variant}`);
+  }
+  const obfuscated = runFlight({ aircraftTitle: 'O1AEWF', aircraftAtcModel: 'ATCCOM.AC_MODEL A320.0.text' });
+  eq(obfuscated.session.state, 'complete', 'the reported O1AEWF title is recognized as the Fenix A320 family');
+  eq(obfuscated.session.verification.aircraftTitle, 'O1AEWF', 'the recognized O1AEWF title is kept in the verification record');
+  eq(obfuscated.session.verification.aircraftRatingId, 'a320', 'O1AEWF records the A320 family rating');
+  const unknownModel = runFlight({ aircraftTitle: 'ENCRYPTED CODE', aircraftAtcModel: 'ATCCOM.AC_MODEL ZZ9.0.text' });
+  eq(unknownModel.session.state, 'failed', 'an encrypted title with an unknown ATC model still fails');
+  ok(/ATC model "ATCCOM.AC_MODEL ZZ9.0.text"/.test(unknownModel.session.failure.message), 'failure message includes the ATC model when it is present');
+}
+{
   const missingTitle = runFlight({ aircraftTitle: '' });
   eq(missingTitle.session.state, 'failed', 'missing aircraft title at takeoff fails');
   ok(/did not report an aircraft title/i.test(missingTitle.session.failure.message), 'missing title message explains the title was not reported');
@@ -827,12 +858,14 @@ console.log('Telemetry manager');
   const connected = manager.getStatus();
   ok(connected.connected && connected.sim === 'MSFS Test', 'manager connects and reports the simulator name');
   eq(connected.phase, 'connected', 'phase is connected');
-  eq(fakeHandle.definitions.length, 39, '39 SimConnect variables are registered, including landing detector and aircraft title');
+  eq(fakeHandle.definitions.length, 41, '41 SimConnect variables are registered, including landing detector, gear extension, aircraft title and ATC model');
   eq(fakeHandle.definitions[18][1], 'LIGHT TAXI', 'taxi light variable is registered');
   eq(fakeHandle.definitions[21][1], 'LIGHT NAV', 'nav light variable is registered');
   eq(fakeHandle.definitions[37][1], 'ABSOLUTE TIME', 'absolute simulator time is registered');
-  eq(fakeHandle.definitions[38][1], 'TITLE', 'aircraft title variable is registered');
-  eq(fakeHandle.requests.length, 1, 'one periodic data request is sent');
+  eq(fakeHandle.definitions[38][1], 'GEAR TOTAL PCT EXTENDED', 'gear extension variable is registered');
+  eq(fakeHandle.definitions[39][1], 'TITLE', 'aircraft title variable is registered');
+  eq(fakeHandle.definitions[40][1], 'ATC MODEL', 'ATC model variable is registered in its own definition');
+  eq(fakeHandle.requests.length, 2, 'periodic data requests are sent for the main sample and the ATC model');
   eq(fakeHandle.subscribedEvents.length, 1, 'the simulator flight-state system event is subscribed on connect');
   eq(fakeHandle.subscribedEvents[0][1], 'Sim', 'the Sim system event tracks when a flight is active');
   eq(fakeHandle.mappedEvents.length, 4, 'four SimConnect time events are mapped on connect');
@@ -854,7 +887,7 @@ console.log('Telemetry manager');
     simulatorTimeUtc: '2026-12-23T14:27:00.000Z',
   });
   eq(armResult.status.session.state, 'waiting', 'manager arms a tracking session');
-  eq(fakeHandle.requests.length, 2, 'arming a sector re-requests aircraft data while connected');
+  eq(fakeHandle.requests.length, 4, 'arming a sector re-requests aircraft data and the ATC model while connected');
   ok(armResult.status.timeSync && armResult.status.timeSync.appliedAt, 'armed planned time is sent to MSFS when connected');
   eq(fakeHandle.transmittedEvents.length, 4, 'simulator time sends year, day, hours and minutes');
   eq(
@@ -888,6 +921,7 @@ console.log('Telemetry manager');
   for (const sample of fake.samples) {
     fakeNow = sample.t;
     const simClock = new Date(plannedClockMs + (sample.t - fake.samples[0].t));
+    emitAtcModelData(fakeHandle, 'ATCCOM.AC_MODEL A320.0.text');
     emitSimObjectData(fakeHandle, sample, {
       year: simClock.getUTCFullYear(),
       month: simClock.getUTCMonth() + 1,
@@ -898,6 +932,7 @@ console.log('Telemetry manager');
   const after = manager.getStatus();
   eq(after.session.state, 'complete', 'mock SimConnect packets complete the session');
   eq(after.simAircraftTitle, 'FlyByWire A32NX', 'aircraft title is reported from SimConnect for add-on recognition');
+  eq(after.simAircraftAtcModel, 'ATCCOM.AC_MODEL A320.0.text', 'ATC model is reported from its own SimConnect definition');
   ok(after.timeSync && after.timeSync.clockMatches === true, 'UTC clock read-back confirms the planned simulator time');
   ok(after.timeSync && Boolean(after.timeSync.clockCheckedAt), 'UTC clock read-back records when the clock was checked');
   eq(after.session.verification.runway.ident, fake.landEnd.ident, 'mock session verification uses the destination runway');
@@ -934,6 +969,7 @@ console.log('Telemetry manager');
   const dropped = manager.getStatus();
   ok(!dropped.connected && dropped.phase === 'disconnected', 'sim quit drops the connection');
   eq(dropped.simAircraftTitle, null, 'aircraft title clears when MSFS drops');
+  eq(dropped.simAircraftAtcModel, null, 'ATC model clears when MSFS drops');
   manager.stop();
   ok(fakeHandle.closed, 'stop closes the SimConnect handle');
   assert.throws(() => manager.arm({ flightId: 'x', origin: 'LHR', destination: 'CDG' }), /aircraft type/i);
@@ -1098,7 +1134,7 @@ console.log('Telemetry manager');
   cockpitNow += 30000;
   const requestsBeforeCockpit = cockpitHandle.requests.length;
   cockpitHandle.emit('event', { clientEventId: simEventId, data: 1 });
-  eq(cockpitHandle.requests.length, requestsBeforeCockpit + 1, 'entering the cockpit re-requests aircraft data');
+  eq(cockpitHandle.requests.length, requestsBeforeCockpit + 2, 'entering the cockpit re-requests aircraft data and the ATC model');
   eq(cockpitHandle.transmittedEvents.length, 8, 'entering the cockpit applies the planned time again');
   eq(
     cockpitHandle.transmittedEvents.slice(4).map((entry) => entry[2]).join(','),
@@ -1108,7 +1144,7 @@ console.log('Telemetry manager');
   eq(cockpitManager.getStatus().timeSync?.appliedAt, new Date(cockpitNow).toISOString(), 'the cockpit reapply records a fresh applied time');
   cockpitHandle.emit('event', { clientEventId: simEventId, data: 1 });
   eq(cockpitHandle.transmittedEvents.length, 8, 'repeated in-flight notifications do not resend the time');
-  eq(cockpitHandle.requests.length, requestsBeforeCockpit + 1, 'repeated in-flight notifications do not re-request data');
+  eq(cockpitHandle.requests.length, requestsBeforeCockpit + 2, 'repeated in-flight notifications do not re-request data');
   cockpitManager.stop();
 }
 {
@@ -1205,6 +1241,7 @@ console.log('Telemetry manager');
     0,
     0,
     0,
+    100,
   ];
   const ints = [
     badTitleFlight.samples[0].onGround ? 1 : 0,
@@ -1241,6 +1278,64 @@ console.log('Telemetry manager');
   badTitleManager.stop();
 }
 {
+  // A short ATC MODEL packet keeps the last known model and still loads the main sample.
+  const atcHandle = fakeSimConnectHandle();
+  const atcFlight = buildFlight();
+  const atcManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => atcFlight.samples[0].t,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS ATC Model' }, handle: atcHandle }),
+  });
+  atcManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  emitAtcModelData(atcHandle, 'ATCCOM.AC_MODEL A319.0.text', 248);
+  eq(atcManager.getStatus().error, null, 'a shorter ATC model packet does not set an error');
+  eq(atcManager.getStatus().simAircraftAtcModel, 'ATCCOM.AC_MODEL A319.0.text', 'a shorter ATC model packet is still read');
+  emitAtcModelData(atcHandle, '', 0);
+  eq(atcManager.getStatus().error, null, 'a packet with no ATC model bytes does not set an error');
+  eq(atcManager.getStatus().simAircraftAtcModel, 'ATCCOM.AC_MODEL A319.0.text', 'a packet with no ATC model bytes keeps the last known model');
+  emitSimObjectData(atcHandle, atcFlight.samples[0]);
+  ok(atcManager.getStatus().live?.gsKt === atcFlight.samples[0].gsKt, 'the main sample loads with a separate ATC model definition');
+  atcManager.stop();
+}
+{
+  // End-to-end: an obfuscated Fenix title plus ATC model completes a tracked sector.
+  const fenixHandle = fakeSimConnectHandle();
+  const fenixFlight = buildFlight({ aircraftTitle: 'O1AEWF' });
+  let fenixNow = fenixFlight.samples[0].t;
+  const fenixManager = new TelemetryManager({
+    supported: true,
+    airports,
+    now: () => fenixNow,
+    retryMs: 60000,
+    openSimConnect: async () => ({ recvOpen: { applicationName: 'MSFS Fenix' }, handle: fenixHandle }),
+  });
+  fenixManager.start();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  fenixManager.arm({
+    flightId: 'flt_fenix',
+    origin: 'LHR',
+    destination: 'CDG',
+    startedAt: '2026-12-23T11:55:00.000Z',
+    aircraftCode: 'A320',
+  });
+  for (const sample of fenixFlight.samples) {
+    fenixNow = sample.t;
+    emitAtcModelData(fenixHandle, 'ATCCOM.AC_MODEL A319.0.text');
+    emitSimObjectData(fenixHandle, sample, { year: 2026, month: 12, day: 23, seconds: 12 * 3600 }, 'O1AEWF');
+  }
+  const fenixStatus = fenixManager.getStatus();
+  eq(fenixStatus.session.state, 'complete', 'Fenix A319 with title O1AEWF completes through the ATC model');
+  eq(fenixStatus.simAircraftTitle, 'O1AEWF', 'the encrypted Fenix title is still shown as reported');
+  eq(fenixStatus.simAircraftAtcModel, 'ATCCOM.AC_MODEL A319.0.text', 'the Fenix ATC model is reported');
+  eq(fenixStatus.session.aircraftTitle, 'O1AEWF', 'the session keeps the reported title for verification');
+  eq(fenixStatus.session.aircraftRatingId, 'a320', 'the Fenix A320 family rating is recorded');
+  eq(fenixStatus.session.verification.aircraftTitle, 'O1AEWF', 'the verification record signs the reported title');
+  fenixManager.stop();
+}
+{
   // A packet that is short before TITLE gets a clear error in the telemetry card.
   const shortPacketHandle = fakeSimConnectHandle();
   const shortPacketManager = new TelemetryManager({
@@ -1263,7 +1358,7 @@ console.log('Telemetry manager');
   });
   eq(
     shortPacketManager.getStatus().error,
-    'Telemetry data could not be read: the aircraft data packet was shorter than the expected 264 bytes.',
+    'Telemetry data could not be read: the aircraft data packet was shorter than the expected 272 bytes.',
     'a packet that is short before TITLE shows a clear error',
   );
   shortPacketManager.stop();

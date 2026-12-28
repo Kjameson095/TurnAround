@@ -84,7 +84,8 @@ const BASE_TYPE_RATINGS: TypeRating[] = [
     aircraftNote: 'A319, A320, A321, A320neo & A321neo',
     simModels: [
       { name: 'FlyByWire A32NX', source: 'freeware', match: ['flybywire a32nx', 'fbw a32nx', 'a32nx'] },
-      { name: 'Fenix A319/A320/A321', source: 'payware', match: ['fenix a319', 'fenix a320', 'fenix a321'] },
+      // "o1aewf" is the short title MSFS 2024 reports for the Fenix A320 in an encrypted package.
+      { name: 'Fenix A319/A320/A321', source: 'payware', match: ['fenix a319', 'fenix a320', 'fenix a321', 'fenixa319', 'fenixa320', 'fenixa321', 'fnx a319', 'fnx a320', 'fnx a321', 'o1aewf'] },
       { name: 'Microsoft/iniBuilds A320neo', source: 'included', match: ['inibuilds a320', 'asobo a320', 'microsoft a320'] },
     ],
   },
@@ -245,7 +246,8 @@ const GENERIC_SIM_MODELS: Record<string, { name: string; match: string[] }> = {
   crj: { name: 'Bombardier CRJ family names', match: ['canadair crj', 'bombardier crj', 'crj 200', 'crj 550', 'crj 700', 'crj 900', 'crj 1000', 'crj2', 'crj7', 'crj9'] },
   e175: { name: 'Embraer E-Jet family names', match: ['embraer 170', 'embraer 175', 'embraer 190', 'embraer 195', 'embraer e170', 'embraer e175', 'embraer e190', 'embraer e195'] },
   b737: { name: 'Boeing 737 family names', match: ['boeing 737', '737 700', '737 800', '737 900', '737 max', 'b738', 'b739', 'b38m'] },
-  a320: { name: 'Airbus A320 family names', match: ['airbus a319', 'airbus a320', 'airbus a321', 'airbus a319neo', 'airbus a320neo', 'airbus a321neo', 'a20n', 'a21n'] },
+  // Bare type codes also match ATC MODEL values such as "ATCCOM.AC_MODEL A319.0.text".
+  a320: { name: 'Airbus A320 family names', match: ['airbus a319', 'airbus a320', 'airbus a321', 'airbus a319neo', 'airbus a320neo', 'airbus a321neo', 'a319', 'a320', 'a321', 'a20n', 'a21n'] },
   a220: { name: 'Airbus A220 family names', match: ['airbus a220', 'a220 100', 'a220 300'] },
   b767f: { name: 'Boeing 767 family names', match: ['boeing 767', '767 300er', '767 300f', '767 300', '767 freighter'] },
   a330: { name: 'Airbus A330 family names', match: ['airbus a330', 'a330 200', 'a330 300', 'a330 900', 'a330 200f'] },

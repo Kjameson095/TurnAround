@@ -855,6 +855,8 @@ export interface TelemetryStatus {
   timeSync?: TelemetryTimeSync | null;
   /** Aircraft title reported by MSFS through SimConnect. */
   simAircraftTitle?: string | null;
+  /** ATC model reported by MSFS through SimConnect, used when the title is a short code. */
+  simAircraftAtcModel?: string | null;
 }
 
 export interface TelemetryClaimResult {

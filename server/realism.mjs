@@ -87,14 +87,14 @@ export function realismChecksFor(live, phase) {
 
   let landingTone = 'neutral';
   if (takeoffOrLanding || belowTenThousand) landingTone = live.landingLights ? 'good' : 'warn';
-  else if (!airborne && !taxiing) landingTone = live.landingLights ? 'warn' : 'neutral';
+  else if (!airborne && !taxiing) landingTone = 'neutral';
   checks.push({ id: 'landing-lights', label: REALISM_CHECK_LABELS['landing-lights'], tone: landingTone });
 
   const taxiTone = taxiing ? (live.taxiLights ? 'good' : 'warn') : 'neutral';
   checks.push({ id: 'taxi-lights', label: REALISM_CHECK_LABELS['taxi-lights'], tone: taxiTone });
 
   let strobeTone = live.strobeLights ? 'warn' : 'good';
-  if (parked) strobeTone = live.strobeLights ? 'warn' : 'neutral';
+  if (parked) strobeTone = 'neutral';
   else if (!taxiing) strobeTone = live.strobeLights ? 'good' : 'warn';
   checks.push({ id: 'strobes', label: REALISM_CHECK_LABELS.strobes, tone: strobeTone });
 

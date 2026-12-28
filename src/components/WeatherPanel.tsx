@@ -24,6 +24,7 @@ import { getAirport } from '../data/airports';
 import { requestWeather } from '../lib/api';
 import { formatUtcClock } from '../lib/aviation';
 import { formatNumberAuto } from '../lib/locale';
+import { t } from '../lib/i18n';
 import {
   WEATHER_SOURCE_OPTIONS,
   flightCategoryTone,
@@ -66,13 +67,20 @@ function roleFor(icao: string, originIcao: string, destIcao: string, altIcao: st
   return 'Airport';
 }
 
+function roleLabel(role: string): string {
+  if (role === 'Departure') return t('wx.role.departure');
+  if (role === 'Arrival') return t('wx.role.arrival');
+  if (role === 'Alternate') return t('wx.role.alternate');
+  return t('wx.role.airport');
+}
+
 function NetworkBlock({ name, network, icaos }: { name: string; network: NetworkSummary | null; icaos: string[] }) {
   if (!network) {
     return (
       <div className="atc-net">
         <div className="atc-net__title">
           <strong>{name}</strong>
-          <span className="atc-net__stats atc-net__stats--off">Feed unavailable</span>
+          <span className="atc-net__stats atc-net__stats--off">{t('wx.atc.feedUnavailable')}</span>
         </div>
       </div>
     );
@@ -84,11 +92,14 @@ function NetworkBlock({ name, network, icaos }: { name: string; network: Network
         {network.connected ? (
           <span className="atc-net__stats">
             <span className="atc-live-dot" aria-hidden="true" />
-            {formatNumberAuto(network.pilotsOnline)} pilots · {formatNumberAuto(network.totalControllers)} controllers
+            {t('wx.atc.pilotsControllers', {
+              pilots: formatNumberAuto(network.pilotsOnline),
+              controllers: formatNumberAuto(network.totalControllers),
+            })}
             <span className="atc-net__updated">{hmmZ(network.updatedAt)}</span>
           </span>
         ) : (
-          <span className="atc-net__stats atc-net__stats--off">{network.error ?? 'Feed unavailable'}</span>
+          <span className="atc-net__stats atc-net__stats--off">{network.error ?? t('wx.atc.feedUnavailable')}</span>
         )}
       </div>
       {network.connected && (
@@ -111,8 +122,8 @@ function NetworkBlock({ name, network, icaos }: { name: string; network: Network
                         {controller.frequency ? ` · ${controller.frequency}` : ''}
                       </span>
                     ))}
-                    {more > 0 && <span className="atc-chip atc-chip--more">+{more} more</span>}
-                    {controllers.length === 0 && <span className="atc-none">No controllers online</span>}
+                    {more > 0 && <span className="atc-chip atc-chip--more">{t('wx.atc.more', { count: more })}</span>}
+                    {controllers.length === 0 && <span className="atc-none">{t('wx.atc.noControllers')}</span>}
                   </div>
                   {atis && (
                     <span className="atc-atis" title={atis.text}>
@@ -163,7 +174,7 @@ export function WeatherPanel({
       snapshotRef.current?.({ ...snapshot, routeKey: codesKey });
     };
     if (codes.length < 2) {
-      const message = 'Airport weather is unavailable for this sector.';
+      const message = t('wx.airportUnavailable');
       setLoading(false);
       setError(message);
       setResponse(null);
@@ -186,7 +197,7 @@ export function WeatherPanel({
       })
       .catch((err: unknown) => {
         if (ticket !== requestId.current) return;
-        const message = err instanceof Error ? err.message : 'Weather request failed.';
+        const message = err instanceof Error ? err.message : t('wx.requestFailed');
         setResponse(null);
         setLoading(false);
         setError(message);
@@ -208,28 +219,28 @@ export function WeatherPanel({
   const atcIcaos = [originIcao, destIcao].filter(Boolean);
 
   return (
-    <section className="wx" aria-label="Live weather and ATC">
+    <section className="wx" aria-label={t('wx.sectionAria')}>
       <div className="wx-head">
         <div>
           <div className="eyebrow eyebrow--plain">
             <span className="eyebrow__tick" />
-            Weather &amp; ATC
+            {t('wx.eyebrow')}
           </div>
-          <h3 className="wx-title">Live briefing</h3>
+          <h3 className="wx-title">{t('wx.title')}</h3>
         </div>
         <button
           type="button"
           className="icon-btn"
           onClick={() => setRefreshTick((value) => value + 1)}
           disabled={loading}
-          aria-label="Refresh weather"
-          title="Refresh weather"
+          aria-label={t('wx.refresh')}
+          title={t('wx.refresh')}
         >
           <RefreshCw size={17} className={loading ? 'spin' : ''} />
         </button>
       </div>
 
-      <div className="wx-sources" role="tablist" aria-label="Weather source">
+      <div className="wx-sources" role="tablist" aria-label={t('wx.sourceAria')}>
         {WEATHER_SOURCE_OPTIONS.map((option) => (
           <button
             key={option.id}
@@ -248,7 +259,7 @@ export function WeatherPanel({
         {activeOption.hint}
         {onOpenIntegrations && source !== 'vatsim' && source !== 'auto' && (
           <button type="button" className="wx-hint__link" onClick={onOpenIntegrations}>
-            Set up
+            {t('wx.setUp')}
           </button>
         )}
       </p>
@@ -257,10 +268,10 @@ export function WeatherPanel({
         <div className="callout callout--bad wx-error" role="alert">
           <AlertTriangle size={16} />
           <div>
-            <strong>Weather request failed.</strong> {error}
+            <strong>{t('wx.requestFailed')}</strong> {error}
             <div style={{ marginTop: 8 }}>
               <button type="button" className="btn btn--sm btn--outline" onClick={() => setRefreshTick((value) => value + 1)}>
-                <RefreshCw size={13} /> Try again
+                <RefreshCw size={13} /> {t('wx.tryAgain')}
               </button>
             </div>
           </div>
@@ -276,7 +287,7 @@ export function WeatherPanel({
               <div className="skeleton" style={{ width: '80%', height: 34, marginTop: 10 }} />
             </div>
           ))}
-          <span className="sr-only">Loading live weather…</span>
+          <span className="sr-only">{t('wx.loadingLive')}</span>
         </div>
       )}
 
@@ -292,7 +303,7 @@ export function WeatherPanel({
                 <article className={`wx-card ${airport.available ? '' : 'wx-card--empty'}`} key={airport.icao}>
                   <div className="wx-card__head">
                     <div className="wx-card__place">
-                      <span className={`wx-card__role wx-card__role--${role.toLowerCase()}`}>{role}</span>
+                      <span className={`wx-card__role wx-card__role--${role.toLowerCase()}`}>{roleLabel(role)}</span>
                       <span className="wx-card__iata">{place?.iata ?? airport.icao}</span>
                       <span className="wx-card__icao mono">{airport.icao}</span>
                       <span className="wx-card__city">
@@ -302,14 +313,14 @@ export function WeatherPanel({
                     {airport.available && decoded ? (
                       <span className={`wx-cat wx-cat--${tone}`}>{decoded.flightCategory}</span>
                     ) : (
-                      <span className="wx-cat wx-cat--none">NO DATA</span>
+                      <span className="wx-cat wx-cat--none">{t('wx.noData')}</span>
                     )}
                   </div>
 
                   {!airport.available ? (
                     <div className="wx-unavailable">
                       <AlertCircle size={15} />
-                      <p>{airport.note ?? `${airport.source} weather is not available for ${airport.icao}.`}</p>
+                      <p>{airport.note ?? t('wx.airportNoData', { source: airport.source, icao: airport.icao })}</p>
                     </div>
                   ) : (
                     decoded && (
@@ -318,28 +329,28 @@ export function WeatherPanel({
                           <div className="wx-metric">
                             <span className="wx-metric__icon"><Wind size={14} /></span>
                             <div>
-                              <span className="wx-metric__label">Wind</span>
+                              <span className="wx-metric__label">{t('wx.metric.wind')}</span>
                               <span className="wx-metric__value">{formatWind(decoded)}</span>
                             </div>
                           </div>
                           <div className="wx-metric">
                             <span className="wx-metric__icon"><Eye size={14} /></span>
                             <div>
-                              <span className="wx-metric__label">Visibility</span>
+                              <span className="wx-metric__label">{t('wx.metric.visibility')}</span>
                               <span className="wx-metric__value">{formatVisibility(decoded)}</span>
                             </div>
                           </div>
                           <div className="wx-metric">
                             <span className="wx-metric__icon"><Cloud size={14} /></span>
                             <div>
-                              <span className="wx-metric__label">Cloud</span>
+                              <span className="wx-metric__label">{t('wx.metric.cloud')}</span>
                               <span className="wx-metric__value">{formatClouds(decoded)}</span>
                             </div>
                           </div>
                           <div className="wx-metric">
                             <span className="wx-metric__icon"><Thermometer size={14} /></span>
                             <div>
-                              <span className="wx-metric__label">Temp / dewpoint</span>
+                              <span className="wx-metric__label">{t('wx.metric.temp')}</span>
                               <span className="wx-metric__value">{formatTemperature(decoded)}</span>
                             </div>
                           </div>
@@ -347,7 +358,7 @@ export function WeatherPanel({
                             <div className="wx-metric">
                               <span className="wx-metric__icon"><Gauge size={14} /></span>
                               <div>
-                                <span className="wx-metric__label">Altimeter</span>
+                                <span className="wx-metric__label">{t('wx.metric.altimeter')}</span>
                                 <span className="wx-metric__value">
                                   {formatAltimeter(decoded)}
                                   {decoded.altimeterHpa !== null && decoded.altimeterInHg !== null
@@ -361,7 +372,7 @@ export function WeatherPanel({
                             <div className="wx-metric">
                               <span className="wx-metric__icon"><Info size={14} /></span>
                               <div>
-                                <span className="wx-metric__label">Weather</span>
+                                <span className="wx-metric__label">{t('wx.metric.weather')}</span>
                                 <span className="wx-metric__value">{decoded.weather.join(', ')}</span>
                               </div>
                             </div>
@@ -371,7 +382,7 @@ export function WeatherPanel({
                         <div className="wx-raw">
                           <div className="wx-raw__head">
                             <span className="wx-raw__label">METAR</span>
-                            <span className="wx-raw__source" title="Weather provider for this airport">
+                            <span className="wx-raw__source" title={t('wx.providerTitle')}>
                               {airport.sourceId === 'awc' ? 'Aviation Weather Center' : airport.source}
                               {decoded.observedAt ? ` · ${decoded.observedAt}` : ''}
                             </span>
@@ -423,17 +434,24 @@ export function WeatherPanel({
             <div className="atc-card__head">
               <div>
                 <div className="eyebrow eyebrow--plain">
-                  <MapPin size={12} /> Network ATC
+                  <MapPin size={12} /> {t('wx.atc.network')}
                 </div>
-                <h4>Who is online at your airports</h4>
+                <h4>{t('wx.atc.heading')}</h4>
               </div>
-              <span className="atc-card__stamp mono">Live network feeds</span>
+              <span className="atc-card__stamp mono">{t('wx.atc.liveFeeds')}</span>
             </div>
             <NetworkBlock name="VATSIM" network={response.network.vatsim} icaos={atcIcaos} />
             <NetworkBlock name="IVAO" network={response.network.ivao} icaos={atcIcaos} />
             <p className="atc-foot">
-              Controller positions and ATIS come from the public VATSIM and IVAO network feeds. Weather data is from{' '}
-              {Array.from(new Set(response.airports.map((airport) => (airport.sourceId === 'awc' ? 'Aviation Weather Center' : airport.source)))).join(', ')}.
+              {t('wx.atc.foot', {
+                sources: Array.from(
+                  new Set(
+                    response.airports.map((airport) =>
+                      airport.sourceId === 'awc' ? 'Aviation Weather Center' : airport.source,
+                    ),
+                  ),
+                ).join(', '),
+              })}
             </p>
           </div>
         </div>

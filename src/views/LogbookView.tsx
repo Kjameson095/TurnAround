@@ -31,6 +31,7 @@ import {
   logbookTotals,
 } from '../lib/aviation';
 import { formatNumberAuto } from '../lib/locale';
+import { t } from '../lib/i18n';
 import { landingAverage } from '../lib/career';
 import { EmptyState, GradeBadge, Modal, PageHeader } from '../components/ui';
 
@@ -104,7 +105,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         airline?.iata || airline?.icao || '',
         log.landing.grade,
         log.landing.label,
-        log.freeFlight ? 'free flight' : '',
+        log.freeFlight ? t('logbook.freeFlight') : '',
         getAirport(log.origin)?.city,
         getAirport(log.destination)?.city,
       ]
@@ -117,33 +118,30 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
 
   const visible = filtered.slice(0, visibleCount);
   const trendLogs = useMemo(() => logs.slice(0, 12).reverse(), [logs]);
+  const freeFlightCount = logs.filter((log) => log.freeFlight === true).length;
 
   if (logs.length === 0) {
     return (
       <>
         <PageHeader
-          kicker="Logbook · PIREP history"
-          title="Landing log"
-          subtitle="Every sector you file is stored here with its landing grade, metric breakdown, weather snapshot and pay."
+          kicker={t('logbook.kickerEmpty')}
+          title={t('logbook.title')}
+          subtitle={t('logbook.subtitleEmpty')}
         />
         <div className="card">
           <EmptyState
             icon={BookOpen}
             tone="brand"
-            title="No PIREPs yet"
-            text={
-              pilot.employerId
-                ? 'Start a sector on the Flight Board, fly it in MSFS 2024, then file your landing report. Your grade and pay will appear here.'
-                : 'Sign with an airline and fly your first sector. After you file a PIREP, every landing is graded and saved here.'
-            }
+            title={t('logbook.emptyTitle')}
+            text={pilot.employerId ? t('logbook.emptyTextEmployed') : t('logbook.emptyTextNoEmployer')}
             action={
               pilot.employerId ? (
                 <button type="button" className="btn btn--primary" onClick={() => onNavigate('flights')}>
-                  <PlaneTakeoff size={15} /> Open Flight board
+                  <PlaneTakeoff size={15} /> {t('logbook.openFlightBoard')}
                 </button>
               ) : (
                 <button type="button" className="btn btn--primary" onClick={() => onNavigate('training')}>
-                  Open Academy <ArrowRight size={15} />
+                  {t('logbook.openAcademy')} <ArrowRight size={15} />
                 </button>
               )
             }
@@ -158,13 +156,17 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
   return (
     <>
       <PageHeader
-        kicker={`Logbook · ${logs.length} PIREP${logs.length === 1 ? '' : 's'} on file`}
-        title="Landing log"
-        subtitle="Every arrival, graded. Open any row for the full metric breakdown, weather snapshot and pay statement."
+        kicker={
+          logs.length === 1
+            ? t('logbook.kickerOne')
+            : t('logbook.kickerMany', { count: formatNumberAuto(logs.length) })
+        }
+        title={t('logbook.title')}
+        subtitle={t('logbook.subtitle')}
         actions={
           pilot.employerId ? (
             <button type="button" className="btn btn--primary" onClick={() => onNavigate('flights')}>
-              Open Flight board <ArrowRight size={15} />
+              {t('logbook.openFlightBoard')} <ArrowRight size={15} />
             </button>
           ) : undefined
         }
@@ -173,16 +175,16 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
       <div className="logbook-stats">
         <div className="logbook-stat card">
           <span className="logbook-stat__icon"><Gauge size={18} /></span>
-          <span className="logbook-stat__label">Landing average</span>
+          <span className="logbook-stat__label">{t('logbook.statAverage')}</span>
           <div className="logbook-stat__value-row">
             <strong className={`logbook-stat__value logbook-stat__value--${averageTone}`}>{avg.toFixed(1)}</strong>
             <span className="logbook-stat__of">/ 100</span>
           </div>
-          <span className="logbook-stat__sub">{pilot.landingCount} landings graded</span>
+          <span className="logbook-stat__sub">{t('logbook.landingsGraded', { count: formatNumberAuto(pilot.landingCount) })}</span>
         </div>
         <div className="logbook-stat card">
           <span className="logbook-stat__icon"><Award size={18} /></span>
-          <span className="logbook-stat__label">Best landing</span>
+          <span className="logbook-stat__label">{t('logbook.statBest')}</span>
           {bestLog && (
             <div className="logbook-stat__grade-row">
               <GradeBadge grade={bestLog.landing.grade} overall={bestLog.landing.overall} size="md" />
@@ -195,19 +197,27 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         </div>
         <div className="logbook-stat card">
           <span className="logbook-stat__icon"><Clock size={18} /></span>
-          <span className="logbook-stat__label">Total flight hours</span>
+          <span className="logbook-stat__label">{t('logbook.statHours')}</span>
           <strong className="logbook-stat__value">{formatHours(pilot.hours, 1)}</strong>
           <span className="logbook-stat__sub">
-            {pilot.flights} career sectors · {logs.filter((log) => log.freeFlight === true).length} free flight
-            {logs.filter((log) => log.freeFlight === true).length === 1 ? '' : 's'}
+            {t(freeFlightCount === 1 ? 'logbook.careerSectorsOne' : 'logbook.careerSectorsMany', {
+              sectors: formatNumberAuto(pilot.flights),
+              free: formatNumberAuto(freeFlightCount),
+            })}
           </span>
         </div>
         <div className="logbook-stat card">
           <span className="logbook-stat__icon"><Wallet size={18} /></span>
-          <span className="logbook-stat__label">Sector earnings</span>
+          <span className="logbook-stat__label">{t('logbook.statEarnings')}</span>
           <strong className="logbook-stat__value">{formatMoney(sectorEarnings)}</strong>
           <span className="logbook-stat__sub">
-            {worstLog ? `Lowest grade: ${worstLog.landing.grade} on ${worstLog.origin} → ${worstLog.destination}` : '—'}
+            {worstLog
+              ? t('logbook.lowestGrade', {
+                  grade: worstLog.landing.grade,
+                  origin: worstLog.origin,
+                  destination: worstLog.destination,
+                })
+              : '—'}
           </span>
         </div>
       </div>
@@ -215,23 +225,23 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
       <section className="card card--pad" style={{ marginBottom: 18 }}>
         <div className="section-head">
           <div>
-            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Pilot logbook totals</div>
-            <h2 className="section-title" style={{ marginTop: 8 }}>Hours and experience</h2>
+            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('logbook.totalsEyebrow')}</div>
+            <h2 className="section-title" style={{ marginTop: 8 }}>{t('logbook.totalsTitle')}</h2>
           </div>
-          <span className="tag tag--outline">All sectors flown by you · pilot flying</span>
+          <span className="tag tag--outline">{t('logbook.totalsTag')}</span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
           {[
-            ['Total time', formatHours(totals.totalHours, 1)],
-            ['Hours flown', formatHours(totals.flownHours, 1)],
-            ['Scheduled hours', formatHours(totals.scheduledHours, 1)],
-            ['PIC time', formatHours(totals.picHours, 1)],
-            ['Day', formatHours(totals.dayHours, 1)],
-            ['Night', formatHours(totals.nightHours, 1)],
-            ['Crosswind landings', String(totals.crosswindLandings)],
-            ['Instrument approaches', String(totals.instrumentApproaches)],
-            ['Telemetry verified', String(totals.verifiedLandings)],
-            ['Manual / unverified', String(totals.manualLandings)],
+            [t('logbook.totalTime'), formatHours(totals.totalHours, 1)],
+            [t('logbook.hoursFlown'), formatHours(totals.flownHours, 1)],
+            [t('logbook.scheduledHours'), formatHours(totals.scheduledHours, 1)],
+            [t('logbook.picTime'), formatHours(totals.picHours, 1)],
+            [t('logbook.day'), formatHours(totals.dayHours, 1)],
+            [t('logbook.night'), formatHours(totals.nightHours, 1)],
+            [t('logbook.crosswindLandings'), formatNumberAuto(totals.crosswindLandings)],
+            [t('logbook.instrumentApproaches'), formatNumberAuto(totals.instrumentApproaches)],
+            [t('logbook.telemetryVerified'), formatNumberAuto(totals.verifiedLandings)],
+            [t('logbook.manualUnverified'), formatNumberAuto(totals.manualLandings)],
           ].map(([label, value]) => (
             <div key={label}>
               <span className="logbook-stat__label">{label}</span>
@@ -245,11 +255,15 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         <section className="card card--pad logbook-chart">
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Performance</div>
-              <h2 className="section-title" style={{ marginTop: 8 }}>Landing score trend</h2>
-              <p className="section-head__sub">Your last {trendLogs.length} landing{trendLogs.length === 1 ? '' : 's'}, oldest to newest.</p>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('logbook.performance')}</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>{t('logbook.trendTitle')}</h2>
+              <p className="section-head__sub">
+                {trendLogs.length === 1
+                  ? t('logbook.trendSubOne')
+                  : t('logbook.trendSubMany', { count: formatNumberAuto(trendLogs.length) })}
+              </p>
             </div>
-            <span className="tag tag--outline"><TrendingUp size={11} /> Average {avg.toFixed(1)}</span>
+            <span className="tag tag--outline"><TrendingUp size={11} /> {t('logbook.average', { value: formatNumberAuto(avg, 1) })}</span>
           </div>
           <ScoreTrend logs={trendLogs} />
         </section>
@@ -257,17 +271,17 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         <section className="card card--pad logbook-dist">
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Distribution</div>
-              <h2 className="section-title" style={{ marginTop: 8 }}>Grade mix</h2>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('logbook.distribution')}</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>{t('logbook.gradeMix')}</h2>
             </div>
           </div>
           <div className="dist-list">
             {(
               [
-                ['a', 'A grades', 'A+ to A- · 89+', 'excellent'],
-                ['b', 'B grades', 'B+ to B- · 77–88', 'good'],
-                ['c', 'C grades', 'C+ to C- · 65–76', 'fair'],
-                ['d', 'D / F grades', 'Below 65', 'poor'],
+                ['a', t('logbook.gradeA'), t('logbook.gradeARange'), 'excellent'],
+                ['b', t('logbook.gradeB'), t('logbook.gradeBRange'), 'good'],
+                ['c', t('logbook.gradeC'), t('logbook.gradeCRange'), 'fair'],
+                ['d', t('logbook.gradeD'), t('logbook.gradeDRange'), 'poor'],
               ] as const
             ).map(([key, label, range, tone]) => {
               const count = distribution[key];
@@ -289,12 +303,12 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
           </div>
           <div className="dist-foot">
             <div>
-              <span>Landing bonus rate</span>
-              <strong>15% at 90+ · 8% at 80+ · 3% at 70+</strong>
+              <span>{t('logbook.landingBonusRate')}</span>
+              <strong>{t('logbook.landingBonusRule')}</strong>
             </div>
             <div>
-              <span>Review fee</span>
-              <strong>Below 60 costs {formatMoney(2000)}</strong>
+              <span>{t('logbook.reviewFee')}</span>
+              <strong>{t('logbook.reviewFeeRule', { amount: formatMoney(2000) })}</strong>
             </div>
           </div>
         </section>
@@ -303,8 +317,8 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
       <section className="card logbook-table-card">
         <div className="logbook-toolbar">
           <div className="logbook-toolbar__title">
-            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> PIREP history</div>
-            <h2 className="section-title" style={{ marginTop: 8 }}>All landings</h2>
+            <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('logbook.pirepHistory')}</div>
+            <h2 className="section-title" style={{ marginTop: 8 }}>{t('logbook.allLandings')}</h2>
           </div>
           <div className="logbook-toolbar__controls">
             <div className="logbook-search">
@@ -312,8 +326,8 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
               <input
                 className="input"
                 type="search"
-                placeholder="Search flight, route, airline or grade…"
-                aria-label="Search landings"
+                placeholder={t('logbook.searchPlaceholder')}
+                aria-label={t('logbook.searchAria')}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
@@ -321,13 +335,13 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                 }}
               />
             </div>
-            <div className="seg seg--sm" role="group" aria-label="Filter by grade">
+            <div className="seg seg--sm" role="group" aria-label={t('logbook.filterAria')}>
               {(
                 [
-                  ['all', 'All'],
-                  ['a', 'A grades'],
-                  ['b', 'B grades'],
-                  ['low', 'C & below'],
+                  ['all', t('logbook.filterAll')],
+                  ['a', t('logbook.gradeA')],
+                  ['b', t('logbook.gradeB')],
+                  ['low', t('logbook.filterLow')],
                 ] as [BandFilter, string][]
               ).map(([value, label]) => (
                 <button
@@ -350,8 +364,8 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
         {filtered.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state__icon"><Search size={22} /></span>
-            <h3>No landings match</h3>
-            <p>Try another grade filter or clear the search.</p>
+            <h3>{t('logbook.noMatchTitle')}</h3>
+            <p>{t('logbook.noMatchText')}</p>
             <div className="empty-state__action">
               <button
                 type="button"
@@ -361,7 +375,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                   setQuery('');
                 }}
               >
-                Clear filters
+                {t('logbook.clearFilters')}
               </button>
             </div>
           </div>
@@ -371,18 +385,18 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
               <table className="log-table">
                 <thead>
                   <tr>
-                    <th>Date (UTC)</th>
-                    <th>Flight</th>
-                    <th>Route</th>
-                    <th>Aircraft</th>
-                    <th>Hours flown / sched</th>
-                    <th>FPM</th>
-                    <th>Speed</th>
-                    <th>Center</th>
-                    <th>Roll</th>
-                    <th>Grade</th>
-                    <th>Pay</th>
-                    <th><span className="sr-only">Details</span></th>
+                    <th>{t('logbook.colDate')}</th>
+                    <th>{t('logbook.colFlight')}</th>
+                    <th>{t('logbook.colRoute')}</th>
+                    <th>{t('logbook.colAircraft')}</th>
+                    <th>{t('logbook.colHours')}</th>
+                    <th>{t('logbook.colFpm')}</th>
+                    <th>{t('logbook.colSpeed')}</th>
+                    <th>{t('logbook.colCenter')}</th>
+                    <th>{t('logbook.colRoll')}</th>
+                    <th>{t('logbook.colGrade')}</th>
+                    <th>{t('logbook.colPay')}</th>
+                    <th><span className="sr-only">{t('logbook.colDetails')}</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -391,40 +405,53 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
                     const tone = gradeClass(log.landing.overall);
                     return (
                       <tr key={log.id} onClick={() => setSelectedLog(log)}>
-                        <td data-label="Date" className="mono log-table__date">{formatDate(log.date)}</td>
-                        <td data-label="Flight">
+                        <td data-label={t('logbook.dateLabel')} className="mono log-table__date">{formatDate(log.date)}</td>
+                        <td data-label={t('logbook.colFlight')}>
                           <strong>{log.flightNo}</strong>
                           <small>
-                            {airline?.iata || airline?.icao || ''} · {log.cargo ? 'Cargo' : 'Passenger'}
-                            {log.freeFlight ? ' · Free flight' : ''}
-                            {log.telemetry?.verified ? ' · Telemetry verified' : log.unverified ? ' · Unverified' : ''}
+                            {airline?.iata || airline?.icao || ''} · {log.cargo ? t('logbook.cargo') : t('logbook.passenger')}
+                            {log.freeFlight ? ` · ${t('logbook.freeFlight')}` : ''}
+                            {log.telemetry?.verified
+                              ? ` · ${t('logbook.telemetryVerified')}`
+                              : log.unverified
+                                ? ` · ${t('logbook.unverified')}`
+                                : ''}
                           </small>
                         </td>
-                        <td data-label="Route">
+                        <td data-label={t('logbook.colRoute')}>
                           <strong>{log.origin} → {log.destination}</strong>
-                          <small>{getAirport(log.origin)?.city} to {getAirport(log.destination)?.city}</small>
+                          <small>
+                            {t('logbook.cityPair', {
+                              origin: getAirport(log.origin)?.city ?? log.origin,
+                              destination: getAirport(log.destination)?.city ?? log.destination,
+                            })}
+                          </small>
                         </td>
-                        <td data-label="Aircraft" className="mono">{log.aircraftCode}</td>
-                        <td data-label="Hours">
+                        <td data-label={t('logbook.colAircraft')} className="mono">{log.aircraftCode}</td>
+                        <td data-label={t('logbook.hoursLabel')}>
                           <strong className="mono">{formatHours(hoursFlownFor(log), 1)}</strong>
-                          <small className="mono">of {formatHours(log.blockMinutes / 60, 1)} scheduled</small>
+                          <small className="mono">{t('logbook.scheduledOf', { hours: formatHours(log.blockMinutes / 60, 1) })}</small>
                         </td>
-                        <td data-label="FPM" className="mono">{Math.round(log.metrics.fpm)}</td>
-                        <td data-label="Speed" className="mono">{log.metrics.speed} kt</td>
-                        <td data-label="Center" className="mono">{log.metrics.centerlineFt.toFixed(1)} ft</td>
-                        <td data-label="Roll" className="mono">{formatNumberAuto(Math.round(log.metrics.rollFt))} ft</td>
-                        <td data-label="Grade">
+                        <td data-label={t('logbook.colFpm')} className="mono">{Math.round(log.metrics.fpm)}</td>
+                        <td data-label={t('logbook.colSpeed')} className="mono">{log.metrics.speed} kt</td>
+                        <td data-label={t('logbook.colCenter')} className="mono">{log.metrics.centerlineFt.toFixed(1)} ft</td>
+                        <td data-label={t('logbook.colRoll')} className="mono">{formatNumberAuto(Math.round(log.metrics.rollFt))} ft</td>
+                        <td data-label={t('logbook.colGrade')}>
                           <span className={`log-grade log-grade--${tone}`}>
                             <GradeBadge grade={log.landing.grade} overall={log.landing.overall} size="sm" />
                             <span className="mono">{log.landing.overall}</span>
                           </span>
                         </td>
-                        <td data-label="Pay" className="mono log-table__pay">{log.freeFlight ? '—' : formatMoney(log.pay.total)}</td>
+                        <td data-label={t('logbook.colPay')} className="mono log-table__pay">{log.freeFlight ? '—' : formatMoney(log.pay.total)}</td>
                         <td className="log-table__chevron">
                           <button
                             type="button"
                             className="icon-btn"
-                            aria-label={`View landing report for ${log.flightNo} from ${log.origin} to ${log.destination}`}
+                            aria-label={t('logbook.viewReportAria', {
+                              flightNo: log.flightNo,
+                              origin: log.origin,
+                              destination: log.destination,
+                            })}
                             onClick={(event) => {
                               event.stopPropagation();
                               setSelectedLog(log);
@@ -442,7 +469,7 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
             {filtered.length > visibleCount && (
               <div className="logbook-more">
                 <button type="button" className="btn btn--outline" onClick={() => setVisibleCount((value) => value + 12)}>
-                  Show more landings ({filtered.length - visibleCount} remaining)
+                  {t('logbook.showMore', { remaining: formatNumberAuto(filtered.length - visibleCount) })}
                 </button>
               </div>
             )}
@@ -453,12 +480,16 @@ export function LogbookView({ career, onNavigate }: LogbookViewProps) {
       <Modal
         open={Boolean(selectedLog)}
         onClose={() => setSelectedLog(null)}
-        kicker={selectedLog ? `Landing report · ${formatDate(selectedLog.date, true)}` : 'Landing report'}
+        kicker={
+          selectedLog
+            ? t('logbook.reportKicker', { date: formatDate(selectedLog.date, true) })
+            : t('logbook.reportKickerPlain')
+        }
         title={selectedLog ? `${selectedLog.origin} → ${selectedLog.destination}` : ''}
         size="lg"
         footer={
           <button type="button" className="btn btn--primary" onClick={() => setSelectedLog(null)}>
-            Close report
+            {t('logbook.closeReport')}
           </button>
         }
       >
@@ -493,7 +524,21 @@ function ScoreTrend({ logs }: { logs: FlightLog[] }) {
 
   return (
     <div className="trend">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Landing scores chart. ${logs.map((log) => `${log.origin} to ${log.destination}: ${log.landing.overall}`).join('. ')}`}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={t('logbook.trendAria', {
+          points: logs
+            .map((log) =>
+              t('logbook.chartPoint', {
+                origin: log.origin,
+                destination: log.destination,
+                score: log.landing.overall,
+              }),
+            )
+            .join('. '),
+        })}
+      >
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#ff5a36" stopOpacity="0.26" />
@@ -562,51 +607,59 @@ function LandingDetail({ log }: { log: FlightLog }) {
       <div className={`landing-detail__hero landing-detail__hero--${gradeClass(log.landing.overall)}`}>
         <GradeBadge grade={log.landing.grade} overall={log.landing.overall} size="lg" />
         <div>
-          <span className="eyebrow eyebrow--plain">Overall landing score</span>
+          <span className="eyebrow eyebrow--plain">{t('logbook.overallScore')}</span>
           <h3>{log.landing.label} · {log.landing.overall}/100</h3>
           <p>{log.landing.summary}</p>
         </div>
       </div>
 
       <div className="landing-detail__meta">
-        <div><span>Flight</span><strong>{airline?.name ?? '—'} {log.flightNo}</strong><small className="mono">{log.callsign}</small></div>
-        <div><span>Aircraft</span><strong>{aircraft?.name ?? log.aircraftCode}</strong><small className="mono">{log.aircraftCode} · Vref {log.metrics.vref} kt</small></div>
-        <div><span>Route</span><strong>{log.origin} → {log.destination}</strong><small>{formatDuration(log.blockMinutes)} · {formatNumberAuto(log.distanceNm)} nm</small></div>
-        <div><span>Date</span><strong>{formatDate(log.date)}</strong><small className="mono">{new Date(log.date).toISOString().slice(11, 16)}z</small></div>
+        <div><span>{t('logbook.colFlight')}</span><strong>{airline?.name ?? '—'} {log.flightNo}</strong><small className="mono">{log.callsign}</small></div>
+        <div><span>{t('logbook.colAircraft')}</span><strong>{aircraft?.name ?? log.aircraftCode}</strong><small className="mono">{log.aircraftCode} · Vref {log.metrics.vref} kt</small></div>
+        <div><span>{t('logbook.colRoute')}</span><strong>{log.origin} → {log.destination}</strong><small>{formatDuration(log.blockMinutes)} · {formatNumberAuto(log.distanceNm)} nm</small></div>
+        <div><span>{t('logbook.dateLabel')}</span><strong>{formatDate(log.date)}</strong><small className="mono">{new Date(log.date).toISOString().slice(11, 16)}z</small></div>
         {log.plannedDepartureLocal && (
           <div>
-            <span>Planned departure</span>
-            <strong className="mono">{log.plannedDepartureLocal} local</strong>
+            <span>{t('logbook.plannedDeparture')}</span>
+            <strong className="mono">{t('logbook.localTime', { time: log.plannedDepartureLocal })}</strong>
             <small>{log.plannedDate ?? ''}</small>
           </div>
         )}
-        {log.tailNumber && <div><span>Tail number</span><strong className="mono">{log.tailNumber}</strong><small>{airline?.name ?? ''}</small></div>}
-        {log.landingContext?.runwayIdent && <div><span>Landing runway</span><strong className="mono">{log.landingContext.runwayIdent}</strong><small>{log.landingContext.flightCategory ?? '—'}</small></div>}
+        {log.tailNumber && <div><span>{t('logbook.tailNumber')}</span><strong className="mono">{log.tailNumber}</strong><small>{airline?.name ?? ''}</small></div>}
+        {log.landingContext?.runwayIdent && <div><span>{t('logbook.landingRunway')}</span><strong className="mono">{log.landingContext.runwayIdent}</strong><small>{log.landingContext.flightCategory ?? '—'}</small></div>}
         {log.landingContext?.wind && log.landingContext.wind.speedKt !== null && (
           <div>
-            <span>Arrival wind</span>
+            <span>{t('logbook.arrivalWind')}</span>
             <strong className="mono">{log.landingContext.wind.direction !== null ? `${String(log.landingContext.wind.direction).padStart(3, '0')}° ` : ''}{log.landingContext.wind.speedKt} kt{log.landingContext.wind.gustKt ? ` G ${log.landingContext.wind.gustKt}` : ''}</strong>
-            <small>Headwind {log.landingContext.headwindKt} kt · crosswind {log.landingContext.crosswindKt} kt</small>
+            <small>
+              {t('logbook.windDetail', {
+                headwind: formatNumberAuto(log.landingContext.headwindKt),
+                crosswind: formatNumberAuto(log.landingContext.crosswindKt),
+              })}
+            </small>
           </div>
         )}
-        {log.comfort && <div><span>Cabin comfort</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong><small>{log.comfort.notes[0]}</small></div>}
+        {log.comfort && <div><span>{t('logbook.cabinComfort')}</span><strong>{log.comfort.score}/100 · {log.comfort.label}</strong><small>{log.comfort.notes[0]}</small></div>}
         <div>
-          <span>Hours flown / scheduled</span>
+          <span>{t('logbook.hoursFlownScheduled')}</span>
           <strong className="mono">{formatHours(hoursFlownFor(log), 1)} / {formatHours(log.blockMinutes / 60, 1)}</strong>
           <small>
             {log.flightTimes
-              ? `${formatDuration(Math.round(log.flightTimes.airborneMinutes ?? 0))} airborne · ${formatDuration(Math.round(log.flightTimes.blockMinutes))} gate to gate`
-              : 'Flown time was not recorded on this legacy PIREP'}
+              ? t('logbook.flightTimes', {
+                  airborne: formatDuration(Math.round(log.flightTimes.airborneMinutes ?? 0)),
+                  total: formatDuration(Math.round(log.flightTimes.blockMinutes)),
+                })
+              : t('logbook.legacyPirep')}
           </small>
         </div>
-        {log.approachType && <div><span>Approach</span><strong>{log.approachType}</strong><small>{log.landingContext?.flightCategory ?? 'Weather category not saved'}</small></div>}
-        {realism && <div><span>Realism</span><strong>{realism.score}/100 · {realism.label}</strong><small>Lights, taxi speed &amp; gear</small></div>}
+        {log.approachType && <div><span>{t('logbook.approach')}</span><strong>{log.approachType}</strong><small>{log.landingContext?.flightCategory ?? t('logbook.weatherCategoryNotSaved')}</small></div>}
+        {realism && <div><span>{t('logbook.realism')}</span><strong>{realism.score}/100 · {realism.label}</strong><small>{t('logbook.realismSub')}</small></div>}
       </div>
       <p className="landing-detail__route">{airportLabel}</p>
 
       <div className="landing-detail__grid">
         <div>
-          <h4 className="landing-detail__heading">Metric breakdown</h4>
+          <h4 className="landing-detail__heading">{t('logbook.metricBreakdown')}</h4>
           <div className="detail-scores">
             {log.landing.subscores.map((subscore) => (
               <div className="detail-score" key={subscore.key}>
@@ -617,7 +670,7 @@ function LandingDetail({ log }: { log: FlightLog }) {
                   </div>
                   <div className="detail-score__value">
                     <strong className="mono">{subscore.score}</strong>
-                    <small>weight {subscore.weight}%</small>
+                    <small>{t('logbook.weight', { weight: formatNumberAuto(subscore.weight) })}</small>
                   </div>
                 </div>
                 <div className="detail-score__bar">
@@ -633,8 +686,10 @@ function LandingDetail({ log }: { log: FlightLog }) {
               <div className="callout callout--warn">
                 <Gauge size={15} />
                 <span>
-                  <strong>Bounce penalty -{log.landing.bouncePenalty}.</strong> {log.metrics.bounces} bounce
-                  {log.metrics.bounces === 1 ? '' : 's'} after touchdown (8 points each, maximum 30).
+                  <strong>{t('logbook.bouncePenalty', { points: formatNumberAuto(log.landing.bouncePenalty) })}</strong>{' '}
+                  {t(log.metrics.bounces === 1 ? 'logbook.bounceDetailOne' : 'logbook.bounceDetailMany', {
+                    count: formatNumberAuto(log.metrics.bounces),
+                  })}
                 </span>
               </div>
             )}
@@ -642,9 +697,10 @@ function LandingDetail({ log }: { log: FlightLog }) {
               <div className="callout callout--warn">
                 <Gauge size={15} />
                 <span>
-                  <strong>Time acceleration penalty -{log.landing.timeAccelPenalty}.</strong> Peak simulator rate{' '}
-                  {log.landing.timeAccelMaxRate ?? log.telemetry?.maxSimRate ?? 'above 1'}×. The flight is still verified and counts
-                  toward your landing average and hours.
+                  <strong>{t('logbook.timeAccelPenalty', { points: formatNumberAuto(log.landing.timeAccelPenalty ?? 0) })}</strong>{' '}
+                  {t('logbook.timeAccelDetail', {
+                    rate: log.landing.timeAccelMaxRate ?? log.telemetry?.maxSimRate ?? t('logbook.aboveOne'),
+                  })}
                 </span>
               </div>
             )}
@@ -652,80 +708,88 @@ function LandingDetail({ log }: { log: FlightLog }) {
         </div>
 
         <div>
-          <h4 className="landing-detail__heading">Sector record</h4>
+          <h4 className="landing-detail__heading">{t('logbook.sectorRecord')}</h4>
           <div className="landing-detail__panel">
             {log.freeFlight ? (
               <div className="callout callout--warn">
                 <AlertTriangle size={15} />
-                <span>
-                  Free flight: this sector counts toward total flight time and the logbook only. It did not add pay, XP,
-                  landing average, airline seniority, rank progress or offers from other airlines.
-                </span>
+                <span>{t('logbook.freeFlightNote')}</span>
               </div>
             ) : (
               <dl className="pay-rows pay-rows--compact">
-                <div><dt>Base sector pay</dt><dd className="mono">{formatMoney(log.pay.basePay)}</dd></div>
+                <div><dt>{t('logbook.baseSectorPay')}</dt><dd className="mono">{formatMoney(log.pay.basePay)}</dd></div>
                 <div>
                   <dt>
-                    Landing bonus{' '}
+                    {t('logbook.landingBonus')}{' '}
                     <span className="pay-rows__rate">
-                      {log.unverified ? 'not paid (unverified)' : bonusPct > 0 ? `${bonusPct}%` : 'none'}
+                      {log.unverified ? t('logbook.notPaidUnverified') : bonusPct > 0 ? `${bonusPct}%` : t('logbook.none')}
                     </span>
                   </dt>
                   <dd className={`mono ${log.pay.landingBonus > 0 ? 'text-good' : ''}`}>{formatSignedMoney(log.pay.landingBonus)}</dd>
                 </div>
                 {log.pay.reviewFee > 0 && (
-                  <div className="pay-rows__fee"><dt>Landing review fee</dt><dd className="mono text-bad">-{formatMoney(log.pay.reviewFee)}</dd></div>
+                  <div className="pay-rows__fee"><dt>{t('logbook.landingReviewFee')}</dt><dd className="mono text-bad">-{formatMoney(log.pay.reviewFee)}</dd></div>
                 )}
-                {(log.perDiem ?? 0) > 0 && <div><dt>Trip per diem</dt><dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd></div>}
-                {(log.payloadBonus ?? 0) > 0 && <div><dt>Payload bonus</dt><dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd></div>}
-                <div className="pay-rows__total"><dt>Total pay</dt><dd className="mono">{formatMoney(log.pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0))}</dd></div>
+                {(log.perDiem ?? 0) > 0 && <div><dt>{t('logbook.tripPerDiem')}</dt><dd className="mono text-good">+{formatMoney(log.perDiem ?? 0)}</dd></div>}
+                {(log.payloadBonus ?? 0) > 0 && <div><dt>{t('logbook.payloadBonus')}</dt><dd className="mono text-good">+{formatMoney(log.payloadBonus ?? 0)}</dd></div>}
+                <div className="pay-rows__total"><dt>{t('logbook.totalPay')}</dt><dd className="mono">{formatMoney(log.pay.total + (log.perDiem ?? 0) + (log.payloadBonus ?? 0))}</dd></div>
               </dl>
             )}
             <div className="landing-detail__chips">
               {log.freeFlight ? (
-                <span className="tag tag--brand">Free flight</span>
+                <span className="tag tag--brand">{t('logbook.freeFlight')}</span>
               ) : (
                 <span className="tag tag--brand">+{formatNumberAuto(log.xpEarned)} XP</span>
               )}
-              <span className="tag tag--neutral">{log.cargo ? 'Cargo' : 'Passenger'}</span>
-              {log.telemetry?.verified && <span className="tag tag--good"><ShieldCheck size={11} /> Telemetry verified</span>}
-              {log.unverified && <span className="tag tag--bad"><AlertTriangle size={11} /> Unverified</span>}
-              {log.simbriefUsed && <span className="tag tag--good">SimBrief OFP used</span>}
+              <span className="tag tag--neutral">{log.cargo ? t('logbook.cargo') : t('logbook.passenger')}</span>
+              {log.telemetry?.verified && <span className="tag tag--good"><ShieldCheck size={11} /> {t('logbook.telemetryVerified')}</span>}
+              {log.unverified && <span className="tag tag--bad"><AlertTriangle size={11} /> {t('logbook.unverified')}</span>}
+              {log.simbriefUsed && <span className="tag tag--good">{t('logbook.simbriefUsed')}</span>}
               {log.weatherSource && <span className="tag tag--neutral"><CloudSun size={11} /> {log.weatherSource}</span>}
             </div>
             {log.unverified && (
               <div className="callout callout--warn" style={{ marginTop: 12 }}>
                 <AlertTriangle size={15} />
-                <span>
-                  {log.freeFlight
-                    ? 'Unverified PIREP: no MSFS telemetry. This landing is excluded from your landing average and rank landing requirement. The flight hours still count toward your total time.'
-                    : 'Unverified PIREP: no landing bonus was paid, and this landing is excluded from your landing average and rank landing requirement.'}
-                </span>
+                <span>{log.freeFlight ? t('logbook.unverifiedFreeFlightNote') : t('logbook.unverifiedNote')}</span>
               </div>
             )}
             {log.diversion && (
               <div className="callout callout--warn" style={{ marginTop: 12 }}>
                 <AlertTriangle size={15} />
-                <span>Diversion to {log.diversion.alternateIata} from {log.diversion.originalDestination}. Pay is 80% of sector pay.</span>
+                <span>
+                  {t('logbook.diversionNote', {
+                    alternate: log.diversion.alternateIata,
+                    original: log.diversion.originalDestination,
+                  })}
+                </span>
               </div>
             )}
             {(log.landing?.windPenalty ?? 0) > 0 && (
               <div className="callout callout--warn" style={{ marginTop: 12 }}>
                 <CloudSun size={15} />
-                <span>Wind penalty -{log.landing.windPenalty}: {log.landing.windSummary}</span>
+                <span>
+                  {t('logbook.windPenalty', {
+                    penalty: log.landing.windPenalty ?? 0,
+                    summary: log.landing.windSummary ?? '',
+                  })}
+                </span>
               </div>
             )}
             {(log.landing?.stabilityPenalty ?? 0) > 0 && (
               <div className="callout callout--warn" style={{ marginTop: 12 }}>
                 <AlertTriangle size={15} />
-                <span>Unstable approach penalty -{log.landing.stabilityPenalty}: {log.landing.stabilitySummary}</span>
+                <span>
+                  {t('logbook.stabilityPenalty', {
+                    penalty: log.landing.stabilityPenalty ?? 0,
+                    summary: log.landing.stabilitySummary ?? '',
+                  })}
+                </span>
               </div>
             )}
             {realism && (
               <div className="log-realism">
                 <div className="log-realism__head">
-                  <span className="eyebrow eyebrow--plain">Realism report</span>
+                  <span className="eyebrow eyebrow--plain">{t('logbook.realismReport')}</span>
                   <strong>{realism.score}/100 · {realism.label}</strong>
                 </div>
                 {realism.checks.length > 0 ? (
@@ -734,12 +798,16 @@ function LandingDetail({ log }: { log: FlightLog }) {
                       <li key={check.id}>
                         <span>{check.label}</span>
                         <strong className="mono">{check.score}%</strong>
-                        <small>{check.flaggedSeconds > 0 ? `${check.flaggedSeconds}s flagged` : 'Clean'}</small>
+                        <small>
+                          {check.flaggedSeconds > 0
+                            ? t('logbook.flagged', { seconds: formatNumberAuto(check.flaggedSeconds, 1) })
+                            : t('logbook.clean')}
+                        </small>
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p className="landing-detail__empty">No realism checks were applicable on this sector.</p>
+                  <p className="landing-detail__empty">{t('logbook.noRealismChecks')}</p>
                 )}
               </div>
             )}
@@ -751,12 +819,12 @@ function LandingDetail({ log }: { log: FlightLog }) {
             )}
             {log.remarks && (
               <div className="debrief-remarks debrief-remarks--compact">
-                <span className="eyebrow eyebrow--plain">Pilot remarks</span>
+                <span className="eyebrow eyebrow--plain">{t('logbook.pilotRemarks')}</span>
                 <p>“{log.remarks}”</p>
               </div>
             )}
             {!log.remarks && (
-              <p className="landing-detail__empty">No pilot remarks were added to this PIREP.</p>
+              <p className="landing-detail__empty">{t('logbook.noRemarks')}</p>
             )}
           </div>
         </div>

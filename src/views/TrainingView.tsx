@@ -19,6 +19,7 @@ import { RANKS } from '../data/ranks';
 import { formatMoney } from '../lib/aviation';
 import { RECURRENT_COST, completeRecurrentTraining, completeTypeRating, currencyStatus, getTrackOffers, ratingEligibility, type RatingEligibility } from '../lib/career';
 import { Modal, PageHeader } from '../components/ui';
+import { t } from '../lib/i18n';
 
 interface TrainingViewProps {
   career: CareerState;
@@ -31,6 +32,13 @@ interface TrainingViewProps {
 interface IssuedState {
   rating: TypeRating;
   promotions: Rank[];
+}
+
+function addonSourceLabel(source: string): string {
+  if (source === 'freeware') return t('train.source.freeware');
+  if (source === 'payware') return t('train.source.payware');
+  if (source === 'included') return t('train.source.included');
+  return t('train.source.addon');
 }
 
 export function TrainingView({
@@ -100,9 +108,9 @@ export function TrainingView({
     try {
       const next = completeRecurrentTraining(career);
       onCareerChange(next);
-      toast(`Recurrent training complete. You are landing current again and earned +200 XP.`, 'success');
+      toast(t('train.toast.recurrent'), 'success');
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not complete recurrent training.', 'error');
+      toast(error instanceof Error ? error.message : t('train.error.recurrent'), 'error');
     }
   }
 
@@ -118,9 +126,9 @@ export function TrainingView({
       const result = completeTypeRating(career, rating.id);
       onCareerChange(result.state);
       setIssued({ rating: result.rating, promotions: result.promotions });
-      toast(`Type rating issued: ${rating.name}.`, 'success');
+      toast(t('train.toast.ratingIssued', { name: rating.name }), 'success');
     } catch (error) {
-      setEnrolError(error instanceof Error ? error.message : 'Enrollment failed.');
+      setEnrolError(error instanceof Error ? error.message : t('train.error.enroll'));
     }
   }
 
@@ -129,24 +137,24 @@ export function TrainingView({
   return (
     <>
       <PageHeader
-        kicker="Academy · Type ratings"
-        title="Training"
+        kicker={t('train.kicker')}
+        title={t('train.title')}
         subtitle={
           <>
-            Type ratings decide which aircraft you can fly and which airlines will hire you. You hold{' '}
-            <strong>{ownedTracked}</strong> rating{ownedTracked === 1 ? '' : 's'}; entry ratings are open from Cadet rank,
-            and widebody or freighter ratings need more experience. All ratings on your track are shown below.
+            {t('train.subtitle.lead')}{' '}
+            <strong>{ownedTracked}</strong>{' '}
+            {ownedTracked === 1 ? t('train.subtitle.one') : t('train.subtitle.many')}
           </>
         }
         actions={
           <div className="training-wallet">
             <span className="training-wallet__icon"><Wallet size={18} /></span>
             <div>
-              <span>Available funds</span>
+              <span>{t('train.wallet.available')}</span>
               <strong>{formatMoney(pilot.balance)}</strong>
             </div>
             <button type="button" className="btn btn--outline btn--sm" onClick={onOpenCareerRanks}>
-              Rank requirements <ArrowRight size={14} />
+              {t('train.wallet.ranks')} <ArrowRight size={14} />
             </button>
           </div>
         }
@@ -156,10 +164,11 @@ export function TrainingView({
         <div className={`callout ${needsRecurrent ? 'callout--warn' : 'callout--info'} training-note`}>
           <ShieldCheck size={16} />
           <span>
-            <strong>{needsRecurrent ? 'Landing currency lapsed.' : 'Landing currency: current.'}</strong> {currency.detail}.{' '}
+            <strong>{needsRecurrent ? t('train.recurrent.lapsed') : t('train.recurrent.current')}</strong>{' '}
+            {currency.detail}.{' '}
             {needsRecurrent
-              ? `Complete a recurrent training line check for ${formatMoney(RECURRENT_COST)} to fly again.`
-              : 'Keep at least 3 telemetry-verified landings in any 90-day window.'}
+              ? t('train.recurrent.complete', { cost: formatMoney(RECURRENT_COST) })
+              : t('train.recurrent.keep')}
             {needsRecurrent && (
               <span style={{ display: 'block', marginTop: 9 }}>
                 <button
@@ -168,7 +177,7 @@ export function TrainingView({
                   disabled={pilot.balance < RECURRENT_COST}
                   onClick={handleRecurrent}
                 >
-                  Complete recurrent line check · {formatMoney(RECURRENT_COST)}
+                  {t('train.recurrent.button', { cost: formatMoney(RECURRENT_COST) })}
                 </button>
               </span>
             )}
@@ -180,32 +189,40 @@ export function TrainingView({
         <div className="training-stat card">
           <span className="training-stat__icon"><BadgeCheck size={18} /></span>
           <div>
-            <span>Ratings on your licence</span>
-            <strong>{ownedTracked}<small> / {TYPE_RATINGS.length} total</small></strong>
+            <span>{t('train.stat.ratings')}</span>
+            <strong>{ownedTracked}<small>{t('train.stat.total', { total: TYPE_RATINGS.length })}</small></strong>
           </div>
         </div>
         <div className="training-stat card">
           <span className="training-stat__icon"><GraduationCap size={18} /></span>
           <div>
-            <span>Open for enrollment</span>
+            <span>{t('train.stat.open')}</span>
             <strong>
               {openCount}
-              <small>{switchRequirements.size > 0 ? ' incl. switch licences' : ` on your ${pilot.focus} track`}</small>
+              <small>
+                {switchRequirements.size > 0
+                  ? t('train.stat.inclSwitch')
+                  : t('train.stat.onTrack', {
+                      track: t(pilot.focus === 'cargo' ? 'train.trackLower.cargo' : 'train.trackLower.passenger'),
+                    })}
+              </small>
             </strong>
           </div>
         </div>
         <div className="training-stat card">
           <span className="training-stat__icon"><Award size={18} /></span>
           <div>
-            <span>Invested in training</span>
+            <span>{t('train.stat.invested')}</span>
             <strong>{formatMoney(trainingSpend)}</strong>
           </div>
         </div>
         <div className="training-stat card">
           <span className="training-stat__icon"><ShieldCheck size={18} /></span>
           <div>
-            <span>Major carrier minimum</span>
-            <strong>{ownedTracked >= 2 ? 'Met' : `${nextMajorUnlock} more needed`}</strong>
+            <span>{t('train.stat.major')}</span>
+            <strong>
+              {ownedTracked >= 2 ? t('train.stat.met') : t('train.stat.moreNeeded', { count: nextMajorUnlock })}
+            </strong>
           </div>
         </div>
       </div>
@@ -214,13 +231,17 @@ export function TrainingView({
         <div className="callout callout--brand training-note">
           <GraduationCap size={16} />
           <span>
-            <strong>{missingSwitchOffers.length > 0 ? 'Track switch licences needed.' : 'Track switch offers ready.'}</strong>{' '}
+            <strong>
+              {missingSwitchOffers.length > 0 ? t('train.offers.licencesNeeded') : t('train.offers.ready')}
+            </strong>{' '}
             {missingSwitchOffers.length > 0
-              ? `Buy ${switchLicenseNames.join(', ')} in the Academy to accept your cross-track offer${trackOffers.length === 1 ? '' : 's'} in the Airline office.`
-              : `Your cross-track offer${trackOffers.length === 1 ? '' : 's'} can be reviewed in the Airline office.`}{' '}
-            Your progress stays saved.{' '}
+              ? t(trackOffers.length === 1 ? 'train.offers.buyOne' : 'train.offers.buyMany', {
+                  licences: switchLicenseNames.join(', '),
+                })
+              : t(trackOffers.length === 1 ? 'train.offers.reviewOne' : 'train.offers.reviewMany')}{' '}
+            {t('train.offers.saved')}{' '}
             <button type="button" className="text-link" onClick={() => onNavigate('career')}>
-              View offers
+              {t('train.offers.view')}
             </button>
           </span>
         </div>
@@ -230,18 +251,20 @@ export function TrainingView({
         <div className="callout callout--brand training-note">
           <Sparkles size={16} />
           <span>
-            <strong>Start here.</strong> You are a Cadet with {formatMoney(pilot.balance)} in your training fund. Enroll in an
-            entry-level {pilot.focus} rating below; once it is issued, airlines in the Airline office can offer you a job.
-            {cheapestEntry ? ` Entry courses start at ${formatMoney(cheapestEntry.cost)}.` : ''} All ratings on your
-            track are shown.
+            <strong>{t('train.start.title')}</strong>{' '}
+            {t('train.start.text', {
+              balance: formatMoney(pilot.balance),
+              track: t(pilot.focus === 'cargo' ? 'train.trackLower.cargo' : 'train.trackLower.passenger'),
+            })}{' '}
+            {cheapestEntry ? `${t('train.start.cheapest', { cost: formatMoney(cheapestEntry.cost) })} ` : ''}
+            {t('train.start.allShown')}
           </span>
         </div>
       ) : (pilot.startPath || pilot.path === 'regional') && ownedTracked < 2 ? (
         <div className="callout callout--info training-note">
           <CheckCircle size={16} />
           <span>
-            <strong>Your first rating is in hand.</strong> Add a second rating to meet the Captain requirement for major
-            carriers, or train on a bigger type as you climb the ranks. Each new rating can unlock more routes at your airline.
+            <strong>{t('train.first.title')}</strong> {t('train.first.text')}
           </span>
         </div>
       ) : null}
@@ -261,24 +284,27 @@ export function TrainingView({
               <div className="rating-card__top">
                 <span className="rating-card__code mono">{rating.short}</span>
                 {owned ? (
-                  <span className="tag tag--good"><BadgeCheck size={11} /> On your licence</span>
+                  <span className="tag tag--good"><BadgeCheck size={11} /> {t('train.card.onLicence')}</span>
                 ) : eligibility.eligible ? (
-                  <span className="tag tag--brand">Open for enrollment</span>
+                  <span className="tag tag--brand">{t('train.card.open')}</span>
                 ) : (
-                  <span className="tag tag--outline"><Lock size={11} /> Locked</span>
+                  <span className="tag tag--outline"><Lock size={11} /> {t('train.card.locked')}</span>
                 )}
               </div>
               <h3 className="rating-card__name">{rating.name}</h3>
               {switchRequired && (
                 <p className="rating-card__reason">
-                  {offTrack ? 'Required' : 'Also required'} for your {switchOffer!.toFocus} track switch offer. Buy this
-                  licence to accept it in the Airline office.
+                  {t(offTrack ? 'train.card.switchRequired' : 'train.card.switchAlsoRequired', {
+                    track: t(
+                      switchOffer!.toFocus === 'cargo' ? 'train.trackLower.cargo' : 'train.trackLower.passenger',
+                    ),
+                  })}
                 </p>
               )}
               <p className="rating-card__desc">{rating.description}</p>
 
               <div className="rating-card__covers">
-                <span className="rating-card__label">Covers aircraft</span>
+                <span className="rating-card__label">{t('train.card.covers')}</span>
                 <div className="rating-card__aircraft">
                   {covers.map((aircraft) => (
                     <span className="plane-chip" key={aircraft.code} title={aircraft.name}>
@@ -289,35 +315,51 @@ export function TrainingView({
               </div>
 
               <div className="rating-card__covers">
-                <span className="rating-card__label">Recognized MSFS aircraft</span>
+                <span className="rating-card__label">{t('train.card.recognized')}</span>
                 <div className="rating-card__aircraft">
                   {rating.simModels.map((model) => (
-                    <span className="plane-chip" key={model.name} title={`${model.name} — ${model.source} MSFS aircraft`}>
+                    <span
+                      className="plane-chip"
+                      key={model.name}
+                      title={t('train.card.modelTitle', { name: model.name, source: addonSourceLabel(model.source) })}
+                    >
                       <Plane size={11} /> {model.name}{' '}
-                      <small className="rating-card__addon-source">
-                        {model.source === 'freeware' ? 'Freeware' : model.source === 'payware' ? 'Payware' : model.source === 'included' ? 'Included' : 'Add-on'}
-                      </small>
+                      <small className="rating-card__addon-source">{addonSourceLabel(model.source)}</small>
                     </span>
                   ))}
                 </div>
               </div>
 
               <div className="rating-card__meta">
-                <span><Clock size={13} /> {rating.durationWeeks}-week course</span>
-                <span><Plane size={13} /> {covers.length} aircraft type{covers.length === 1 ? '' : 's'}</span>
-                <span><Award size={13} /> {airlinesUsing} airline{airlinesUsing === 1 ? '' : 's'}</span>
+                <span><Clock size={13} /> {t('train.card.duration', { weeks: rating.durationWeeks })}</span>
+                <span>
+                  <Plane size={13} />{' '}
+                  {covers.length === 1
+                    ? t('train.card.aircraftOne')
+                    : t('train.card.aircraftMany', { count: covers.length })}
+                </span>
+                <span>
+                  <Award size={13} />{' '}
+                  {airlinesUsing === 1
+                    ? t('train.card.airlineOne')
+                    : t('train.card.airlineMany', { count: airlinesUsing })}
+                </span>
               </div>
 
               <div className="rating-card__req">
                 {rating.minRank > 0 ? (
                   <>
                     <Lock size={13} />
-                    <span>Requires <strong>{RANKS[rating.minRank]?.name ?? 'higher rank'}</strong> rank</span>
+                    <span>
+                      {t('train.card.requiresLead')}{' '}
+                      <strong>{RANKS[rating.minRank]?.name ?? t('train.card.higherRank')}</strong>{' '}
+                      {t('train.card.requiresTail')}
+                    </span>
                   </>
                 ) : (
                   <>
                     <CheckCircle size={13} />
-                    <span>No rank minimum · open to Cadets</span>
+                    <span>{t('train.card.noMinimum')}</span>
                   </>
                 )}
               </div>
@@ -328,12 +370,12 @@ export function TrainingView({
 
               <div className="rating-card__foot">
                 <div className="rating-card__cost">
-                  <span>Course cost</span>
-                  <strong>{owned ? 'Paid' : formatMoney(rating.cost)}</strong>
+                  <span>{t('train.card.cost')}</span>
+                  <strong>{owned ? t('train.card.paid') : formatMoney(rating.cost)}</strong>
                 </div>
                 {owned ? (
                   <button type="button" className="btn btn--outline btn--block" disabled>
-                    <BadgeCheck size={15} /> On your licence
+                    <BadgeCheck size={15} /> {t('train.card.onLicence')}
                   </button>
                 ) : eligibility.eligible ? (
                   <button
@@ -345,11 +387,11 @@ export function TrainingView({
                       setReviewId(rating.id);
                     }}
                   >
-                    Enroll — {formatMoney(rating.cost)} <ArrowRight size={15} />
+                    {t('train.card.enroll', { cost: formatMoney(rating.cost) })} <ArrowRight size={15} />
                   </button>
                 ) : (
                   <button type="button" className="btn btn--outline btn--block" disabled>
-                    <Lock size={14} /> Not available yet
+                    <Lock size={14} /> {t('train.card.notAvailable')}
                   </button>
                 )}
               </div>
@@ -358,16 +400,19 @@ export function TrainingView({
         })}
       </div>
 
-      <p className="training-footnote">
-        The Academy is simulated instantly: enrollment deducts the course cost, adds the rating to your licence and applies any
-        promotion you have earned. Type ratings never expire.
-      </p>
+      <p className="training-footnote">{t('train.footnote')}</p>
 
       <Modal
         open={modalOpen}
         onClose={closeModal}
-        kicker={issued ? 'Academy · Graduation' : 'Academy · Enrollment'}
-        title={issued ? 'Type rating issued' : reviewItem ? `Enroll in ${reviewItem.rating.name}?` : 'Enrollment'}
+        kicker={issued ? t('train.modal.kickerIssued') : t('train.modal.kickerEnroll')}
+        title={
+          issued
+            ? t('train.modal.titleIssued')
+            : reviewItem
+              ? t('train.modal.titleEnroll', { rating: reviewItem.rating.name })
+              : t('train.modal.titleEnrollment')
+        }
         size="md"
         footer={
           issued ? (
@@ -381,17 +426,17 @@ export function TrainingView({
                     onOpenCareerRanks();
                   }}
                 >
-                  View rank ladder
+                  {t('train.modal.viewRanks')}
                 </button>
               )}
               <button type="button" className="btn btn--primary" onClick={closeModal}>
-                Done
+                {t('train.modal.done')}
               </button>
             </>
           ) : (
             <>
               <button type="button" className="btn btn--outline" onClick={closeModal}>
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -399,7 +444,8 @@ export function TrainingView({
                 disabled={!reviewItem?.eligibility.eligible}
                 onClick={() => reviewItem && handleEnrol(reviewItem.rating)}
               >
-                Enroll &amp; pay {reviewItem ? formatMoney(reviewItem.rating.cost) : ''} <ArrowRight size={15} />
+                {t('train.modal.enrollPay', { cost: reviewItem ? formatMoney(reviewItem.rating.cost) : '' })}{' '}
+                <ArrowRight size={15} />
               </button>
             </>
           )
@@ -422,22 +468,23 @@ export function TrainingView({
             <div className="callout callout--good issued__cost">
               <CheckCircle size={15} />
               <span>
-                <strong>{formatMoney(issued.rating.cost)}</strong> deducted from your balance. Remaining balance:{' '}
-                <strong>{formatMoney(career.pilot.balance)}</strong>. The rating is now on your licence.
+                <strong>{formatMoney(issued.rating.cost)}</strong> {t('train.issued.deductedFrom')}{' '}
+                <strong>{formatMoney(career.pilot.balance)}</strong>
+                {t('train.issued.licenceNote')}
               </span>
             </div>
             {issued.promotions.length > 0 && (
               <div className="issued__promo">
                 <span className="issued__promo-icon"><Award size={22} /></span>
                 <div>
-                  <span className="eyebrow eyebrow--plain">Promotion</span>
+                  <span className="eyebrow eyebrow--plain">{t('train.issued.promotion')}</span>
                   <strong>
                     {issued.promotions.map((promo) => promo.name).join(' → ')}
                   </strong>
                   <p>
-                    Promotion bonus{' '}
-                    {formatMoney(issued.promotions.reduce((sum, promo) => sum + promo.promotionBonus, 0))} has been paid. Your new
-                    rank and pay multiplier are active.
+                    {t('train.issued.promoText', {
+                      amount: formatMoney(issued.promotions.reduce((sum, promo) => sum + promo.promotionBonus, 0)),
+                    })}
                   </p>
                 </div>
               </div>
@@ -445,8 +492,9 @@ export function TrainingView({
             {!pilot.employerId && (
               <div className="issued__next">
                 <p>
-                  Your first type rating unlocks airline offers on the {pilot.focus} track. Head to the Airline office to sign
-                  with a carrier.
+                  {t('train.issued.nextText', {
+                    track: t(pilot.focus === 'cargo' ? 'train.trackLower.cargo' : 'train.trackLower.passenger'),
+                  })}
                 </p>
                 <button
                   type="button"
@@ -456,7 +504,7 @@ export function TrainingView({
                     onNavigate('career');
                   }}
                 >
-                  View airline offers <ArrowRight size={14} />
+                  {t('train.issued.viewOffers')} <ArrowRight size={14} />
                 </button>
               </div>
             )}
@@ -467,33 +515,51 @@ export function TrainingView({
               <span className="rating-card__code mono">{reviewItem.rating.short}</span>
               <div>
                 <strong>{reviewItem.rating.name}</strong>
-                <span>{reviewItem.rating.aircraftNote} · {reviewItem.rating.durationWeeks}-week course</span>
+                <span>
+                  {t('train.enrol.headMeta', {
+                    note: reviewItem.rating.aircraftNote,
+                    weeks: reviewItem.rating.durationWeeks,
+                  })}
+                </span>
               </div>
             </div>
             <p className="muted">{reviewItem.rating.description}</p>
             <div className="enrol__grid">
               <div>
-                <span>Course cost</span>
+                <span>{t('train.enrol.cost')}</span>
                 <strong>{formatMoney(reviewItem.rating.cost)}</strong>
-                <small>Balance after: {formatMoney(pilot.balance - reviewItem.rating.cost)}</small>
+                <small>
+                  {t('train.enrol.balanceAfter', { amount: formatMoney(pilot.balance - reviewItem.rating.cost) })}
+                </small>
               </div>
               <div>
-                <span>Rank after course</span>
+                <span>{t('train.enrol.rankAfter')}</span>
                 <strong>{RANKS[pilot.rankIndex]?.name}</strong>
-                <small>Any earned promotion applies at once</small>
+                <small>{t('train.enrol.promoNote')}</small>
               </div>
             </div>
             <ul className="enrol__reqs">
               {reviewItem.eligibility.eligible ? (
                 <>
                   <li>
-                    <CheckCircle size={15} /> Track:{' '}
+                    <CheckCircle size={15} /> {t('train.enrol.track')}{' '}
                     {reviewOffTrack
-                      ? `${reviewSwitchOffer!.toFocus === 'cargo' ? 'Cargo' : 'Passenger'} switch rating accepted`
-                      : `${pilot.focus === 'cargo' ? 'Cargo' : 'Passenger'} rating accepted`}
+                      ? t('train.enrol.switchRating', {
+                          track: t(
+                            reviewSwitchOffer!.toFocus === 'cargo' ? 'train.track.cargo' : 'train.track.passenger',
+                          ),
+                        })
+                      : t('train.enrol.ratingAccepted', {
+                          track: t(pilot.focus === 'cargo' ? 'train.track.cargo' : 'train.track.passenger'),
+                        })}
                   </li>
-                  <li><CheckCircle size={15} /> Sufficient funds ({formatMoney(pilot.balance)} available)</li>
-                  <li><CheckCircle size={15} /> Rank requirement met ({RANKS[pilot.rankIndex]?.name})</li>
+                  <li>
+                    <CheckCircle size={15} /> {t('train.enrol.funds', { amount: formatMoney(pilot.balance) })}
+                  </li>
+                  <li>
+                    <CheckCircle size={15} />{' '}
+                    {t('train.enrol.rankMet', { rank: RANKS[pilot.rankIndex]?.name ?? '' })}
+                  </li>
                 </>
               ) : (
                 reviewItem.eligibility.reasons.map((reason) => (
@@ -503,10 +569,7 @@ export function TrainingView({
             </ul>
             <div className="callout callout--info">
               <ShieldCheck size={15} />
-              <span>
-                A rating adds the covered aircraft to your licence, unlocks them on your airline’s Flight board and can trigger a
-                rank promotion if you now meet every requirement.
-              </span>
+              <span>{t('train.enrol.info')}</span>
             </div>
             {enrolError && (
               <div className="callout callout--bad" role="alert">

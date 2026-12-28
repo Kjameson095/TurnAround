@@ -38,6 +38,7 @@ import {
   pathwayPayMultiplier,
 } from '../lib/aviation';
 import { formatNumberAuto } from '../lib/locale';
+import { t } from '../lib/i18n';
 import { bidRoster, cancelReservation, getRank, reserveFlight, startFlight } from '../lib/career';
 import { buildRoster, rosterWeekDates, rosterWeekStart } from '../lib/roster';
 import { REMINDER_MINUTES_OPTIONS } from '../lib/storage';
@@ -296,25 +297,25 @@ export function FlightBoard({
     return (
       <>
         <PageHeader
-          kicker="Flight board"
-          title="Sector board"
-          subtitle="Real airline routes appear here once you sign with an airline. Finish your training, then accept an offer in the Airline office."
+          kicker={t('nav.flights')}
+          title={t('fb.title')}
+          subtitle={t('fb.noAirline.subtitle')}
         />
         <div className="card">
           <EmptyState
             icon={PlaneTakeoff}
             tone="brand"
-            title="No airline schedule yet"
+            title={t('fb.noAirline.title')}
             text={
               pilot.ratingIds.length === 0
-                ? 'You are a free agent. Earn your first type rating in the Academy, then pick an airline offer that matches your rating and career track.'
-                : 'Your type rating is ready. Open the Airline office to review offers, sign your first contract and unlock that airline’s real route network.'
+                ? t('fb.noAirline.needRating')
+                : t('fb.noAirline.hasRating')
             }
             action={
               <>
                 {pilot.ratingIds.length === 0 && (
                   <button type="button" className="btn btn--primary" onClick={() => onNavigate('training')}>
-                    Open Academy <ArrowRight size={16} />
+                    {t('fb.openAcademy')} <ArrowRight size={16} />
                   </button>
                 )}
                 <button
@@ -322,7 +323,7 @@ export function FlightBoard({
                   className={`btn ${pilot.ratingIds.length === 0 ? 'btn--outline' : 'btn--primary'}`}
                   onClick={() => onNavigate('career')}
                 >
-                  View airline offers <ArrowRight size={16} />
+                  {t('fb.viewOffers')} <ArrowRight size={16} />
                 </button>
               </>
             }
@@ -382,10 +383,10 @@ export function FlightBoard({
     plannedDepartureDaylight === null || plannedArrivalDaylight === null
       ? null
       : plannedDepartureDaylight && plannedArrivalDaylight
-        ? 'Daylight'
+        ? t('fb.daylight.day')
         : !plannedDepartureDaylight && !plannedArrivalDaylight
-          ? 'Night'
-          : 'Day / night';
+          ? t('fb.daylight.night')
+          : t('fb.daylight.mixed');
   const isReservedHere = Boolean(
     reservation &&
       selectedRoute &&
@@ -415,7 +416,7 @@ export function FlightBoard({
       setStartError(null);
       onCareerChange(reserveFlight(career, selectedRoute.id, plannedDate, plannedTime));
     } catch (error) {
-      setStartError(error instanceof Error ? error.message : 'Could not reserve this flight.');
+      setStartError(error instanceof Error ? error.message : t('fb.error.reserve'));
     }
   }
 
@@ -426,7 +427,7 @@ export function FlightBoard({
       return;
     }
     if (typeof Notification === 'undefined') {
-      setReminderNote('This browser does not support notifications.');
+      setReminderNote(t('fb.reminder.unsupported'));
       return;
     }
     let permission = Notification.permission;
@@ -435,7 +436,7 @@ export function FlightBoard({
       setReminderNote(null);
       onSettingsChange({ ...settings, reservationReminderNotify: true });
     } else {
-      setReminderNote('Browser notifications are blocked. TurnAround still shows the reminder in the app.');
+      setReminderNote(t('fb.reminder.blocked'));
       onSettingsChange({ ...settings, reservationReminderNotify: false });
     }
   }
@@ -468,30 +469,30 @@ export function FlightBoard({
       });
       onStartFlight(next);
     } catch (error) {
-      setStartError(error instanceof Error ? error.message : 'Could not start this sector.');
+      setStartError(error instanceof Error ? error.message : t('fb.error.start'));
     }
   }
 
   return (
     <>
       <PageHeader
-        kicker={`Flight board · ${airline.name}`}
-        title="Sector board"
+        kicker={t('fb.kickerAirline', { airline: airline.name })}
+        title={t('fb.title')}
         subtitle={
           <>
-            Real {airline.name} routes. You are based at <strong>{pilot.baseIata}</strong> as a {rank.name}. Only
-            aircraft covered by your type ratings are cleared for dispatch.
+            {t('fb.subtitle.before', { airline: airline.name })} <strong>{pilot.baseIata}</strong>{' '}
+            {t('fb.subtitle.after', { rank: rank.name })}
           </>
         }
         actions={
           <div className="board-summary">
             <div>
               <strong>{flyableCount}</strong>
-              <span>ready to fly</span>
+              <span>{t('fb.summary.ready')}</span>
             </div>
             <div>
               <strong>{routes.length}</strong>
-              <span>routes in schedule</span>
+              <span>{t('fb.summary.routes')}</span>
             </div>
           </div>
         }
@@ -501,33 +502,41 @@ export function FlightBoard({
         <section className="card card--pad" style={{ marginBottom: 16 }}>
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Reserved flight</div>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('fb.reserved.eyebrow')}</div>
               {reservedRoute ? (
                 <>
                   <h2 className="section-title" style={{ marginTop: 8 }}>
                     {reservedRoute.flightNo} · {reservedRoute.origin} → {reservedRoute.destination}
                   </h2>
                   <p className="section-head__sub">
-                    {reservation.plannedDate} · Departs {reservation.plannedDepartureLocal} local (
-                    {reservedOrigin?.city ?? reservedRoute.origin})
-                    {reservedArrivalLocal ? ` · Arrives ${reservedArrivalLocal} local (${reservedDestination?.city ?? reservedRoute.destination})` : ''}.
-                    This is only a plan. You can fly any sector at any time.
+                    {t('fb.reserved.departs', {
+                      date: reservation.plannedDate,
+                      time: reservation.plannedDepartureLocal,
+                      city: reservedOrigin?.city ?? reservedRoute.origin,
+                    })}
+                    {reservedArrivalLocal
+                      ? t('fb.reserved.arrives', {
+                          time: reservedArrivalLocal,
+                          city: reservedDestination?.city ?? reservedRoute.destination,
+                        })
+                      : ''}
+                    {t('fb.reserved.planNote')}
                   </p>
                 </>
               ) : (
                 <p className="section-head__sub" style={{ marginTop: 8 }}>
-                  Your reservation is not in your current airline schedule. You can cancel it anytime.
+                  {t('fb.reserved.notInSchedule')}
                 </p>
               )}
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {reservedRoute && (
                 <button type="button" className="btn btn--sm btn--primary" onClick={() => handleSelect(reservedRoute.id)}>
-                  Open briefing <ArrowRight size={14} />
+                  {t('nav.openBriefing')} <ArrowRight size={14} />
                 </button>
               )}
               <button type="button" className="btn btn--sm btn--outline" onClick={handleCancelReservation}>
-                Cancel reservation
+                {t('fb.reserved.cancel')}
               </button>
             </div>
           </div>
@@ -539,10 +548,10 @@ export function FlightBoard({
           <section className="card card--pad" style={{ marginBottom: 16 }}>
             <div className="section-head">
               <div>
-                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Weekly roster</div>
-                <h2 className="section-title" style={{ marginTop: 8 }}>Bid a line for this week</h2>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('fb.roster.eyebrow')}</div>
+                <h2 className="section-title" style={{ marginTop: 8 }}>{t('fb.roster.title')}</h2>
                 <p className="section-head__sub">
-                  Week of {weekStart}. Bid priority: {rank.name}. Each line mixes flying days, one reserve day and days off.
+                  {t('fb.roster.sub', { week: weekStart, rank: rank.name })}
                 </p>
               </div>
               <span className="tag tag--outline">{weekDates[0]} → {weekDates[6]}</span>
@@ -565,8 +574,17 @@ export function FlightBoard({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginTop: 14 }}>
                 {selectedLine.days.map((day) => (
                   <div key={day.date} className="card" style={{ padding: 12 }}>
-                    <div className="eyebrow eyebrow--plain" style={{ marginBottom: 4 }}>{day.date.slice(5)} · {day.kind === 'flight' ? 'Flying' : day.kind === 'reserve' ? 'Reserve' : 'Off'}</div>
-                    {day.reportTime && <strong className="mono">Report {day.reportTime}</strong>}
+                    <div className="eyebrow eyebrow--plain" style={{ marginBottom: 4 }}>
+                      {day.date.slice(5)} ·{' '}
+                      {day.kind === 'flight'
+                        ? t('fb.roster.flying')
+                        : day.kind === 'reserve'
+                          ? t('fb.roster.reserve')
+                          : t('fb.roster.off')}
+                    </div>
+                    {day.reportTime && (
+                      <strong className="mono">{t('fb.roster.report', { time: day.reportTime })}</strong>
+                    )}
                     {day.sectors.length > 0 ? (
                       <div style={{ marginTop: 6 }}>
                         {day.sectors.map((sector) => (
@@ -583,7 +601,7 @@ export function FlightBoard({
                 ))}
               </div>
             ) : (
-              <p className="board-list-head" style={{ marginTop: 12 }}>No line bid yet this week. Pick a line to see your report times and reserve day.</p>
+              <p className="board-list-head" style={{ marginTop: 12 }}>{t('fb.roster.empty')}</p>
             )}
           </section>
 
@@ -593,19 +611,19 @@ export function FlightBoard({
               <input
                 className="input"
                 type="search"
-                placeholder="Search flight, airport, city or aircraft…"
-                aria-label="Search routes"
+                placeholder={t('fb.search.placeholder')}
+                aria-label={t('fb.search.aria')}
                 value={search}
                 onChange={(event) => resetPaging(setSearch, event.target.value)}
               />
             </div>
             <div className="board-filters__row">
-              <div className="seg seg--sm" role="group" aria-label="Filter by type rating">
+              <div className="seg seg--sm" role="group" aria-label={t('fb.filter.typeRating')}>
                 {(
                   [
-                    ['all', 'All routes'],
-                    ['ready', 'Ready to fly'],
-                    ['locked', 'Needs rating'],
+                    ['all', t('fb.filter.allRoutes')],
+                    ['ready', t('fb.filter.ready')],
+                    ['locked', t('fb.filter.locked')],
                   ] as [StatusFilter, string][]
                 ).map(([value, label]) => (
                   <button
@@ -621,7 +639,7 @@ export function FlightBoard({
               </div>
               <div className="board-filters__selects">
                 <label className="sr-only" htmlFor="origin-filter">
-                  Filter by origin
+                  {t('fb.filter.origin')}
                 </label>
                 <select
                   id="origin-filter"
@@ -629,7 +647,7 @@ export function FlightBoard({
                   value={originFilter}
                   onChange={(event) => resetPaging(setOriginFilter, event.target.value)}
                 >
-                  <option value="all">All origins</option>
+                  <option value="all">{t('fb.filter.allOrigins')}</option>
                   {origins.map((origin) => (
                     <option key={origin.iata} value={origin.iata}>
                       {origin.iata} · {origin.city}
@@ -637,7 +655,7 @@ export function FlightBoard({
                   ))}
                 </select>
                 <label className="sr-only" htmlFor="sort-filter">
-                  Sort routes
+                  {t('fb.filter.sort')}
                 </label>
                 <select
                   id="sort-filter"
@@ -645,10 +663,10 @@ export function FlightBoard({
                   value={sortKey}
                   onChange={(event) => resetPaging(setSortKey, event.target.value as SortKey)}
                 >
-                  <option value="recommended">Recommended first</option>
-                  <option value="shortest">Shortest sector</option>
-                  <option value="longest">Longest sector</option>
-                  <option value="pay">Highest pay</option>
+                  <option value="recommended">{t('fb.sort.recommended')}</option>
+                  <option value="shortest">{t('fb.sort.shortest')}</option>
+                  <option value="longest">{t('fb.sort.longest')}</option>
+                  <option value="pay">{t('fb.sort.pay')}</option>
                 </select>
               </div>
             </div>
@@ -656,17 +674,23 @@ export function FlightBoard({
 
           <div className="board-list-head">
             <span>
-              <strong>{filtered.length}</strong> {filtered.length === 1 ? 'sector' : 'sectors'}
+              <strong>{filtered.length}</strong>{' '}
+              {filtered.length === 1 ? t('fb.count.sector') : t('fb.count.sectors')}
             </span>
-            <span className="mono">BASE {pilot.baseIata || '—'} · {airline.iata || airline.icao || 'AIRLINE'} NETWORK</span>
+            <span className="mono">
+              {t('fb.list.network', {
+                base: pilot.baseIata || '—',
+                airline: airline.iata || airline.icao || 'AIRLINE',
+              })}
+            </span>
           </div>
 
           {visible.length === 0 ? (
             <div className="card">
               <EmptyState
                 icon={Search}
-                title="No sectors match"
-                text="Try a different search, clear the origin filter, or switch the type-rating filter."
+                title={t('fb.empty.title')}
+                text={t('fb.empty.text')}
                 action={
                   <button
                     type="button"
@@ -678,7 +702,7 @@ export function FlightBoard({
                       setVisibleCount(20);
                     }}
                   >
-                    Clear filters
+                    {t('fb.clearFilters')}
                   </button>
                 }
               />
@@ -707,21 +731,21 @@ export function FlightBoard({
                       </span>
                       {route.cargo ? (
                         <span className="tag tag--neutral">
-                          <Package size={11} /> Cargo
+                          <Package size={11} /> {t('fb.tag.cargo')}
                         </span>
                       ) : (
                         <span className="tag tag--neutral">
-                          <Users size={11} /> Passenger
+                          <Users size={11} /> {t('fb.tag.passenger')}
                         </span>
                       )}
                       <span className="route-card__top-spacer" />
                       {hasRating ? (
                         <span className="tag tag--good">
-                          <Check size={11} /> Ready
+                          <Check size={11} /> {t('fb.tag.ready')}
                         </span>
                       ) : (
                         <span className="tag tag--warn">
-                          <Lock size={11} /> Needs {item.ratingShort}
+                          <Lock size={11} /> {t('fb.tag.needsRating', { rating: item.ratingShort })}
                         </span>
                       )}
                     </span>
@@ -744,15 +768,23 @@ export function FlightBoard({
 
                     <span className="route-card__meta">
                       <span><Clock size={12} /> {formatDuration(route.blockMinutes)}</span>
-                      <span title={`Next timetable departure at ${origin?.city ?? route.origin} local time`}>
-                        <Calendar size={12} /> Next {nextDeparture.departureLocal} local
+                      <span title={t('fb.nextDepartureTitle', { city: origin?.city ?? route.origin })}>
+                        <Calendar size={12} /> {t('fb.nextDeparture', { time: nextDeparture.departureLocal })}
                       </span>
                       <span>{formatNumberAuto(route.distanceNm)} nm</span>
                       <span>{formatAltitude(route.cruiseAltFt)}</span>
-                      <span>{route.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>
+                      <span>
+                        {route.cargo
+                          ? t('fb.meta.payload', { value: aircraft.payloadT.toFixed(1) })
+                          : t('fb.meta.seats', { count: formatNumberAuto(aircraft.seats) })}
+                      </span>
                       <span className="route-card__pay">
-                        <strong>{hasRating ? formatMoney(item.estPay) : 'Locked'}</strong>
-                        <small>{hasRating ? 'est. sector pay' : `${item.ratingName} required`}</small>
+                        <strong>{hasRating ? formatMoney(item.estPay) : t('fb.card.locked')}</strong>
+                        <small>
+                          {hasRating
+                            ? t('fb.card.estPay')
+                            : t('fb.card.ratingRequired', { rating: item.ratingName })}
+                        </small>
                       </span>
                     </span>
                   </button>
@@ -767,12 +799,12 @@ export function FlightBoard({
               className="btn btn--outline btn--block board-more"
               onClick={() => setVisibleCount((value) => value + 20)}
             >
-              Show more sectors ({filtered.length - visibleCount} remaining)
+              {t('fb.showMore', { count: filtered.length - visibleCount })}
             </button>
           )}
         </div>
 
-        <aside className="briefing" ref={briefingRef} aria-label="Sector briefing">
+        <aside className="briefing" ref={briefingRef} aria-label={t('fb.briefing.aria')}>
           {selectedRoute && selectedEnriched ? (
             <div className="briefing__inner">
               <div className="card briefing-card">
@@ -784,7 +816,7 @@ export function FlightBoard({
                       <span className="briefing-head__callsign mono">{selectedRoute.callsign}</span>
                     </div>
                   </div>
-                  <span className="tag tag--brand">Dispatch briefing</span>
+                  <span className="tag tag--brand">{t('fb.briefing.dispatch')}</span>
                 </div>
 
                 <div className="briefing-route">
@@ -809,45 +841,51 @@ export function FlightBoard({
 
                 <div className="briefing-facts">
                   <div>
-                    <span>Aircraft</span>
+                    <span>{t('fb.fact.aircraft')}</span>
                     <strong>{AIRCRAFT[selectedRoute.aircraftCode].name}</strong>
                     <small className="mono">{selectedRoute.aircraftCode} · {selectedEnriched.ratingName}</small>
                   </div>
                   <div>
-                    <span>Flight time</span>
+                    <span>{t('fb.fact.flightTime')}</span>
                     <strong>{formatDuration(selectedRoute.blockMinutes)}</strong>
                     <small>{formatNumberAuto(selectedRoute.distanceNm)} nm</small>
                   </div>
                   <div>
-                    <span>Cruise</span>
+                    <span>{t('fb.fact.cruise')}</span>
                     <strong>{formatAltitude(selectedRoute.cruiseAltFt)}</strong>
-                    <small>{selectedRoute.cargo ? 'Cargo flight' : 'Passenger flight'}</small>
+                    <small>{selectedRoute.cargo ? t('fb.fact.cargoFlight') : t('fb.fact.passengerFlight')}</small>
                   </div>
                   <div>
-                    <span>{selectedRoute.cargo ? 'Payload' : 'Seats'}</span>
+                    <span>{selectedRoute.cargo ? t('fb.fact.payload') : t('fb.fact.seats')}</span>
                     <strong>
                       {selectedRoute.cargo
                         ? `${AIRCRAFT[selectedRoute.aircraftCode].payloadT.toFixed(1)} t`
-                        : `${AIRCRAFT[selectedRoute.aircraftCode].seats} pax`}
+                        : t('fb.fact.pax', { count: formatNumberAuto(AIRCRAFT[selectedRoute.aircraftCode].seats) })}
                     </strong>
-                    <small>{selectedRoute.distanceNm > 3000 ? 'Long-haul sector' : 'Short / medium-haul'}</small>
+                    <small>{selectedRoute.distanceNm > 3000 ? t('fb.fact.longHaul') : t('fb.fact.shortMedium')}</small>
                   </div>
                   <div>
-                    <span>Alternate</span>
+                    <span>{t('fb.fact.alternate')}</span>
                     <strong>{alternateIata ?? '—'}</strong>
                     <small>{alternateIata ? getAirport(alternateIata)?.name ?? '' : ''}</small>
                   </div>
                   <div>
-                    <span>Est. sector pay</span>
+                    <span>{t('fb.fact.estPay')}</span>
                     <strong className="briefing-facts__pay">{formatMoney(selectedEnriched.estPay)}</strong>
-                    <small>{rank.name} · before landing bonus</small>
+                    <small>{t('fb.fact.beforeBonus', { rank: rank.name })}</small>
                   </div>
                 </div>
 
                 <div className="briefing-payline">
-                  <span className="tag tag--neutral">+{formatNumberAuto(computeXp(selectedRoute, 85))} XP est.</span>
+                  <span className="tag tag--neutral">
+                    {t('fb.payline.xp', { xp: formatNumberAuto(computeXp(selectedRoute, 85)) })}
+                  </span>
                   <span className="briefing-payline__note">
-                    Base {formatMoney(computePay(selectedRoute, airline, AIRCRAFT[selectedRoute.aircraftCode], rank, 60, pathwayMultiplier).basePay)} + landing bonus up to 15%
+                    {t('fb.payline.note', {
+                      base: formatMoney(
+                        computePay(selectedRoute, airline, AIRCRAFT[selectedRoute.aircraftCode], rank, 60, pathwayMultiplier).basePay,
+                      ),
+                    })}
                   </span>
                 </div>
 
@@ -855,11 +893,14 @@ export function FlightBoard({
                   <div className="callout callout--warn briefing-alert">
                     <Lock size={16} />
                     <div>
-                      <strong>Type rating required.</strong> This sector uses the {AIRCRAFT[selectedRoute.aircraftCode].name},
-                      covered by the {selectedEnriched.ratingName} rating. Earn it in the Academy to dispatch this flight.
+                      <strong>{t('fb.noRating.title')}</strong>{' '}
+                      {t('fb.noRating.text', {
+                        aircraft: AIRCRAFT[selectedRoute.aircraftCode].name,
+                        rating: selectedEnriched.ratingName,
+                      })}
                       <div style={{ marginTop: 9 }}>
                         <button type="button" className="btn btn--sm btn--ink" onClick={() => onNavigate('training')}>
-                          Open Academy <ArrowRight size={14} />
+                          {t('fb.openAcademy')} <ArrowRight size={14} />
                         </button>
                       </div>
                     </div>
@@ -870,11 +911,14 @@ export function FlightBoard({
                   <div className="callout callout--info briefing-alert">
                     <Info size={16} />
                     <div>
-                      <strong>Sector in progress: {career.activeFlight.flightNo}</strong> ({career.activeFlight.origin} →{' '}
-                      {career.activeFlight.destination}). File its PIREP before you start another flight.
+                      <strong>{t('fb.active.title', { flightNo: career.activeFlight.flightNo })}</strong>{' '}
+                      {t('fb.active.text', {
+                        origin: career.activeFlight.origin,
+                        destination: career.activeFlight.destination,
+                      })}
                       <div style={{ marginTop: 9 }}>
                         <button type="button" className="btn btn--sm btn--outline" onClick={() => onNavigate('active')}>
-                          Resume active sector <ArrowRight size={14} />
+                          {t('fb.resumeActive')} <ArrowRight size={14} />
                         </button>
                       </div>
                     </div>
@@ -883,10 +927,10 @@ export function FlightBoard({
               </div>
 
               <div className="card card--pad" style={{ marginTop: 16 }}>
-                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Timetable &amp; departure time</div>
-                <h4 style={{ margin: '8px 0 4px' }}>Fly at the time you want</h4>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('fb.timetable.eyebrow')}</div>
+                <h4 style={{ margin: '8px 0 4px' }}>{t('fb.timetable.title')}</h4>
                 <p className="section-sub" style={{ marginTop: 0 }}>
-                  Daily timetable in local time at {plannedOrigin?.city ?? selectedRoute.origin}. It is a guide and never blocks a flight.
+                  {t('fb.timetable.sub', { city: plannedOrigin?.city ?? selectedRoute.origin })}
                 </p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(132px, 1fr))', gap: 8, marginTop: 10 }}>
                   {timetableSlots.map((slot) => {
@@ -917,7 +961,7 @@ export function FlightBoard({
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
                   <label className="field" style={{ margin: 0 }}>
-                    <span className="field__label">Local date at {selectedRoute.origin}</span>
+                    <span className="field__label">{t('fb.timetable.localDate', { origin: selectedRoute.origin })}</span>
                     <input
                       className="input"
                       type="date"
@@ -932,7 +976,7 @@ export function FlightBoard({
                     />
                   </label>
                   <label className="field" style={{ margin: 0 }}>
-                    <span className="field__label">Departure time local</span>
+                    <span className="field__label">{t('fb.timetable.departureLocal')}</span>
                     <input
                       className="input input--mono"
                       type="time"
@@ -944,10 +988,10 @@ export function FlightBoard({
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
                   {[
-                    ['Morning', '08:00'],
-                    ['Afternoon', '14:00'],
-                    ['Evening', '18:30'],
-                    ['Night', '21:30'],
+                    [t('fb.timetable.morning'), '08:00'],
+                    [t('fb.timetable.afternoon'), '14:00'],
+                    [t('fb.timetable.evening'), '18:30'],
+                    [t('fb.timetable.night'), '21:30'],
                   ].map(([label, time]) => (
                     <button
                       key={label}
@@ -961,10 +1005,13 @@ export function FlightBoard({
                   ))}
                 </div>
                 <p style={{ margin: '10px 0 0', fontSize: 13 }}>
-                  Departs <strong className="mono">{plannedTime}</strong> local ({selectedRoute.origin}) · Arrives{' '}
-                  <strong className="mono">{plannedArrivalLocal ?? '—'}</strong> local ({selectedRoute.destination}
-                  {plannedArrivalDateLocal && plannedArrivalDateLocal !== plannedDate ? ` · ${plannedArrivalDateLocal}` : ''})
-                  {plannedDaylightText ? ` · ${plannedDaylightText}` : ''}.
+                  {t('fb.departSummary.departs')} <strong className="mono">{plannedTime}</strong>{' '}
+                  {t('fb.departSummary.arrives', { origin: selectedRoute.origin })}{' '}
+                  <strong className="mono">{plannedArrivalLocal ?? '—'}</strong>{' '}
+                  {t('fb.departSummary.end', {
+                    destination: selectedRoute.destination,
+                    extra: `${plannedArrivalDateLocal && plannedArrivalDateLocal !== plannedDate ? ` · ${plannedArrivalDateLocal}` : ''}${plannedDaylightText ? ` · ${plannedDaylightText}` : ''}`,
+                  })}
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
                   <button
@@ -974,20 +1021,20 @@ export function FlightBoard({
                     disabled={isReservedHere}
                   >
                     {isReservedHere ? (
-                      <><Check size={14} /> Flight reserved</>
+                      <><Check size={14} /> {t('fb.timetable.reserved')}</>
                     ) : (
-                      <><Calendar size={14} /> Reserve this flight</>
+                      <><Calendar size={14} /> {t('fb.timetable.reserve')}</>
                     )}
                   </button>
                   {reservation && !isReservedHere && (
                     <button type="button" className="btn btn--sm btn--ghost" onClick={handleCancelReservation}>
-                      Cancel current reservation
+                      {t('fb.timetable.cancelReservation')}
                     </button>
                   )}
                 </div>
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 12 }}>
                   <label className="field" style={{ margin: 0, minWidth: 190 }}>
-                    <span className="field__label">Departure reminder</span>
+                    <span className="field__label">{t('fb.timetable.reminder')}</span>
                     <select
                       className="input select"
                       value={settings.reservationReminderMinutes}
@@ -998,7 +1045,7 @@ export function FlightBoard({
                     >
                       {REMINDER_MINUTES_OPTIONS.map((minutes) => (
                         <option key={minutes} value={minutes}>
-                          {minutes === 0 ? 'Off' : `${minutes} min before departure`}
+                          {minutes === 0 ? t('fb.reminder.off') : t('fb.reminder.minutes', { minutes })}
                         </option>
                       ))}
                     </select>
@@ -1012,12 +1059,12 @@ export function FlightBoard({
                         void handleReminderNotify(event.target.checked);
                       }}
                     />
-                    <span>Browser notification</span>
+                    <span>{t('fb.reminder.browser')}</span>
                   </label>
                 </div>
                 {reminderNote && <p className="small-muted" style={{ marginTop: 6 }}>{reminderNote}</p>}
                 <p className="small-muted" style={{ marginTop: 8 }}>
-                  Your departure time is saved as a plan. When MSFS telemetry is connected, starting the sector sets MSFS local time to {plannedTime} at {selectedRoute.origin} automatically. Reserved flights show a reminder before departure; you can start them from Overview or the reminder. You can still fly whenever you like.
+                  {t('fb.timetable.note', { time: plannedTime, origin: selectedRoute.origin })}
                 </p>
               </div>
 
@@ -1026,8 +1073,14 @@ export function FlightBoard({
                   <div className="sb-head__brand">
                     <span className="sb-logo" aria-hidden="true">SB</span>
                     <div>
-                      <span className="eyebrow eyebrow--plain">SimBrief OFP</span>
-                      <h4>{simbrief.plan ? 'Latest flight plan' : settings.simbriefUserId ? 'SimBrief link' : 'Not connected'}</h4>
+                      <span className="eyebrow eyebrow--plain">{t('fb.sb.eyebrow')}</span>
+                      <h4>
+                        {simbrief.plan
+                          ? t('fb.sb.latest')
+                          : settings.simbriefUserId
+                            ? t('fb.sb.link')
+                            : t('fb.sb.notConnected')}
+                      </h4>
                     </div>
                   </div>
                   {settings.simbriefUserId && (
@@ -1036,8 +1089,8 @@ export function FlightBoard({
                       className="icon-btn"
                       onClick={onRefreshSimbrief}
                       disabled={simbrief.loading}
-                      aria-label="Refresh SimBrief flight plan"
-                      title="Refresh SimBrief OFP"
+                      aria-label={t('fb.sb.refreshAria')}
+                      title={t('fb.sb.refreshTitle')}
                     >
                       <RefreshCw size={16} className={simbrief.loading ? 'spin' : ''} />
                     </button>
@@ -1046,13 +1099,13 @@ export function FlightBoard({
 
                 {!settings.simbriefUserId ? (
                   <div className="sb-empty">
-                    <p>Link SimBrief with your Pilot ID and TurnAround will pull your latest OFP into every briefing.</p>
+                    <p>{t('fb.sb.empty')}</p>
                     <button type="button" className="btn btn--sm btn--ink" onClick={() => onNavigate('integrations')}>
-                      Connect SimBrief <ArrowRight size={14} />
+                      {t('nav.chip.simbriefConnect')} <ArrowRight size={14} />
                     </button>
                   </div>
                 ) : simbrief.loading && !simbrief.plan ? (
-                  <div className="sb-loading" aria-busy="true" aria-label="Loading SimBrief flight plan">
+                  <div className="sb-loading" aria-busy="true" aria-label={t('fb.sb.loading')}>
                     <div className="skeleton" style={{ height: 14, width: '45%' }} />
                     <div className="skeleton" style={{ height: 36, width: '100%', marginTop: 10 }} />
                     <div className="skeleton" style={{ height: 14, width: '80%', marginTop: 10 }} />
@@ -1065,10 +1118,10 @@ export function FlightBoard({
                       <p>{simbrief.error}</p>
                       <div className="sb-error__actions">
                         <button type="button" className="btn btn--sm btn--outline" onClick={onRefreshSimbrief}>
-                          <RefreshCw size={13} /> Retry
+                          <RefreshCw size={13} /> {t('common.retry')}
                         </button>
                         <button type="button" className="btn btn--sm btn--ghost" onClick={() => onNavigate('integrations')}>
-                          Check Pilot ID
+                          {t('fb.sb.checkId')}
                         </button>
                       </div>
                     </div>
@@ -1078,47 +1131,56 @@ export function FlightBoard({
                     <div className={`sb-match ${simMatch ? 'sb-match--ok' : 'sb-match--off'}`}>
                       {simMatch ? (
                         <>
-                          <Check size={14} /> Matched to this sector · OFP will be attached to your PIREP
+                          <Check size={14} /> {t('fb.sb.matched')}
                         </>
                       ) : (
                         <>
-                          <Info size={14} /> Latest OFP is {simbrief.plan.origin.iata || simbrief.plan.origin.icao} →{' '}
-                          {simbrief.plan.destination.iata || simbrief.plan.destination.icao}. File this sector in SimBrief below, then refresh.
+                          <Info size={14} />{' '}
+                          {t('fb.sb.otherPlan', {
+                            origin: simbrief.plan.origin.iata || simbrief.plan.origin.icao,
+                            destination: simbrief.plan.destination.iata || simbrief.plan.destination.icao,
+                          })}
                         </>
                       )}
                     </div>
                     <div className="sb-grid">
                       <div>
-                        <span>Flight</span>
+                        <span>{t('fb.sb.flight')}</span>
                         <strong className="mono">
                           {simbrief.plan.airlineIcao || simbrief.plan.callsign || 'OFP'}
                           {simbrief.plan.flightNumber ? ` ${simbrief.plan.flightNumber}` : ''}
                         </strong>
                       </div>
                       <div>
-                        <span>Aircraft</span>
+                        <span>{t('fb.sb.aircraft')}</span>
                         <strong>{simbrief.plan.aircraft.name || simbrief.plan.aircraft.icao || '—'}</strong>
                         <small className="mono">{simbrief.plan.aircraft.registration || simbrief.plan.aircraft.icao}</small>
                       </div>
                       <div>
-                        <span>Route</span>
+                        <span>{t('fb.sb.route')}</span>
                         <strong className="mono">
                           {simbrief.plan.origin.iata || simbrief.plan.origin.icao} →{' '}
                           {simbrief.plan.destination.iata || simbrief.plan.destination.icao}
                         </strong>
-                        <small>Alt {simbrief.plan.cruiseAltitudeFt ? formatAltitude(simbrief.plan.cruiseAltitudeFt) : '—'}</small>
+                        <small>
+                          {t('fb.sb.alt', {
+                            alt: simbrief.plan.cruiseAltitudeFt ? formatAltitude(simbrief.plan.cruiseAltitudeFt) : '—',
+                          })}
+                        </small>
                       </div>
                       <div>
-                        <span>Block time</span>
+                        <span>{t('fb.sb.blockTime')}</span>
                         <strong>{simbrief.plan.blockMinutes ? formatDuration(simbrief.plan.blockMinutes) : '—'}</strong>
                         <small>{simbrief.plan.distanceNm ? `${formatNumberAuto(simbrief.plan.distanceNm)} nm` : '—'}</small>
                       </div>
                       <div>
-                        <span>Fuel</span>
+                        <span>{t('fb.sb.fuel')}</span>
                         <strong>{formatSimBriefWeight(simbrief.plan.fuelKg, simbrief.plan.units)}</strong>
                       </div>
                       <div>
-                        <span>{simbrief.plan.cargoKg && simbrief.plan.cargoKg > 0 ? 'Cargo load' : 'Payload'}</span>
+                        <span>
+                          {simbrief.plan.cargoKg && simbrief.plan.cargoKg > 0 ? t('fb.sb.cargoLoad') : t('fb.sb.payload')}
+                        </span>
                         <strong>
                           {formatSimBriefWeight(
                             simbrief.plan.cargoKg && simbrief.plan.cargoKg > 0 ? simbrief.plan.cargoKg : simbrief.plan.payloadKg,
@@ -1128,16 +1190,20 @@ export function FlightBoard({
                       </div>
                     </div>
                     <div className="sb-route">
-                      <span>Route</span>
-                      <code>{simbrief.plan.route || 'No route string in this OFP.'}</code>
+                      <span>{t('fb.sb.route')}</span>
+                      <code>{simbrief.plan.route || t('settings.simbrief.noRoute')}</code>
                     </div>
                     <div className="sb-foot">
                       <span className="mono">
-                        OFP {simbrief.plan.generatedAt ? `${hmmZ(simbrief.plan.generatedAt)} · ${simbrief.plan.generatedAt.slice(0, 10)}` : 'generated'}
+                        {t('fb.sb.ofpGenerated', {
+                          value: simbrief.plan.generatedAt
+                            ? `${hmmZ(simbrief.plan.generatedAt)} · ${simbrief.plan.generatedAt.slice(0, 10)}`
+                            : t('fb.sb.generated'),
+                        })}
                       </span>
                       {simbrief.plan.pdfUrl && (
                         <a className="text-link" href={simbrief.plan.pdfUrl} target="_blank" rel="noreferrer">
-                          <FileText size={13} /> Open OFP PDF <ExternalLink size={12} />
+                          <FileText size={13} /> {t('fb.sb.openPdf')} <ExternalLink size={12} />
                         </a>
                       )}
                     </div>
@@ -1152,12 +1218,9 @@ export function FlightBoard({
                       rel="noreferrer"
                       onClick={() => setSimbriefPending(true)}
                     >
-                      <ExternalLink size={14} /> File this sector in SimBrief
+                      <ExternalLink size={14} /> {t('fb.sb.file')}
                     </a>
-                    <p className="sb-file__hint">
-                      Opens SimBrief with the route, aircraft and UTC departure filled in. Sign in if asked, then click
-                      Generate Flight. Return here to refresh the OFP automatically.
-                    </p>
+                    <p className="sb-file__hint">{t('fb.sb.fileHint')}</p>
                   </div>
                 )}
               </div>
@@ -1186,24 +1249,25 @@ export function FlightBoard({
                   disabled={!selectedEnriched.hasRating || Boolean(career.activeFlight) || !weatherReady}
                   onClick={handleStart}
                 >
-                  <PlaneTakeoff size={18} /> Start sector · {selectedRoute.origin} → {selectedRoute.destination}
+                  <PlaneTakeoff size={18} />{' '}
+                  {t('fb.start', { origin: selectedRoute.origin, destination: selectedRoute.destination })}
                 </button>
                 <p className="briefing-actions__hint">
                   {!selectedEnriched.hasRating
-                    ? `Earn the ${selectedEnriched.ratingName} type rating to start this sector.`
+                    ? t('fb.startHint.needRating', { rating: selectedEnriched.ratingName })
                     : career.activeFlight
-                      ? 'Finish or abort your active sector before starting another.'
+                      ? t('fb.startHint.active')
                       : !weatherReady
-                        ? 'Loading the live weather briefing for this sector…'
+                        ? t('fb.startHint.weather')
                         : simMatch
-                          ? `The matched SimBrief OFP, planned ${plannedTime} local departure and current arrival weather will be saved to this sector.`
-                          : `Current arrival weather and planned ${plannedTime} local departure will be saved to this sector. Fly it in MSFS 2024, then file your PIREP.`}
+                          ? t('fb.startHint.matched', { time: plannedTime })
+                          : t('fb.startHint.default', { time: plannedTime })}
                 </p>
               </div>
             </div>
           ) : (
             <div className="card">
-              <EmptyState icon={Plane} title="Select a sector" text="Pick a route from the board to open its briefing." />
+              <EmptyState icon={Plane} title={t('fb.selectSector.title')} text={t('fb.selectSector.text')} />
             </div>
           )}
         </aside>

@@ -712,7 +712,7 @@ export function IntegrationsView({
         {telemetry?.error && (
           <div className="callout callout--info" style={{ marginTop: 12 }}>
             <Info size={15} />
-            <span>{telemetry.error}</span>
+            <span>{telemetry.supported ? telemetry.error : t('nav.msfsTitleUnsupported')}</span>
           </div>
         )}
         <ul className="int-feature-list">

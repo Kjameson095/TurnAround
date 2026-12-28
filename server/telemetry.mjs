@@ -23,6 +23,9 @@ try {
 const APP_NAME = 'TurnAround';
 const DATA_DEFINITION_ID = 1;
 const DATA_REQUEST_ID = 2;
+// ATC MODEL is a separate definition so a short TITLE packet cannot hide it.
+const ATC_MODEL_DEFINITION_ID = 3;
+const ATC_MODEL_REQUEST_ID = 4;
 const DEFAULT_RETRY_MS = 5000;
 const EVENT_NOTIFICATION_GROUP = 1;
 
@@ -79,6 +82,8 @@ const SIM_VARIABLES = [
   ['IS SLEW ACTIVE', 'Bool', 'FLOAT64'],
   ['SIMULATION RATE', 'number', 'FLOAT64'],
   ['ABSOLUTE TIME', 'seconds', 'FLOAT64'],
+  // Actual gear extension, used because GEAR HANDLE POSITION is not reliable in MSFS 2024.
+  ['GEAR TOTAL PCT EXTENDED', 'percent', 'FLOAT64'],
   // Aircraft title, used to recognise payware and freeware add-ons.
   ['TITLE', null, 'STRING256'],
 ];
@@ -96,10 +101,10 @@ function errorMessage(error) {
 
 const radToDeg = (rad) => (rad * 180) / Math.PI;
 
-// TITLE is the only string field and the last field in the data definition, so
-// it is the only read that can meet a shorter packet. Read only the bytes that
-// remain, and never let a bad title reject the rest of the aircraft sample.
-function readAircraftTitle(data) {
+// TITLE and ATC MODEL are single string fields, each in its own data definition,
+// so each read can meet a shorter packet. Read only the bytes that remain, and
+// never let a bad string reject the rest of the aircraft sample.
+function readAircraftString(data) {
   if (!data || typeof data !== 'object') return '';
   let remaining = 256;
   try {
@@ -173,6 +178,8 @@ export class TelemetryManager {
     this.connected = false;
     this.sim = null;
     this.simAircraftTitle = null;
+    this.simAircraftAtcModel = null;
+    this.atcModelReady = false;
     this.error = supported ? null : 'MSFS telemetry is available only on Windows, where Microsoft Flight Simulator runs.';
     this.lastConnectedAt = null;
     this.handle = null;
@@ -209,6 +216,8 @@ export class TelemetryManager {
     this.connected = false;
     this.sim = null;
     this.simAircraftTitle = null;
+    this.simAircraftAtcModel = null;
+    this.atcModelReady = false;
     this.simInFlight = null;
     this.phase = this.supported ? 'disconnected' : 'unsupported';
     this._simconnect = null;
@@ -338,6 +347,7 @@ export class TelemetryManager {
       connected: this.connected,
       sim: this.sim,
       simAircraftTitle: this.simAircraftTitle,
+      simAircraftAtcModel: this.simAircraftAtcModel,
       error: this.error,
       lastSampleAt: this.tracker.lastSampleAt ? new Date(this.tracker.lastSampleAt).toISOString() : null,
       live: this.tracker.getLive(),
@@ -425,6 +435,19 @@ export class TelemetryManager {
     } catch (error) {
       this.error = `Telemetry data request failed: ${errorMessage(error)}`;
     }
+    if (this.atcModelReady) {
+      try {
+        this.handle.requestDataOnSimObject(
+          ATC_MODEL_REQUEST_ID,
+          ATC_MODEL_DEFINITION_ID,
+          SimConnectConstants.OBJECT_ID_USER,
+          SimConnectPeriod.SIM_FRAME,
+        );
+      } catch (error) {
+        this.atcModelReady = false;
+        console.warn('TurnAround could not request the MSFS ATC model:', errorMessage(error));
+      }
+    }
   }
 
   _scheduleRetry() {
@@ -474,6 +497,15 @@ export class TelemetryManager {
       for (const [name, unit, type] of SIM_VARIABLES) {
         handle.addToDataDefinition(DATA_DEFINITION_ID, name, unit, SimConnectDataType[type]);
       }
+      // ATC MODEL names the aircraft type for add-ons whose TITLE is a short code
+      // (for example Fenix in MSFS 2024). Keep it separate from the main sample.
+      try {
+        handle.addToDataDefinition(ATC_MODEL_DEFINITION_ID, 'ATC MODEL', null, SimConnectDataType.STRING256);
+        this.atcModelReady = true;
+      } catch (error) {
+        this.atcModelReady = false;
+        console.warn('TurnAround could not add the MSFS ATC model:', errorMessage(error));
+      }
       for (const [eventName, eventId] of Object.entries(TIME_EVENT_IDS)) {
         handle.mapClientEventToSimEvent(eventId, eventName);
       }
@@ -490,6 +522,19 @@ export class TelemetryManager {
         SimConnectConstants.OBJECT_ID_USER,
         SimConnectPeriod.SIM_FRAME,
       );
+      if (this.atcModelReady) {
+        try {
+          handle.requestDataOnSimObject(
+            ATC_MODEL_REQUEST_ID,
+            ATC_MODEL_DEFINITION_ID,
+            SimConnectConstants.OBJECT_ID_USER,
+            SimConnectPeriod.SIM_FRAME,
+          );
+        } catch (error) {
+          this.atcModelReady = false;
+          console.warn('TurnAround could not request the MSFS ATC model:', errorMessage(error));
+        }
+      }
     } catch (error) {
       try {
         handle.close?.();
@@ -509,6 +554,7 @@ export class TelemetryManager {
     this.connected = true;
     this.phase = 'connected';
     this.simAircraftTitle = null;
+    this.simAircraftAtcModel = null;
     this.sim = session.recvOpen?.applicationName || 'Microsoft Flight Simulator';
     this.error = null;
     this.lastConnectedAt = new Date(this.now()).toISOString();
@@ -526,6 +572,7 @@ export class TelemetryManager {
       this.connected = false;
       this.sim = null;
       this.simAircraftTitle = null;
+      this.simAircraftAtcModel = null;
       this.phase = 'disconnected';
       this.error = message;
       this._simconnect = null;
@@ -539,6 +586,11 @@ export class TelemetryManager {
     };
 
     handle.on('simObjectData', (recv) => {
+      if (recv.requestID === ATC_MODEL_REQUEST_ID) {
+        const atcModel = readAircraftString(recv.data);
+        if (atcModel) this.simAircraftAtcModel = atcModel;
+        return;
+      }
       if (recv.requestID !== DATA_REQUEST_ID) return;
       try {
         const data = recv.data;
@@ -558,7 +610,7 @@ export class TelemetryManager {
         const gForce = data.readFloat64();
         const flapsPercent = data.readFloat64();
         const spoilersPercent = data.readFloat64();
-        const gearDown = data.readInt32() !== 0;
+        const gearHandleDown = data.readInt32() !== 0;
         const landingLights = data.readInt32() !== 0;
         const taxiLights = data.readInt32() !== 0;
         const strobeLights = data.readInt32() !== 0;
@@ -580,9 +632,13 @@ export class TelemetryManager {
         const slewRaw = data.readFloat64();
         const simRate = data.readFloat64();
         const absoluteTime = data.readFloat64();
+        const gearExtPct = data.readFloat64();
+        // On the ground the gear is always down. In flight use the measured gear
+        // extension, and fall back to the handle only when the simulator gives no value.
+        const gearDown = onGround || (Number.isFinite(gearExtPct) ? gearExtPct >= 90 : gearHandleDown);
         // MSFS can return fewer than 256 bytes for TITLE. Read the bytes that
         // remain so a short title does not reject the whole aircraft sample.
-        const simAircraftTitle = readAircraftTitle(data);
+        const simAircraftTitle = readAircraftString(data);
         if (simAircraftTitle) this.simAircraftTitle = simAircraftTitle;
         this._recordSimulatorClock(simulatorClockUtcFromZulu(zuluYear, zuluMonth, zuluDay, zuluSeconds));
         this.tracker.sample({
@@ -622,6 +678,7 @@ export class TelemetryManager {
           windDirection: Number.isFinite(windDirection) ? windDirection : null,
           windSpeedKt: Number.isFinite(windSpeedKt) ? windSpeedKt : null,
           aircraftTitle: simAircraftTitle || null,
+          aircraftAtcModel: this.simAircraftAtcModel || null,
         });
         this.error = null;
       } catch (error) {

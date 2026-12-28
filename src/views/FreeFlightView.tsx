@@ -16,6 +16,7 @@ import { AIRCRAFT, RATINGS_BY_ID } from '../data/fleet';
 import { ALL_ROUTES, blockMinutesFor, cruiseAltitudeFor } from '../data/networks';
 import { formatAltitude, formatDuration, formatHours } from '../lib/aviation';
 import { formatNumberAuto } from '../lib/locale';
+import { regionLabel, t } from '../lib/i18n';
 import { isAircraftAllowedForFreeRoute, startFreeFlight } from '../lib/career';
 import { AirlineMark, EmptyState, PageHeader } from '../components/ui';
 
@@ -29,12 +30,12 @@ type LengthFilter = 'all' | 'under60' | '60to120' | '120to240' | 'over240';
 type AreaFilter = 'all' | AirportRegion;
 type FlightTypeFilter = 'all' | 'passenger' | 'cargo';
 
-const LENGTH_OPTIONS: { value: LengthFilter; label: string }[] = [
-  { value: 'all', label: 'Any length' },
-  { value: 'under60', label: 'Under 1 h' },
-  { value: '60to120', label: '1–2 h' },
-  { value: '120to240', label: '2–4 h' },
-  { value: 'over240', label: 'Over 4 h' },
+const LENGTH_OPTIONS: { value: LengthFilter; labelKey: string }[] = [
+  { value: 'all', labelKey: 'ff.length.any' },
+  { value: 'under60', labelKey: 'ff.length.under60' },
+  { value: '60to120', labelKey: 'ff.length.60to120' },
+  { value: '120to240', labelKey: 'ff.length.120to240' },
+  { value: 'over240', labelKey: 'ff.length.over240' },
 ];
 
 // These lists come from the route table, so every option has at least one route.
@@ -165,54 +166,50 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
       setStartError(null);
       onStartFlight(startFreeFlight(career, routeId, selectedAircraft?.code));
     } catch (error) {
-      setStartError(error instanceof Error ? error.message : 'Could not start this free flight.');
+      setStartError(error instanceof Error ? error.message : t('ff.error.start'));
     }
   }
 
   return (
     <>
       <PageHeader
-        kicker={`Free flight · ${formatNumberAuto(ALL_ROUTES.length)} routes`}
-        title="Free flight board"
-        subtitle="Pick any airline, route and aircraft. Filter by area, origin, destination, flight type, length, airline or aircraft. Aircraft choices follow the airline fleet, route cargo type and range. No type rating or airline job is needed."
+        kicker={t('ff.kicker', { routes: formatNumberAuto(ALL_ROUTES.length) })}
+        title={t('ff.title')}
+        subtitle={t('ff.subtitle')}
         actions={
           <div className="board-summary">
             <div>
               <strong>{formatNumberAuto(filtered.length)}</strong>
-              <span>routes match</span>
+              <span>{t('ff.summary.routes')}</span>
             </div>
             <div>
               <strong>{formatHours(pilot.freeHours ?? 0, 1)}</strong>
-              <span>free-flight hours</span>
+              <span>{t('ff.summary.hours')}</span>
             </div>
           </div>
         }
       />
 
-      <section className="card card--pad freeflight-notice" aria-label="Free flight rules">
+      <section className="card card--pad freeflight-notice" aria-label={t('ff.rules.aria')}>
         <div className="callout callout--warn">
           <AlertTriangle size={16} />
           <div>
-            <strong>Free flight tradeoffs.</strong> A free flight counts toward your total flight time and the logbook. It
-            does not count toward airline seniority, rank, landing average, pay, XP, or offers from other airlines. Your
-            contract, base, roster, reservation and balance do not change. Aircraft must be in the airline fleet and able
-            to fly the route. Verified MSFS telemetry is required to finish a free flight; manual landing reports are not
-            accepted.
+            <strong>{t('ff.rules.title')}</strong> {t('ff.rules.text')}
           </div>
         </div>
         <div className="freeflight-notice__grid">
           <div>
-            <span className="eyebrow eyebrow--plain">Counts</span>
+            <span className="eyebrow eyebrow--plain">{t('ff.rules.counts')}</span>
             <ul>
-              <li>Total flight time and the logbook</li>
-              <li>Landing grade, debrief and MSFS telemetry checks</li>
+              <li>{t('ff.rules.counts1')}</li>
+              <li>{t('ff.rules.counts2')}</li>
             </ul>
           </div>
           <div>
-            <span className="eyebrow eyebrow--plain">Does not count</span>
+            <span className="eyebrow eyebrow--plain">{t('ff.rules.doesNotCount')}</span>
             <ul>
-              <li>Airline seniority, rank requirements and offers</li>
-              <li>Landing average, pay, XP and the ledger</li>
+              <li>{t('ff.rules.not1')}</li>
+              <li>{t('ff.rules.not2')}</li>
             </ul>
           </div>
         </div>
@@ -223,12 +220,12 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           <Info size={16} />
           <div>
             <strong>
-              {activeFlight.freeFlight ? 'Free flight in progress' : 'Sector in progress'}: {activeFlight.flightNo}
+              {t(activeFlight.freeFlight ? 'ff.active.free' : 'ff.active.sector', { flightNo: activeFlight.flightNo })}
             </strong>{' '}
-            ({activeFlight.origin} → {activeFlight.destination}). File its PIREP before you start another flight.
+            {t('ff.active.text', { origin: activeFlight.origin, destination: activeFlight.destination })}
             <div style={{ marginTop: 9 }}>
               <button type="button" className="btn btn--sm btn--outline" onClick={() => onNavigate('active')}>
-                Resume active sector <ArrowRight size={14} />
+                {t('ff.resumeActive')} <ArrowRight size={14} />
               </button>
             </div>
           </div>
@@ -248,8 +245,8 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           <input
             className="input"
             type="search"
-            placeholder="Search airport, city, airline, aircraft or flight…"
-            aria-label="Search free flight routes"
+            placeholder={t('ff.search.placeholder')}
+            aria-label={t('ff.search.aria')}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -258,7 +255,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           />
         </div>
         <div className="board-filters__row">
-          <div className="seg seg--sm" role="group" aria-label="Filter by flight length">
+          <div className="seg seg--sm" role="group" aria-label={t('ff.filter.length')}>
             {LENGTH_OPTIONS.map((option) => (
               <button
                 key={option.value}
@@ -270,91 +267,91 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                   resetPaging();
                 }}
               >
-                {option.label}
+                {t(option.labelKey)}
               </button>
             ))}
           </div>
           <div className="board-filters__selects">
             <label className="sr-only" htmlFor="free-area-filter">
-              Filter by area, both airports in the area
+              {t('ff.filter.area')}
             </label>
             <select
               id="free-area-filter"
               className="input select board-select"
-              title="Area: both airports must be in the selected area"
-              aria-label="Filter by area, both airports in the area"
+              title={t('ff.filter.areaTitle')}
+              aria-label={t('ff.filter.area')}
               value={area}
               onChange={(event) => {
                 setArea(event.target.value as AreaFilter);
                 resetPaging();
               }}
             >
-              <option value="all">All areas</option>
+              <option value="all">{t('ff.filter.allAreas')}</option>
               {AIRPORT_REGIONS.map((region) => (
                 <option key={region} value={region}>
-                  {region}
+                  {regionLabel(region)}
                 </option>
               ))}
             </select>
             <label className="sr-only" htmlFor="free-origin-filter">
-              Filter by origin airport
+              {t('ff.filter.origin')}
             </label>
             <select
               id="free-origin-filter"
               className="input select board-select"
-              title="Origin airport"
+              title={t('ff.filter.originTitle')}
               value={originId}
               onChange={(event) => {
                 setOriginId(event.target.value);
                 resetPaging();
               }}
             >
-              <option value="all">Any origin</option>
+              <option value="all">{t('ff.filter.anyOrigin')}</option>
               {ROUTE_AIRPORTS.map((airport) => (
                 <option key={airport.iata} value={airport.iata}>
-                  From {airport.iata} · {airport.city}
+                  {t('ff.filter.from', { iata: airport.iata, city: airport.city })}
                 </option>
               ))}
             </select>
             <label className="sr-only" htmlFor="free-destination-filter">
-              Filter by destination airport
+              {t('ff.filter.destination')}
             </label>
             <select
               id="free-destination-filter"
               className="input select board-select"
-              title="Destination airport"
+              title={t('ff.filter.destinationTitle')}
               value={destinationId}
               onChange={(event) => {
                 setDestinationId(event.target.value);
                 resetPaging();
               }}
             >
-              <option value="all">Any destination</option>
+              <option value="all">{t('ff.filter.anyDestination')}</option>
               {ROUTE_AIRPORTS.map((airport) => (
                 <option key={airport.iata} value={airport.iata}>
-                  To {airport.iata} · {airport.city}
+                  {t('ff.filter.to', { iata: airport.iata, city: airport.city })}
                 </option>
               ))}
             </select>
             <label className="sr-only" htmlFor="free-type-filter">
-              Filter by flight type
+              {t('ff.filter.type')}
             </label>
             <select
               id="free-type-filter"
               className="input select board-select"
-              title="Flight type"
+              title={t('ff.filter.typeTitle')}
               value={flightType}
               onChange={(event) => {
                 setFlightType(event.target.value as FlightTypeFilter);
                 resetPaging();
               }}
             >
-              <option value="all">All flight types</option>
-              <option value="passenger">Passenger</option>
-              <option value="cargo">Cargo</option>
+              <option value="all">{t('ff.filter.allTypes')}</option>
+              <option value="passenger">{t('ff.type.passenger')}</option>
+              <option value="cargo">{t('ff.type.cargo')}</option>
             </select>
             <label className="sr-only" htmlFor="free-airline-filter">
-              Filter by airline
+              {t('ff.filter.airline')}
             </label>
             <select
               id="free-airline-filter"
@@ -370,7 +367,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                 resetPaging();
               }}
             >
-              <option value="all">All airlines</option>
+              <option value="all">{t('ff.filter.allAirlines')}</option>
               {FREE_AIRLINES.map((airline) => (
                 <option key={airline.id} value={airline.id}>
                   {airline.name}
@@ -378,19 +375,19 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
               ))}
             </select>
             <label className="sr-only" htmlFor="free-aircraft-filter">
-              Aircraft to fly
+              {t('ff.filter.aircraft')}
             </label>
             <select
               id="free-aircraft-filter"
               className="input select board-select"
-              aria-label="Aircraft to fly"
+              aria-label={t('ff.filter.aircraft')}
               value={aircraftCode}
               onChange={(event) => {
                 setAircraftCode(event.target.value);
                 resetPaging();
               }}
             >
-              <option value="route">Aircraft to fly: route default</option>
+              <option value="route">{t('ff.filter.aircraftDefault')}</option>
               {airlineAircraftOptions.map((aircraft) => (
                 <option key={aircraft.code} value={aircraft.code}>
                   {aircraft.name} ({aircraft.code})
@@ -399,7 +396,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
             </select>
             {filtersDirty && (
               <button type="button" className="btn btn--ghost btn--sm" onClick={clearFilters}>
-                Clear filters
+                {t('ff.clearFilters')}
               </button>
             )}
           </div>
@@ -408,20 +405,21 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
 
       <div className="board-list-head">
         <span>
-          <strong>{formatNumberAuto(filtered.length)}</strong> {filtered.length === 1 ? 'route' : 'routes'}
+          <strong>{formatNumberAuto(filtered.length)}</strong>{' '}
+          {filtered.length === 1 ? t('ff.count.route') : t('ff.count.routes')}
         </span>
-        <span className="mono">FREE FLIGHT · TOTAL TIME ONLY</span>
+        <span className="mono">{t('ff.list.mode')}</span>
       </div>
 
       {visible.length === 0 ? (
         <div className="card">
           <EmptyState
             icon={Search}
-            title="No routes match"
-            text="Try another area, origin, destination, airline, aircraft or flight type, change the flight length, or clear the search. Aircraft must be in the airline fleet and match the route cargo type and range."
+            title={t('ff.empty.title')}
+            text={t('ff.empty.text')}
             action={
               <button type="button" className="btn btn--outline" onClick={clearFilters}>
-                Clear filters
+                {t('ff.clearFilters')}
               </button>
             }
           />
@@ -448,7 +446,12 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                 className={`route-card freeflight-route ${hasActiveFlight ? 'route-card--locked' : ''}`}
                 disabled={hasActiveFlight}
                 onClick={() => handleFly(route.id)}
-                aria-label={`Fly ${route.flightNo} ${route.origin} to ${route.destination} free in a ${aircraft.name}`}
+                aria-label={t('ff.card.aria', {
+                  flightNo: route.flightNo,
+                  origin: route.origin,
+                  destination: route.destination,
+                  aircraft: aircraft.name,
+                })}
               >
                 <span className="route-card__top">
                   <AirlineMark airline={airline} size="xs" />
@@ -460,11 +463,11 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                   </span>
                   {aircraft.cargo ? (
                     <span className="tag tag--neutral">
-                      <Package size={11} /> Cargo
+                      <Package size={11} /> {t('ff.tag.cargo')}
                     </span>
                   ) : (
                     <span className="tag tag--neutral">
-                      <Users size={11} /> Passenger
+                      <Users size={11} /> {t('ff.tag.passenger')}
                     </span>
                   )}
                   <span className="route-card__top-spacer" />
@@ -488,14 +491,18 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
                 </span>
 
                 <span className="route-card__meta">
-                  <span><Clock size={12} /> {formatDuration(blockMinutes)} block</span>
+                  <span><Clock size={12} /> {t('ff.meta.block', { duration: formatDuration(blockMinutes) })}</span>
                   <span>{formatNumberAuto(route.distanceNm)} nm</span>
                   <span>{formatAltitude(cruiseAltFt)}</span>
                   <span>{ratingName}</span>
-                  <span>{aircraft.cargo ? `${aircraft.payloadT.toFixed(1)} t payload` : `${aircraft.seats} seats`}</span>
+                  <span>
+                    {aircraft.cargo
+                      ? t('ff.meta.payload', { value: aircraft.payloadT.toFixed(1) })
+                      : t('ff.meta.seats', { count: formatNumberAuto(aircraft.seats) })}
+                  </span>
                   <span className="route-card__pay">
-                    <strong>{hasActiveFlight ? 'Sector active' : 'Fly free flight'} {!hasActiveFlight && <ArrowRight size={12} />}</strong>
-                    <small>No pay, XP or seniority</small>
+                    <strong>{hasActiveFlight ? t('ff.card.sectorActive') : t('ff.card.fly')} {!hasActiveFlight && <ArrowRight size={12} />}</strong>
+                    <small>{t('ff.card.noRewards')}</small>
                   </span>
                 </span>
               </button>
@@ -510,7 +517,7 @@ export function FreeFlightView({ career, onStartFlight, onNavigate }: FreeFlight
           className="btn btn--outline btn--block board-more"
           onClick={() => setVisibleCount((value) => value + 25)}
         >
-          Show more routes ({filtered.length - visibleCount} remaining)
+          {t('ff.showMore', { count: filtered.length - visibleCount })}
         </button>
       )}
     </>

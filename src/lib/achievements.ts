@@ -1,6 +1,7 @@
 import type { CareerState } from '../types';
 import { RANKS } from '../data/ranks';
 import { careerHours } from './career';
+import { t } from './i18n';
 
 export type AchievementIcon =
   | 'license'
@@ -35,112 +36,168 @@ const CAPTAIN_RANK_INDEX = Math.max(0, RANKS.findIndex((rank) => rank.id === 'ca
 export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'first-rating',
-    title: 'Type rated',
-    description: 'Hold your first type rating.',
+    get title() {
+      return t('ach.first-rating.title');
+    },
+    get description() {
+      return t('ach.first-rating.description');
+    },
     icon: 'license',
     target: 1,
     progress: (state) => state.pilot.ratingIds.length,
   },
   {
     id: 'three-ratings',
-    title: 'Fleet collector',
-    description: 'Hold three type ratings.',
+    get title() {
+      return t('ach.three-ratings.title');
+    },
+    get description() {
+      return t('ach.three-ratings.description');
+    },
     icon: 'license',
     target: 3,
     progress: (state) => state.pilot.ratingIds.length,
   },
   {
     id: 'first-contract',
-    title: 'Hired',
-    description: 'Sign your first airline contract.',
+    get title() {
+      return t('ach.first-contract.title');
+    },
+    get description() {
+      return t('ach.first-contract.description');
+    },
     icon: 'contract',
     target: 1,
     progress: (state) => (state.pilot.employerId ? 1 : 0),
   },
   {
     id: 'first-sector',
-    title: 'First sector',
-    description: 'File your first career sector.',
+    get title() {
+      return t('ach.first-sector.title');
+    },
+    get description() {
+      return t('ach.first-sector.description');
+    },
     icon: 'plane',
     target: 1,
     progress: (state) => state.pilot.flights,
   },
   {
     id: 'ten-sectors',
-    title: 'Ten sectors',
-    description: 'Fly 10 career sectors.',
+    get title() {
+      return t('ach.ten-sectors.title');
+    },
+    get description() {
+      return t('ach.ten-sectors.description');
+    },
     icon: 'sectors',
     target: 10,
     progress: (state) => state.pilot.flights,
   },
   {
     id: 'fifty-sectors',
-    title: 'Fifty sectors',
-    description: 'Fly 50 career sectors.',
+    get title() {
+      return t('ach.fifty-sectors.title');
+    },
+    get description() {
+      return t('ach.fifty-sectors.description');
+    },
     icon: 'sectors',
     target: 50,
     progress: (state) => state.pilot.flights,
   },
   {
     id: 'hundred-sectors',
-    title: 'Century of sectors',
-    description: 'Fly 100 career sectors.',
+    get title() {
+      return t('ach.hundred-sectors.title');
+    },
+    get description() {
+      return t('ach.hundred-sectors.description');
+    },
     icon: 'sectors',
     target: 100,
     progress: (state) => state.pilot.flights,
   },
   {
     id: 'hundred-hours',
-    title: '100 hours',
-    description: 'Log 100 career flight hours.',
+    get title() {
+      return t('ach.hundred-hours.title');
+    },
+    get description() {
+      return t('ach.hundred-hours.description');
+    },
     icon: 'hours',
     target: 100,
     progress: (state) => Math.floor(careerHours(state.pilot)),
   },
   {
     id: 'five-hundred-hours',
-    title: '500 hours',
-    description: 'Log 500 career flight hours.',
+    get title() {
+      return t('ach.five-hundred-hours.title');
+    },
+    get description() {
+      return t('ach.five-hundred-hours.description');
+    },
     icon: 'hours',
     target: 500,
     progress: (state) => Math.floor(careerHours(state.pilot)),
   },
   {
     id: 'first-promotion',
-    title: 'First stripe',
-    description: 'Promote to Junior First Officer.',
+    get title() {
+      return t('ach.first-promotion.title');
+    },
+    get description() {
+      return t('ach.first-promotion.description');
+    },
     icon: 'rank',
     target: 1,
     progress: (state) => (state.pilot.rankIndex >= 1 ? 1 : 0),
   },
   {
     id: 'captain',
-    title: 'Left seat',
-    description: 'Promote to Captain.',
+    get title() {
+      return t('ach.captain.title');
+    },
+    get description() {
+      return t('ach.captain.description');
+    },
     icon: 'captain',
     target: 1,
     progress: (state) => (state.pilot.rankIndex >= CAPTAIN_RANK_INDEX ? 1 : 0),
   },
   {
     id: 'smooth-landing',
-    title: 'Silk smooth',
-    description: 'Land a career sector with a score of 95 or more.',
+    get title() {
+      return t('ach.smooth-landing.title');
+    },
+    get description() {
+      return t('ach.smooth-landing.description');
+    },
     icon: 'landing',
     target: 1,
     progress: (state) => (state.log.some((entry) => !entry.freeFlight && (entry.landing?.overall ?? 0) >= 95) ? 1 : 0),
   },
   {
     id: 'track-switch',
-    title: 'Track switcher',
-    description: 'Switch between passenger and cargo through a track offer.',
+    get title() {
+      return t('ach.track-switch.title');
+    },
+    get description() {
+      return t('ach.track-switch.description');
+    },
     icon: 'switch',
     target: 1,
     progress: (state) => (state.pilot.lastTrackSwitch ? 1 : 0),
   },
   {
     id: 'first-payday',
-    title: 'First payday',
-    description: 'Claim your first monthly salary.',
+    get title() {
+      return t('ach.first-payday.title');
+    },
+    get description() {
+      return t('ach.first-payday.description');
+    },
     icon: 'pay',
     target: 1,
     progress: (state) => (state.ledger.some((entry) => entry.type === 'salary') ? 1 : 0),

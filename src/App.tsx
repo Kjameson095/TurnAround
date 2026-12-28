@@ -7,6 +7,7 @@ import {
   Clock,
   GraduationCap,
   Info,
+  Languages,
   LayoutDashboard,
   Menu,
   Navigation,
@@ -195,8 +196,8 @@ export default function App() {
             await storeCareerFile(prepared);
           } catch (error) {
             if (!cancelled) {
-              const message = error instanceof Error ? error.message : 'Unknown error.';
-              toast(`Could not save your career to the local file: ${message} Your browser copy is kept.`, 'error');
+              const message = error instanceof Error ? error.message : t('app.unknownError');
+              toast(t('app.saveLocalFailed', { message }), 'error');
             }
           }
         }
@@ -204,8 +205,8 @@ export default function App() {
       }
       if (!cancelled) {
         if (readError) {
-          const message = readError instanceof Error ? readError.message : 'Unknown error.';
-          toast(`${message} Your browser copy is kept.`, 'error');
+          const message = readError instanceof Error ? readError.message : t('app.unknownError');
+          toast(t('app.readLocalFailed', { message }), 'error');
         }
         setCareerReady(true);
       }
@@ -230,8 +231,8 @@ export default function App() {
           else await storeCareerFile(job.state);
           lastSyncedRef.current = job.serialized;
         } catch (error) {
-          const message = error instanceof Error ? error.message : 'Unknown error.';
-          toast(`Could not save your career file: ${message}`, 'error');
+          const message = error instanceof Error ? error.message : t('app.unknownError');
+          toast(t('app.saveFileFailed', { message }), 'error');
         }
       }
     } finally {
@@ -268,7 +269,7 @@ export default function App() {
     if (unlocked.length === 0) return;
     setCareer(state);
     if (!first) {
-      for (const item of unlocked) toast(`Achievement unlocked: ${item.title}.`, 'success');
+      for (const item of unlocked) toast(t('app.achievementUnlocked', { title: item.title }), 'success');
     }
   }, [career, careerReady, toast]);
 
@@ -406,7 +407,12 @@ export default function App() {
         setMobileOpen(false);
         window.scrollTo({ top: 0, behavior: 'auto' });
         toast(
-          `PIREP filed automatically: ${active.flightNo} ${active.origin} → ${active.destination}, landing grade ${completed.landing.grade}.`,
+          t('app.pirepFiled', {
+            flightNo: active.flightNo,
+            origin: active.origin,
+            destination: active.destination,
+            grade: completed.landing.grade,
+          }),
           'success',
         );
         void ackTelemetry(sessionId)
@@ -415,7 +421,12 @@ export default function App() {
             // The session expires with the server process; no retry needed.
           });
       } catch (error) {
-        toast(`Automatic PIREP import failed: ${error instanceof Error ? error.message : 'Unknown error.'}`, 'error');
+        toast(
+          t('app.pirepFailed', {
+            message: error instanceof Error ? error.message : t('app.unknownError'),
+          }),
+          'error',
+        );
         window.setTimeout(() => {
           if (autoFiledRef.current === sessionId) autoFiledRef.current = null;
         }, 5000);
@@ -438,7 +449,7 @@ export default function App() {
         }
         return { ok: true };
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Could not load your SimBrief flight plan.';
+        const message = error instanceof Error ? error.message : t('app.simbriefLoadFailed');
         if (ticket === simbriefTicket.current) {
           setSimbrief({ plan: null, loading: false, error: message });
         }
@@ -461,7 +472,7 @@ export default function App() {
     async (rawUserId: string): Promise<{ ok: boolean; error?: string }> => {
       const id = rawUserId.trim();
       if (id !== '' && !/^\d{1,7}$/.test(id)) {
-        return { ok: false, error: 'A SimBrief Pilot ID is a number with 1 to 7 digits.' };
+        return { ok: false, error: t('settings.simbrief.invalidId') };
       }
       if (id === '') {
         simbriefTicket.current += 1;
@@ -487,7 +498,7 @@ export default function App() {
   }, [settings.simbriefUserId, fetchSimBriefFor]);
 
   const handleExportCareer = useCallback(async (): Promise<{ filename: string }> => {
-    if (!career) throw new Error('There is no career to export.');
+    if (!career) throw new Error(t('app.noCareerToExport'));
     const backup = await exportCareerFile(career);
     return { filename: downloadCareerBackup(backup, settings) };
   }, [career, settings]);
@@ -553,7 +564,7 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'auto' });
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : 'Could not import the career backup.' };
+        return { ok: false, error: error instanceof Error ? error.message : t('app.importFailed') };
       }
     },
     [fetchSimBriefFor, settings],
@@ -603,10 +614,16 @@ export default function App() {
         applications.every((entry) => entry.status === 'denied');
       toast(
         employer
-          ? `Welcome aboard, ${state.pilot.name}. You start as a First Officer at ${employer.name}, based at ${state.pilot.baseIata}.`
+          ? t('app.welcomeEmployer', {
+              name: state.pilot.name,
+              employer: employer.name,
+              base: state.pilot.baseIata,
+            })
           : allDeclined
-            ? `All ${applications.length} fast-start application${applications.length === 1 ? '' : 's'} were declined, ${state.pilot.name}. You keep your joining advance and can apply to other airlines in the Airline office.`
-            : `Career started. Welcome, ${state.pilot.name}. Earn your first type rating in the Academy.`,
+            ? applications.length === 1
+              ? t('app.allDeclinedOne', { name: state.pilot.name })
+              : t('app.allDeclinedMany', { count: applications.length, name: state.pilot.name })
+            : t('app.careerStarted', { name: state.pilot.name }),
         employer ? 'success' : allDeclined ? 'info' : 'success',
       );
     },
@@ -620,7 +637,7 @@ export default function App() {
     setResult(null);
     setPendingRouteId(null);
     setCareerTab('offers');
-    toast('Demo career loaded: Captain Jordan Reyes at JetBlue, with 242.8 hours and 9 PIREPs.', 'success');
+    toast(t('app.demoLoaded'), 'success');
   }, [toast]);
 
   const handleStartFlight = useCallback(
@@ -633,10 +650,27 @@ export default function App() {
       const active = nextState.activeFlight;
       if (active) {
         if (active.freeFlight) {
-          toast(`Free flight started: ${active.flightNo} ${active.origin} → ${active.destination}. It counts toward total flight time and the logbook only.`, 'success');
+          toast(
+            t('app.freeFlightStarted', {
+              flightNo: active.flightNo,
+              origin: active.origin,
+              destination: active.destination,
+            }),
+            'success',
+          );
         } else {
-          const planned = active.plannedDepartureLocal ? ` Planned departure ${active.plannedDepartureLocal} local.` : '';
-          toast(`Sector started: ${active.flightNo} ${active.origin} → ${active.destination}.${planned} Telemetry tracks the flight and files the PIREP after landing.`, 'success');
+          const planned = active.plannedDepartureLocal
+            ? t('app.plannedDeparture', { time: active.plannedDepartureLocal })
+            : '';
+          toast(
+            t('app.sectorStarted', {
+              flightNo: active.flightNo,
+              origin: active.origin,
+              destination: active.destination,
+              planned,
+            }),
+            'success',
+          );
         }
       }
     },
@@ -649,17 +683,17 @@ export default function App() {
     const current = careerRef.current;
     if (!current) return;
     if (current.activeFlight) {
-      toast('Finish or abort your active sector before starting another.', 'info');
+      toast(t('app.activeSectorBlocks'), 'info');
       return;
     }
     const reservation = current.reservation;
     if (!reservation) {
-      toast('There is no reserved flight to start.', 'info');
+      toast(t('app.noReservation'), 'info');
       return;
     }
     const route = getRoute(reservation.routeId);
     if (!route || route.airlineId !== current.pilot.employerId) {
-      toast('Your reservation is not in your current airline schedule.', 'error');
+      toast(t('app.reservationNotInSchedule'), 'error');
       return;
     }
     try {
@@ -673,7 +707,7 @@ export default function App() {
       setDismissedReminderKey(null);
       handleStartFlight(next);
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not start the reserved sector.', 'error');
+      toast(error instanceof Error ? error.message : t('app.reservedStartFailed'), 'error');
     }
   }, [handleStartFlight, simbrief.plan, toast]);
 
@@ -692,9 +726,9 @@ export default function App() {
       });
       autoFiledRef.current = null;
       setTelemetry(status);
-      toast(`Telemetry tracking restarted for ${active.flightNo}. Take off from ${active.origin}.`, 'info');
+      toast(t('app.telemetryRestarted', { flightNo: active.flightNo, origin: active.origin }), 'info');
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not restart telemetry tracking.', 'error');
+      toast(error instanceof Error ? error.message : t('app.telemetryRestartFailed'), 'error');
     }
   }, [career, toast]);
 
@@ -708,7 +742,7 @@ export default function App() {
     void cancelTelemetry()
       .then((status) => setTelemetry(status))
       .catch(() => undefined);
-    toast(wasFree ? 'Free flight aborted. No hours or logbook entry were recorded.' : 'Sector aborted. No pay, hours or logbook entry were recorded.', 'info');
+    toast(wasFree ? t('app.freeFlightAborted') : t('app.sectorAborted'), 'info');
   }, [career, toast]);
 
   const handleFinishDebrief = useCallback(
@@ -774,8 +808,15 @@ export default function App() {
     const origin = getAirport(reminder.route.origin);
     const minutesLeft = Math.max(1, Math.ceil(reminder.minutesUntil));
     try {
-      new Notification('TurnAround flight reminder', {
-        body: `${reminder.route.flightNo} ${reminder.route.origin} → ${reminder.route.destination} departs in ${minutesLeft} min (${reminder.reservation.plannedDepartureLocal} local${origin ? `, ${origin.city}` : ''}).`,
+      new Notification(t('app.notificationTitle'), {
+        body: t('app.notificationBody', {
+          flightNo: reminder.route.flightNo,
+          origin: reminder.route.origin,
+          destination: reminder.route.destination,
+          minutes: minutesLeft,
+          time: reminder.reservation.plannedDepartureLocal,
+          place: origin ? `, ${origin.city}` : '',
+        }),
         tag: reminder.key,
       });
     } catch {
@@ -981,6 +1022,16 @@ export default function App() {
               <span className="topbar__chip-label">{t('nav.activeChip', { origin: activeFlight.origin, destination: activeFlight.destination })}</span>
             </button>
           )}
+          <button
+            type="button"
+            className="topbar__chip topbar__chip--prefs"
+            onClick={() => navigate('integrations')}
+            title={t('settings.prefs.title')}
+            aria-label={t('settings.prefs.title')}
+          >
+            <Languages size={15} />
+            <span className="topbar__chip-label">{settings.locale} · {settings.currency}</span>
+          </button>
           <button
             type="button"
             className="topbar__chip topbar__chip--msfs"

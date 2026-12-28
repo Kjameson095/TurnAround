@@ -1,9 +1,12 @@
 import type { Rank } from '../types';
+import { t } from '../lib/i18n';
 
 export const RANKS: Rank[] = [
   {
     id: 'cadet',
-    name: 'Cadet',
+    get name() {
+      return t('rank.cadet.name');
+    },
     short: 'CAD',
     minHours: 0,
     minFlights: 0,
@@ -11,11 +14,15 @@ export const RANKS: Rank[] = [
     minRatings: 0,
     payMultiplier: 0.8,
     promotionBonus: 0,
-    description: 'You hold a fresh commercial licence and are building your first hours.',
+    get description() {
+      return t('rank.cadet.description');
+    },
   },
   {
     id: 'jfo',
-    name: 'Junior First Officer',
+    get name() {
+      return t('rank.jfo.name');
+    },
     short: 'JFO',
     minHours: 12,
     minFlights: 4,
@@ -23,11 +30,15 @@ export const RANKS: Rank[] = [
     minRatings: 1,
     payMultiplier: 0.9,
     promotionBonus: 1200,
-    description: 'Cleared for line flying. The first stripe on the sleeve.',
+    get description() {
+      return t('rank.jfo.description');
+    },
   },
   {
     id: 'fo',
-    name: 'First Officer',
+    get name() {
+      return t('rank.fo.name');
+    },
     short: 'FO',
     minHours: 40,
     minFlights: 14,
@@ -35,11 +46,15 @@ export const RANKS: Rank[] = [
     minRatings: 1,
     payMultiplier: 1.0,
     promotionBonus: 2500,
-    description: 'A dependable right-seat pilot, trusted with the airline’s network.',
+    get description() {
+      return t('rank.fo.description');
+    },
   },
   {
     id: 'sfo',
-    name: 'Senior First Officer',
+    get name() {
+      return t('rank.sfo.name');
+    },
     short: 'SFO',
     minHours: 100,
     minFlights: 32,
@@ -47,11 +62,15 @@ export const RANKS: Rank[] = [
     minRatings: 1,
     payMultiplier: 1.12,
     promotionBonus: 5000,
-    description: 'An experienced first officer, eligible for low-cost carrier commands and widebody training.',
+    get description() {
+      return t('rank.sfo.description');
+    },
   },
   {
     id: 'captain',
-    name: 'Captain',
+    get name() {
+      return t('rank.captain.name');
+    },
     short: 'CPT',
     minHours: 180,
     minFlights: 55,
@@ -59,11 +78,15 @@ export const RANKS: Rank[] = [
     minRatings: 2,
     payMultiplier: 1.32,
     promotionBonus: 10000,
-    description: 'Left seat. You are now eligible for major airline and major cargo offers.',
+    get description() {
+      return t('rank.captain.description');
+    },
   },
   {
     id: 'senior_captain',
-    name: 'Senior Captain',
+    get name() {
+      return t('rank.senior_captain.name');
+    },
     short: 'SCP',
     minHours: 300,
     minFlights: 90,
@@ -71,11 +94,15 @@ export const RANKS: Rank[] = [
     minRatings: 2,
     payMultiplier: 1.5,
     promotionBonus: 16000,
-    description: 'A seasoned commander trusted with the flagship fleet.',
+    get description() {
+      return t('rank.senior_captain.description');
+    },
   },
   {
     id: 'training_captain',
-    name: 'Training Captain',
+    get name() {
+      return t('rank.training_captain.name');
+    },
     short: 'TCP',
     minHours: 500,
     minFlights: 140,
@@ -83,11 +110,15 @@ export const RANKS: Rank[] = [
     minRatings: 3,
     payMultiplier: 1.72,
     promotionBonus: 25000,
-    description: 'You mentor new captains and sign off line checks.',
+    get description() {
+      return t('rank.training_captain.description');
+    },
   },
   {
     id: 'fleet_commander',
-    name: 'Fleet Commander',
+    get name() {
+      return t('rank.fleet_commander.name');
+    },
     short: 'FLC',
     minHours: 800,
     minFlights: 210,
@@ -95,7 +126,9 @@ export const RANKS: Rank[] = [
     minRatings: 3,
     payMultiplier: 2.0,
     promotionBonus: 40000,
-    description: 'The pinnacle of the career ladder. A leader of the entire fleet.',
+    get description() {
+      return t('rank.fleet_commander.description');
+    },
   },
 ];
 
@@ -106,7 +139,13 @@ export const TIER_VALUE: Record<string, number> = {
 };
 
 export const TIER_LABEL: Record<string, string> = {
-  regional: 'Regional',
-  lcc: 'Low-cost carrier',
-  major: 'Major / global',
+  get regional() {
+    return t('rank.tier.regional');
+  },
+  get lcc() {
+    return t('rank.tier.lcc');
+  },
+  get major() {
+    return t('rank.tier.major');
+  },
 };

@@ -1,5 +1,6 @@
 import type { RouteDef, TelemetryLive, TelemetrySession } from '../types';
 import { getAirport } from '../data/airports';
+import { t } from './i18n';
 
 const EARTH_RADIUS_NM = 3440.065;
 const NEAR_ORIGIN_NM = 8;
@@ -40,17 +41,17 @@ export interface RealismCheck {
   note: string;
 }
 
-const PHASE_LABELS: Record<FlightPhase, string> = {
-  preflight: 'Preflight',
-  taxi: 'Taxi',
-  takeoff: 'Takeoff',
-  climb: 'Climb',
-  cruise: 'Cruise',
-  descent: 'Descent',
-  approach: 'Approach',
-  rollout: 'Landing rollout',
-  'taxi-in': 'Taxi in',
-  parked: 'Parked',
+const PHASE_LABEL_KEYS: Record<FlightPhase, string> = {
+  preflight: 'libb.phase.preflight',
+  taxi: 'libb.phase.taxi',
+  takeoff: 'libb.phase.takeoff',
+  climb: 'libb.phase.climb',
+  cruise: 'libb.phase.cruise',
+  descent: 'libb.phase.descent',
+  approach: 'libb.phase.approach',
+  rollout: 'libb.phase.rollout',
+  'taxi-in': 'libb.phase.taxiIn',
+  parked: 'libb.phase.parked',
 };
 
 const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -69,7 +70,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function onOff(value: boolean): string {
-  return value ? 'On' : 'Off';
+  return value ? t('libb.onOff.on') : t('libb.onOff.off');
 }
 
 /** Current flight phase, distance to destination and route progress from live telemetry. */
@@ -132,7 +133,7 @@ export function liveFlightStatus(
 
   return {
     phase,
-    label: PHASE_LABELS[phase],
+    label: t(PHASE_LABEL_KEYS[phase]),
     distanceToDestinationNm,
     eteMinutes,
     progressPct,
@@ -153,21 +154,24 @@ export function realismChecks(live: TelemetryLive, phase: FlightPhase): RealismC
   let landingNote = '';
   if (takeoffOrLanding) {
     landingTone = live.landingLights ? 'good' : 'warn';
-    landingNote = live.landingLights ? 'On for takeoff and landing' : 'Switch on for takeoff and landing';
+    landingNote = live.landingLights
+      ? t('libb.note.onForTakeoffLanding')
+      : t('libb.note.switchOnForTakeoffLanding');
   } else if (belowTenThousand) {
     landingTone = live.landingLights ? 'good' : 'warn';
-    landingNote = live.landingLights ? 'On below 10,000 ft' : 'Switch on below 10,000 ft';
+    landingNote = live.landingLights ? t('libb.note.onBelow10k') : t('libb.note.switchOnBelow10k');
   } else if (airborne) {
-    landingNote = live.landingLights ? 'On above 10,000 ft' : 'Off above 10,000 ft';
+    landingNote = live.landingLights ? t('libb.note.onAbove10k') : t('libb.note.offAbove10k');
   } else if (taxiing) {
-    landingNote = live.landingLights ? 'On while taxiing' : 'Off while taxiing';
+    landingNote = live.landingLights ? t('libb.note.onWhileTaxiing') : t('libb.note.offWhileTaxiing');
   } else {
-    landingTone = live.landingLights ? 'warn' : 'neutral';
-    landingNote = live.landingLights ? 'Switch off while parked' : 'Off while parked';
+    // Parked at the gate before or after the flight: show the switch state, but do not score it.
+    landingTone = 'neutral';
+    landingNote = live.landingLights ? t('libb.note.switchOffWhileParked') : t('libb.note.offWhileParked');
   }
   checks.push({
     id: 'landing-lights',
-    label: 'Landing lights',
+    label: t('libb.check.landingLights'),
     value: onOff(live.landingLights),
     tone: landingTone,
     note: landingNote,
@@ -177,101 +181,111 @@ export function realismChecks(live: TelemetryLive, phase: FlightPhase): RealismC
   let taxiNote = '';
   if (taxiing) {
     taxiTone = live.taxiLights ? 'good' : 'warn';
-    taxiNote = live.taxiLights ? 'On while taxiing' : 'Switch on while taxiing';
+    taxiNote = live.taxiLights ? t('libb.note.onWhileTaxiing') : t('libb.note.switchOnWhileTaxiing');
   } else if (flying) {
-    taxiNote = live.taxiLights ? 'On during takeoff or flight' : 'Off for takeoff and flight';
+    taxiNote = live.taxiLights ? t('libb.note.onDuringTakeoffFlight') : t('libb.note.offForTakeoffFlight');
   } else {
-    taxiNote = live.taxiLights ? 'On while parked' : 'Off while parked';
+    taxiNote = live.taxiLights ? t('libb.note.onWhileParked') : t('libb.note.offWhileParked');
   }
   checks.push({
     id: 'taxi-lights',
-    label: 'Taxi lights',
+    label: t('libb.check.taxiLights'),
     value: onOff(live.taxiLights),
     tone: taxiTone,
     note: taxiNote,
   });
 
   let strobeTone: RealismTone = live.strobeLights ? 'warn' : 'good';
-  let strobeNote = live.strobeLights ? 'Switch off while taxiing' : 'Off while taxiing';
+  let strobeNote = live.strobeLights ? t('libb.note.switchOffWhileTaxiing') : t('libb.note.offWhileTaxiing');
   if (parked) {
-    strobeTone = live.strobeLights ? 'warn' : 'neutral';
-    strobeNote = live.strobeLights ? 'Switch off while parked' : 'Off while parked';
+    // Parked at the gate: show the switch state, but do not score it.
+    strobeTone = 'neutral';
+    strobeNote = live.strobeLights ? t('libb.note.switchOffWhileParked') : t('libb.note.offWhileParked');
   } else if (!taxiing) {
     strobeTone = live.strobeLights ? 'good' : 'warn';
-    strobeNote = live.strobeLights ? 'On for takeoff and flight' : 'Switch on for takeoff and flight';
+    strobeNote = live.strobeLights
+      ? t('libb.note.onForTakeoffFlight')
+      : t('libb.note.switchOnForTakeoffFlight');
   }
   checks.push({
     id: 'strobes',
-    label: 'Strobe lights',
+    label: t('libb.check.strobes'),
     value: onOff(live.strobeLights),
     tone: strobeTone,
     note: strobeNote,
   });
 
   let beaconTone: RealismTone = 'neutral';
-  let beaconNote = live.beaconLights ? 'On while parked' : 'Off while parked';
+  let beaconNote = live.beaconLights ? t('libb.note.onWhileParked') : t('libb.note.offWhileParked');
   if (!parked) {
     beaconTone = live.beaconLights ? 'good' : 'warn';
-    beaconNote = live.beaconLights ? 'On for ground and flight operations' : 'Switch on before moving';
+    beaconNote = live.beaconLights ? t('libb.note.onGroundFlightOps') : t('libb.note.switchOnBeforeMoving');
   }
   checks.push({
     id: 'beacon',
-    label: 'Beacon light',
+    label: t('libb.check.beacon'),
     value: onOff(live.beaconLights),
     tone: beaconTone,
     note: beaconNote,
   });
 
   let navTone: RealismTone = 'good';
-  let navNote = 'On';
+  let navNote = t('libb.onOff.on');
   if (!live.navLights) {
     navTone = parked ? 'neutral' : 'warn';
-    navNote = parked ? 'Off while parked' : 'Switch on for ground and flight operations';
+    navNote = parked ? t('libb.note.offWhileParked') : t('libb.note.switchOnGroundFlightOps');
   }
   checks.push({
     id: 'nav-lights',
-    label: 'Nav lights',
+    label: t('libb.check.navLights'),
     value: onOff(live.navLights),
     tone: navTone,
     note: navNote,
   });
 
   let speedTone: RealismTone = 'neutral';
-  let speedNote = 'In flight';
+  let speedNote = t('libb.note.inFlight');
   if (taxiing) {
     const over = live.gsKt > TAXI_SPEED_LIMIT_KT;
     speedTone = over ? 'warn' : 'good';
-    speedNote = over ? `Above ${TAXI_SPEED_LIMIT_KT} kt taxi limit` : `Within ${TAXI_SPEED_LIMIT_KT} kt taxi limit`;
+    speedNote = over
+      ? t('libb.note.aboveTaxiLimit', { limit: TAXI_SPEED_LIMIT_KT })
+      : t('libb.note.withinTaxiLimit', { limit: TAXI_SPEED_LIMIT_KT });
   } else if (live.onGround) {
-    speedNote = phase === 'rollout' ? 'Landing rollout' : phase === 'takeoff' ? 'Takeoff roll' : 'On the ground';
+    speedNote =
+      phase === 'rollout'
+        ? t('libb.phase.rollout')
+        : phase === 'takeoff'
+          ? t('libb.note.takeoffRoll')
+          : t('libb.note.onGround');
   }
   checks.push({
     id: 'taxi-speed',
-    label: 'Taxi speed',
+    label: t('libb.check.taxiSpeed'),
     value: `${live.gsKt} kt`,
     tone: speedTone,
     note: speedNote,
   });
 
   let gearTone: RealismTone = 'good';
-  let gearNote = 'Up in flight';
+  let gearNote = t('libb.note.upInFlight');
   if (phase === 'approach') {
     gearTone = live.gearDown ? 'good' : 'warn';
-    gearNote = live.gearDown ? 'Down for landing' : 'Lower gear for landing';
+    gearNote = live.gearDown ? t('libb.note.downForLanding') : t('libb.note.lowerGearForLanding');
   } else if (live.onGround) {
     gearTone = live.gearDown ? 'good' : 'warn';
-    gearNote = live.gearDown ? 'Down on the ground' : 'Gear is up on the ground';
+    gearNote = live.gearDown ? t('libb.note.downOnGround') : t('libb.note.gearUpOnGround');
   } else if (phase === 'takeoff' || phase === 'descent') {
     gearTone = 'neutral';
-    gearNote = live.gearDown ? 'Down during transition' : 'Up';
+    gearNote = live.gearDown ? t('libb.note.downDuringTransition') : t('libb.gear.up');
   } else if (live.gearDown) {
     gearTone = 'warn';
-    gearNote = 'Gear down in flight';
+    gearNote = t('libb.note.gearDownInFlight');
   }
   checks.push({
     id: 'gear',
-    label: 'Landing gear',
-    value: live.gearDown ? 'Down' : 'Up',
+    label: t('libb.check.landingGear'),
+    value: live.gearDown ? t('libb.gear.down') : t('libb.gear.up'),
     tone: gearTone,
     note: gearNote,
   });

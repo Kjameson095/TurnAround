@@ -1,6 +1,7 @@
 import type { Airline, Pilot, RosterBidLine, RosterDay, RouteDef } from '../types';
 import { AIRCRAFT } from '../data/fleet';
 import { getAirport } from '../data/airports';
+import { t } from './i18n';
 
 function hashSeed(seed: string): number {
   let hash = 2166136261;
@@ -34,18 +35,30 @@ function addMinutes(time: string, minutes: number): string {
 
 const LINE_PATTERNS: Record<'A' | 'B' | 'C', { name: string; pattern: string; kinds: RosterDay['kind'][] }> = {
   A: {
-    name: 'Line A · Early week',
-    pattern: '4 flying days, Friday reserve, weekend off',
+    get name() {
+      return t('liba.roster.lineA.name');
+    },
+    get pattern() {
+      return t('liba.roster.lineA.pattern');
+    },
     kinds: ['flight', 'flight', 'flight', 'flight', 'reserve', 'off', 'off'],
   },
   B: {
-    name: 'Line B · Late week',
-    pattern: 'Monday off, Wednesday to Saturday flying, Sunday reserve',
+    get name() {
+      return t('liba.roster.lineB.name');
+    },
+    get pattern() {
+      return t('liba.roster.lineB.pattern');
+    },
     kinds: ['off', 'flight', 'flight', 'flight', 'flight', 'flight', 'reserve'],
   },
   C: {
-    name: 'Line C · Split week',
-    pattern: 'Wednesday reserve, Thursday to Sunday flying',
+    get name() {
+      return t('liba.roster.lineC.name');
+    },
+    get pattern() {
+      return t('liba.roster.lineC.pattern');
+    },
     kinds: ['flight', 'off', 'reserve', 'flight', 'flight', 'flight', 'flight'],
   },
 };
@@ -76,7 +89,7 @@ export function buildRoster(
     const days: RosterDay[] = dates.map((date, dayIndex) => {
       const kind = config.kinds[dayIndex];
       if (kind === 'off') {
-        return { date, kind, reportTime: null, sectors: [], note: 'Day off. Rest and recover.' };
+        return { date, kind, reportTime: null, sectors: [], note: t('liba.roster.dayOff') };
       }
       if (kind === 'reserve') {
         return {
@@ -84,11 +97,11 @@ export function buildRoster(
           kind,
           reportTime: '06:00',
           sectors: [],
-          note: `Reserve / standby day. Stay within 2 hours of ${pilot.baseIata || 'base'}; callout window 06:00–18:00 local.`,
+          note: t('liba.roster.reserve', { base: pilot.baseIata || t('liba.roster.baseWord') }),
         };
       }
       if (sorted.length === 0) {
-        return { date, kind: 'off', reportTime: null, sectors: [], note: 'No scheduled sectors for your ratings.' };
+        return { date, kind: 'off', reportTime: null, sectors: [], note: t('liba.roster.noSectors') };
       }
       const daySeed = hashSeed(`${airline.id}|${weekStart}|${lineId}|${dayIndex}`);
       const firstIndex = (cursor + daySeed) % sorted.length;
@@ -122,7 +135,10 @@ export function buildRoster(
         }
       }
       cursor = (firstIndex + 1) % sorted.length;
-      const note = sectors.length > 1 ? `${sectors.length} sectors scheduled.` : 'One sector scheduled.';
+      const note =
+        sectors.length > 1
+          ? t('liba.roster.sectorsScheduledMany', { count: sectors.length })
+          : t('liba.roster.sectorsScheduledOne');
       return { date, kind, reportTime, sectors, note };
     });
     return { id: lineId, name: config.name, pattern: config.pattern, days };

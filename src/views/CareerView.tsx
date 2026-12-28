@@ -67,6 +67,7 @@ import {
   updatePreferredRegions,
 } from '../lib/career';
 import { getAchievements, unlockedAchievementCount, type AchievementIcon } from '../lib/achievements';
+import { regionLabel, t } from '../lib/i18n';
 import { AirlineMark, EmptyState, Modal, PageHeader } from '../components/ui';
 
 interface CareerViewProps {
@@ -91,17 +92,19 @@ const ACHIEVEMENT_ICONS: Record<AchievementIcon, LucideIcon> = {
   pay: Wallet,
 };
 
-const TIER_STEPS: Record<'passenger' | 'cargo', { value: number; label: string; sub: string }[]> = {
-  passenger: [
-    { value: 1, label: 'Regional', sub: 'Build your first hours' },
-    { value: 2, label: 'Low-cost carrier', sub: 'Narrowbody command' },
-    { value: 3, label: 'Major airline', sub: 'Global network & widebodies' },
-  ],
-  cargo: [
-    { value: 1, label: 'Regional cargo', sub: 'Feeder freight' },
-    { value: 3, label: 'Major cargo', sub: 'Global heavy lift' },
-  ],
-};
+function tierSteps(focus: 'passenger' | 'cargo'): { value: number; label: string; sub: string }[] {
+  if (focus === 'cargo') {
+    return [
+      { value: 1, label: t('career.tier.regionalCargo.label'), sub: t('career.tier.regionalCargo.sub') },
+      { value: 3, label: t('career.tier.majorCargo.label'), sub: t('career.tier.majorCargo.sub') },
+    ];
+  }
+  return [
+    { value: 1, label: t('career.tier.regional.label'), sub: t('career.tier.regional.sub') },
+    { value: 2, label: t('career.tier.lcc.label'), sub: t('career.tier.lcc.sub') },
+    { value: 3, label: t('career.tier.major.label'), sub: t('career.tier.major.sub') },
+  ];
+}
 
 export function CareerView({
   career,
@@ -171,17 +174,12 @@ export function CareerView({
   const selectedSwitchAirline = selectedSwitch ? getAirline(selectedSwitch.airlineId) : null;
   const modalBaseSlots = selectedAirline ? selectedAirline.hubs.slice(0, Math.min(3, selectedAirline.hubs.length)) : [];
   const currentValue = currentAirline ? (currentAirline.tier === 'regional' ? 1 : currentAirline.tier === 'lcc' ? 2 : 3) : 0;
-  const steps = TIER_STEPS[pilot.focus];
+  const steps = tierSteps(pilot.focus);
 
   function handleRegion(region: string) {
     const next = updatePreferredRegions(career, region ? [region] : []);
     onCareerChange(next);
-    toast(
-      region
-        ? `Flying region set to ${region}. Applications and offers now follow this region.`
-        : 'Flying region cleared. Applications and offers show every region.',
-      'success',
-    );
+    toast(region ? t('career.regionSet', { region }) : t('career.regionCleared'), 'success');
   }
 
   function toggleApplication(id: string) {
@@ -204,17 +202,21 @@ export function CareerView({
         .map((entry) => getAirline(entry.airlineId)?.name ?? entry.airlineId);
       if (accepted.length > 0) {
         toast(
-          `Offer${accepted.length === 1 ? '' : 's'} received from ${accepted.join(', ')}. Review and sign below.`,
+          accepted.length === 1
+            ? t('career.offersReceivedOne', { airlines: accepted.join(', ') })
+            : t('career.offersReceivedMany', { airlines: accepted.join(', ') }),
           'success',
         );
       } else {
         toast(
-          `All ${result.results.length} application${result.results.length === 1 ? '' : 's'} were declined. Other airlines remain open for your next round.`,
+          result.results.length === 1
+            ? t('career.allDeclinedOne')
+            : t('career.allDeclinedMany', { count: result.results.length }),
           'info',
         );
       }
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not submit applications.', 'error');
+      toast(error instanceof Error ? error.message : t('career.applyFailed'), 'error');
     }
   }
 
@@ -226,12 +228,16 @@ export function CareerView({
       const airline = getAirline(result.offer.airlineId);
       onCareerChange(result.state);
       toast(
-        `Signed with ${airline?.name ?? 'your new airline'}. ${result.baseAward.message} Signing bonus ${formatMoney(result.offer.signingBonus)} is in your balance.`,
+        t('career.signedWith', {
+          airline: airline?.name ?? t('career.newAirline'),
+          baseMessage: result.baseAward.message,
+          bonus: formatMoney(result.offer.signingBonus),
+        }),
         'success',
       );
       setSelectedOffer(null);
     } catch (error) {
-      setSignError(error instanceof Error ? error.message : 'Could not accept this offer.');
+      setSignError(error instanceof Error ? error.message : t('career.acceptFailed'));
     }
   }
 
@@ -239,9 +245,9 @@ export function CareerView({
     try {
       const result = requestBaseTransfer(career, code);
       onCareerChange(result.state);
-      toast(`${result.message} Company seniority: ${result.seniority} pts.`, 'success');
+      toast(t('career.transferDone', { message: result.message, seniority: result.seniority }), 'success');
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not request a base transfer.', 'error');
+      toast(error instanceof Error ? error.message : t('career.transferFailed'), 'error');
     }
   }
 
@@ -257,12 +263,20 @@ export function CareerView({
       const result = acceptTrackOffer(career, selectedSwitch.airlineId);
       onCareerChange(result.state);
       toast(
-        `Signed with ${airline?.name ?? 'your new airline'}. You are now on the ${result.state.pilot.focus} track. ${result.baseAward.message} Signing bonus ${formatMoney(result.offer.signingBonus)} is in your balance. New track offers open after ${TRACK_SWITCH_COOLDOWN_SECTORS} sectors at your new airline.`,
+        t('career.switchSigned', {
+          airline: airline?.name ?? t('career.newAirline'),
+          focus: t(
+            result.state.pilot.focus === 'cargo' ? 'career.focusLowerCargo' : 'career.focusLowerPassenger',
+          ),
+          baseMessage: result.baseAward.message,
+          bonus: formatMoney(result.offer.signingBonus),
+          sectors: TRACK_SWITCH_COOLDOWN_SECTORS,
+        }),
         'success',
       );
       setSelectedSwitch(null);
     } catch (error) {
-      setSwitchError(error instanceof Error ? error.message : 'Could not accept this track offer.');
+      setSwitchError(error instanceof Error ? error.message : t('career.switchAcceptFailed'));
     }
   }
 
@@ -272,13 +286,10 @@ export function CareerView({
       const airline = getAirline(selectedSwitch.airlineId);
       const next = declineTrackOffer(career, selectedSwitch.airlineId);
       onCareerChange(next);
-      toast(
-        `Offer from ${airline?.name ?? 'this airline'} declined. It stays hidden until offers refresh.`,
-        'info',
-      );
+      toast(t('career.switchDeclineToast', { airline: airline?.name ?? t('career.thisAirline') }), 'info');
       setSelectedSwitch(null);
     } catch (error) {
-      setSwitchError(error instanceof Error ? error.message : 'Could not decline this track offer.');
+      setSwitchError(error instanceof Error ? error.message : t('career.switchDeclineFailed'));
     }
   }
 
@@ -288,17 +299,17 @@ export function CareerView({
   return (
     <>
       <PageHeader
-        kicker={`Airline office · ${rank.name}`}
-        title="Your career"
-        subtitle="Real airlines, real contracts. Sign with a carrier, fly its actual route network, then move up a tier when a bigger offer arrives."
+        kicker={t('career.kicker', { rank: rank.name })}
+        title={t('career.title')}
+        subtitle={t('career.subtitle')}
         actions={
           currentAirline ? (
             <button type="button" className="btn btn--primary" onClick={() => onNavigate('flights')}>
-              <PlaneTakeoff size={16} /> Open Flight board
+              <PlaneTakeoff size={16} /> {t('career.openFlightBoard')}
             </button>
           ) : (
             <button type="button" className="btn btn--primary" onClick={() => onNavigate('training')}>
-              <GraduationCap size={16} /> Open Academy
+              <GraduationCap size={16} /> {t('career.openAcademy')}
             </button>
           )
         }
@@ -311,7 +322,7 @@ export function CareerView({
               <div className="career-employer__head">
                 <AirlineMark airline={currentAirline} size="lg" />
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Current employer</div>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.employerKicker')}</div>
                   <h2 className="career-employer__name">{currentAirline.name}</h2>
                   <p className="career-employer__tagline">{currentAirline.tagline}</p>
                 </div>
@@ -320,40 +331,52 @@ export function CareerView({
               <div className="career-employer__chips">
                 <span className="tag tag--brand">{TIER_LABEL[currentAirline.tier]}</span>
                 <span className="tag tag--neutral">{roleTitleFor(pilot)}</span>
-                <span className="tag tag--neutral">x{currentAirline.payMultiplier.toFixed(2)} pay factor</span>
+                <span className="tag tag--neutral">
+                  {t('career.payFactor', { factor: currentAirline.payMultiplier.toFixed(2) })}
+                </span>
                 {pathwayPayMultiplier(pilot) > 1 && (
-                  <span className="tag tag--good">Regional pathway +{Math.round(REGIONAL_PATHWAY_BONUS * 100)}% pay</span>
+                  <span className="tag tag--good">
+                    {t('career.regionalPathwayPay', { percent: Math.round(REGIONAL_PATHWAY_BONUS * 100) })}
+                  </span>
                 )}
-                {pilot.hiredAt && <span className="tag tag--outline">Hired {formatDate(pilot.hiredAt)}</span>}
+                {pilot.hiredAt && (
+                  <span className="tag tag--outline">{t('career.hired', { date: formatDate(pilot.hiredAt) })}</span>
+                )}
               </div>
               <dl className="detail-list detail-list--compact">
                 <div>
-                  <dt>Base</dt>
+                  <dt>{t('career.base')}</dt>
                   <dd>
                     <MapPin size={13} /> {pilot.baseIata}{getAirport(pilot.baseIata) ? ` · ${getAirport(pilot.baseIata)?.name}` : ''}
                     {lastBaseAssignment && (
                       <small className="career-base__note">
-                        {lastBaseAssignment.kind === 'transfer' ? 'Transfer' : 'Assigned at hire'}
-                        {lastBaseAssignment.preferenceRank ? ` · choice ${lastBaseAssignment.preferenceRank}` : ''}
-                        {lastBaseAssignment.juniorAssignment ? ' · junior assignment' : ''} · {formatDate(lastBaseAssignment.at)}
+                        {lastBaseAssignment.kind === 'transfer' ? t('career.transfer') : t('career.assignedAtHire')}
+                        {lastBaseAssignment.preferenceRank
+                          ? t('career.preferenceChoice', { rank: lastBaseAssignment.preferenceRank })
+                          : ''}
+                        {lastBaseAssignment.juniorAssignment ? t('career.juniorAssignment') : ''} ·{' '}
+                        {formatDate(lastBaseAssignment.at)}
                       </small>
                     )}
                   </dd>
                 </div>
                 <div>
-                  <dt>Company seniority</dt>
+                  <dt>{t('career.companySeniority')}</dt>
                   <dd>
-                    {seniority} pts
-                    <small className="career-base__note">Grows with time at the airline, flight hours and rank</small>
+                    {t('career.seniorityPts', { points: seniority })}
+                    <small className="career-base__note">{t('career.seniorityNote')}</small>
                   </dd>
                 </div>
                 <div>
-                  <dt>Hubs</dt>
+                  <dt>{t('career.hubs')}</dt>
                   <dd>{currentAirline.hubs.join(' · ')}</dd>
                 </div>
                 <div>
-                  <dt>Career track</dt>
-                  <dd>{pilot.focus === 'cargo' ? 'Cargo' : 'Passenger'} · {careerStartLabel(pilot)}</dd>
+                  <dt>{t('career.careerTrack')}</dt>
+                  <dd>
+                    {t(pilot.focus === 'cargo' ? 'career.focusCargo' : 'career.focusPassenger')} ·{' '}
+                    {careerStartLabel(pilot)}
+                  </dd>
                 </div>
               </dl>
             </>
@@ -362,34 +385,39 @@ export function CareerView({
               <div className="career-employer__head">
                 <span className="career-employer__free"><Briefcase size={24} /></span>
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Current employer</div>
-                  <h2 className="career-employer__name">Free agent</h2>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.employerKicker')}</div>
+                  <h2 className="career-employer__name">{t('career.freeAgent')}</h2>
                   <p className="career-employer__tagline">
-                    {pilot.focus === 'cargo' ? 'Cargo track' : 'Passenger track'} · {rank.name}
+                    {t(pilot.focus === 'cargo' ? 'career.cargoTrack' : 'career.passengerTrack')} · {rank.name}
                   </p>
                 </div>
               </div>
               <p className="career-employer__desc">
                 {pilot.ratingIds.length === 0
-                  ? 'You do not hold a type rating yet, so airlines cannot accept an application. Complete an entry-level rating in the Academy first.'
+                  ? t('career.noRatingDesc')
                   : applications
                     ? eligible.length > 0
-                      ? `You have ${eligible.length} offer${eligible.length === 1 ? '' : 's'} from your applications. Review and sign below, or keep applying to other airlines.`
-                      : 'Choose up to three regional or low-cost airlines below and submit your applications. Accepted offers appear here to sign.'
-                    : 'Your type rating is on your licence. Eligible airlines below are ready to offer you a contract. Sign one to unlock its real routes.'}
+                      ? eligible.length === 1
+                        ? t('career.hasOffersDescOne')
+                        : t('career.hasOffersDescMany', { count: eligible.length })
+                      : t('career.applyIntro')
+                    : t('career.ratingIntro')}
               </p>
               <div className="career-employer__actions">
                 {pilot.ratingIds.length === 0 ? (
                   <button type="button" className="btn btn--primary btn--sm" onClick={() => onNavigate('training')}>
-                    Earn a type rating <ArrowRight size={14} />
+                    {t('career.earnRating')} <ArrowRight size={14} />
                   </button>
                 ) : eligible.length > 0 ? (
                   <span className="callout callout--good career-employer__ready">
-                    <CheckCircle size={15} /> {eligible.length} offer{eligible.length === 1 ? '' : 's'} ready to sign below.
+                    <CheckCircle size={15} />{' '}
+                    {eligible.length === 1
+                      ? t('career.offersReadyOne')
+                      : t('career.offersReadyMany', { count: eligible.length })}
                   </span>
                 ) : (
                   <span className="callout callout--info career-employer__ready">
-                    <Briefcase size={15} /> Applications are open below.
+                    <Briefcase size={15} /> {t('career.applicationsOpen')}
                   </span>
                 )}
               </div>
@@ -398,19 +426,17 @@ export function CareerView({
         </section>
 
         <section className="card card--pad tier-card">
-          <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Career ladder</div>
-          <h3 className="tier-card__title">How you reach the majors</h3>
+          <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.tierKicker')}</div>
+          <h3 className="tier-card__title">{t('career.tierTitle')}</h3>
           <p className="tier-card__sub">
-            {pilot.focus === 'cargo'
-              ? 'Cargo pilots move from feeder freight to global heavy lift. Major cargo carriers normally require Captain rank, 180 hours and two type ratings; strong and high performers get a fast-track offer sooner.'
-              : 'Passenger pilots climb from regionals to low-cost carriers, then to legacy majors. Legacy carriers normally require Captain rank, 180 hours and two type ratings; strong and high performers get a fast-track offer sooner.'}
+            {pilot.focus === 'cargo' ? t('career.tierDescCargo') : t('career.tierDescPassenger')}
           </p>
           <ol className="tier-path">
             <li className={`tier-node ${currentValue === 0 ? 'tier-node--current' : 'tier-node--done'}`}>
               <span className="tier-node__dot">{currentValue === 0 ? <Sparkles size={14} /> : <Check size={15} />}</span>
               <div>
-                <strong>Free agent</strong>
-                <small>Academy &amp; first rating</small>
+                <strong>{t('career.tierFreeAgent')}</strong>
+                <small>{t('career.tierAcademy')}</small>
               </div>
             </li>
             {steps.map((step) => {
@@ -424,27 +450,27 @@ export function CareerView({
                     <strong>{step.label}</strong>
                     <small>{step.sub}</small>
                   </div>
-                  {state === 'current' && <span className="tier-node__tag">You are here</span>}
+                  {state === 'current' && <span className="tier-node__tag">{t('career.youAreHere')}</span>}
                 </li>
               );
             })}
           </ol>
           <div className="tier-card__foot">
             <div>
-              <span className="mono">Current rank</span>
+              <span className="mono">{t('career.currentRank')}</span>
               <strong>{rank.name}</strong>
             </div>
             <div>
-              <span className="mono">Pay multiplier</span>
+              <span className="mono">{t('career.payMultiplier')}</span>
               <strong>x{rank.payMultiplier.toFixed(2)}</strong>
             </div>
             <div>
-              <span className="mono">Landing average</span>
+              <span className="mono">{t('career.landingAverage')}</span>
               <strong>{pilot.landingCount > 0 ? landingAverage(pilot).toFixed(1) : '—'}</strong>
             </div>
             <div>
-              <span className="mono">Performance</span>
-              <strong>{performance.score}/100 · {performance.label}</strong>
+              <span className="mono">{t('career.performance')}</span>
+              <strong>{t('career.performanceScore', { score: performance.score, label: performance.label })}</strong>
             </div>
           </div>
         </section>
@@ -454,13 +480,17 @@ export function CareerView({
         <section className="card card--pad" style={{ marginBottom: 18 }}>
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Company fleet</div>
-              <h2 className="section-title" style={{ marginTop: 8 }}>{currentAirline.name} aircraft and tails</h2>
-              <p className="section-head__sub">
-                Each sector is assigned a tail number from your airline’s fleet. Check your PIREP and debrief for the aircraft you flew.
-              </p>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.fleetKicker')}</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>
+                {t('career.fleetTitle', { airline: currentAirline.name })}
+              </h2>
+              <p className="section-head__sub">{t('career.fleetDesc')}</p>
             </div>
-            <span className="tag tag--outline">{currentAirline.fleet.length} type{currentAirline.fleet.length === 1 ? '' : 's'} on the line</span>
+            <span className="tag tag--outline">
+              {currentAirline.fleet.length === 1
+                ? t('career.fleetTypesOne')
+                : t('career.fleetTypesMany', { count: currentAirline.fleet.length })}
+            </span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
             {currentAirline.fleet.map((code) => {
@@ -483,15 +513,20 @@ export function CareerView({
         <section className="card card--pad base-transfer" style={{ marginBottom: 18 }}>
           <div className="section-head">
             <div>
-              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Home base &amp; transfers</div>
-              <h2 className="section-title" style={{ marginTop: 8 }}>Request a base transfer</h2>
+              <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.baseKicker')}</div>
+              <h2 className="section-title" style={{ marginTop: 8 }}>{t('career.baseTitle')}</h2>
               <p className="section-head__sub">
-                Your company seniority is {seniority} points. High-demand bases need {BASE_HIGH_SENIORITY} points; medium-demand
-                bases need {BASE_MEDIUM_SENIORITY}. Seniority grows with time at {currentAirline.name}, career flight hours and rank.
-                Free-flight hours do not count.
+                {t('career.baseDesc', {
+                  seniority,
+                  high: BASE_HIGH_SENIORITY,
+                  medium: BASE_MEDIUM_SENIORITY,
+                  airline: currentAirline.name,
+                })}
               </p>
             </div>
-            <span className="tag tag--outline"><MapPin size={11} /> {seniority} pts seniority</span>
+            <span className="tag tag--outline">
+              <MapPin size={11} /> {t('career.seniorityTag', { points: seniority })}
+            </span>
           </div>
           <div className="base-transfer__grid">
             {currentAirline.hubs.map((code) => {
@@ -503,16 +538,21 @@ export function CareerView({
                 <div key={code} className={`base-option ${isCurrent ? 'base-option--current' : ''}`}>
                   <div className="base-option__copy">
                     <strong>{code}</strong>
-                    <small>{getAirport(code)?.city ?? ''} · {baseDemandLabel(demand)} · {required === 0 ? 'open' : `${required} pts`}</small>
+                    <small>
+                      {getAirport(code)?.city ?? ''} · {baseDemandLabel(demand)} ·{' '}
+                      {required === 0 ? t('career.baseOpen') : t('career.basePts', { points: required })}
+                    </small>
                   </div>
                   {isCurrent ? (
-                    <span className="tag tag--good">Current base</span>
+                    <span className="tag tag--good">{t('career.currentBase')}</span>
                   ) : canHold ? (
                     <button type="button" className="btn btn--outline btn--sm" onClick={() => handleTransfer(code)}>
-                      Request transfer
+                      {t('career.requestTransfer')}
                     </button>
                   ) : (
-                    <span className="tag tag--neutral"><Lock size={10} /> Needs {required} pts</span>
+                    <span className="tag tag--neutral">
+                      <Lock size={10} /> {t('career.needsPts', { points: required })}
+                    </span>
                   )}
                 </div>
               );
@@ -522,7 +562,7 @@ export function CareerView({
       )}
 
       <div className="career-tabs-row">
-        <div className="seg" role="tablist" aria-label="Career sections">
+        <div className="seg" role="tablist" aria-label={t('career.tabsLabel')}>
           <button
             type="button"
             role="tab"
@@ -530,7 +570,7 @@ export function CareerView({
             className={`seg__btn ${tab === 'offers' ? 'seg__btn--active' : ''}`}
             onClick={() => onTabChange('offers')}
           >
-            <Briefcase size={14} /> Offers &amp; contracts
+            <Briefcase size={14} /> {t('career.tabOffers')}
             <span className="seg__count">{offers.length}</span>
           </button>
           <button
@@ -540,7 +580,7 @@ export function CareerView({
             className={`seg__btn ${tab === 'switch' ? 'seg__btn--active' : ''}`}
             onClick={() => onTabChange('switch')}
           >
-            <ArrowLeftRight size={14} /> Track offers
+            <ArrowLeftRight size={14} /> {t('career.tabSwitch')}
             <span className="seg__count">{trackOffers.length}</span>
           </button>
           <button
@@ -550,7 +590,7 @@ export function CareerView({
             className={`seg__btn ${tab === 'ranks' ? 'seg__btn--active' : ''}`}
             onClick={() => onTabChange('ranks')}
           >
-            <TrendingUp size={14} /> Rank ladder
+            <TrendingUp size={14} /> {t('career.tabRanks')}
             <span className="seg__count">{rank.short} · {pilot.rankIndex + 1}/{RANKS.length}</span>
           </button>
           <button
@@ -560,25 +600,36 @@ export function CareerView({
             className={`seg__btn ${tab === 'achievements' ? 'seg__btn--active' : ''}`}
             onClick={() => onTabChange('achievements')}
           >
-            <Trophy size={14} /> Achievements
+            <Trophy size={14} /> {t('career.tabAchievements')}
             <span className="seg__count">{unlockedAchievements}/{achievements.length}</span>
           </button>
         </div>
         {tab === 'offers' && (
           <span className="career-tabs-row__note">
-            {eligible.length} ready · {targets.length} target{targets.length === 1 ? '' : 's'}
+            {targets.length === 1
+              ? t('career.noteOffersOne', { ready: eligible.length, targets: targets.length })
+              : t('career.noteOffersMany', { ready: eligible.length, targets: targets.length })}
           </span>
         )}
         {tab === 'achievements' && (
           <span className="career-tabs-row__note">
-            {unlockedAchievements} earned · {achievements.length - unlockedAchievements} to go
+            {t('career.noteAchievements', {
+              unlocked: unlockedAchievements,
+              remaining: achievements.length - unlockedAchievements,
+            })}
           </span>
         )}
         {tab === 'switch' && (
           <span className="career-tabs-row__note">
             {switchCooldown > 0
-              ? `Next offers in ${switchCooldown} sector${switchCooldown === 1 ? '' : 's'}`
-              : `${trackOffers.filter((offer) => offer.eligible).length} ready · ${trackOffers.filter((offer) => !offer.eligible).length} licence needed · refresh in ${refreshIn}`}
+              ? switchCooldown === 1
+                ? t('career.noteSwitchCooldownOne')
+                : t('career.noteSwitchCooldownMany', { count: switchCooldown })
+              : t('career.noteSwitchReady', {
+                  ready: trackOffers.filter((offer) => offer.eligible).length,
+                  locked: trackOffers.filter((offer) => !offer.eligible).length,
+                  refresh: refreshIn,
+                })}
           </span>
         )}
       </div>
@@ -587,14 +638,12 @@ export function CareerView({
         <div className="career-panel page-enter" role="tabpanel">
           <div className="region-bar">
             <div className="region-bar__head">
-              <span className="region-bar__title"><Globe size={14} /> Flying region</span>
+              <span className="region-bar__title"><Globe size={14} /> {t('career.flyingRegion')}</span>
               <span className="region-bar__note">
-                {preferredRegion
-                  ? `Applications and offers stay in ${preferredRegion}.`
-                  : 'Applications and offers show every region.'}
+                {preferredRegion ? t('career.regionNote', { region: preferredRegion }) : t('career.regionNoteAll')}
               </span>
             </div>
-            <div className="region-bar__grid" role="radiogroup" aria-label="Preferred flying region">
+            <div className="region-bar__grid" role="radiogroup" aria-label={t('career.preferredRegionLabel')}>
               <button
                 type="button"
                 role="radio"
@@ -602,7 +651,7 @@ export function CareerView({
                 className={`region-chip ${!preferredRegion ? 'region-chip--active' : ''}`}
                 onClick={() => handleRegion('')}
               >
-                Any region
+                {t('career.anyRegion')}
               </button>
               {FLYING_REGIONS.map((region) => (
                 <button
@@ -613,7 +662,7 @@ export function CareerView({
                   className={`region-chip ${preferredRegion === region ? 'region-chip--active' : ''}`}
                   onClick={() => handleRegion(region)}
                 >
-                  {region}
+                  {regionLabel(region)}
                 </button>
               ))}
             </div>
@@ -622,46 +671,49 @@ export function CareerView({
             <div className="callout callout--info fasttrack-note">
               <Star size={16} />
               <span>
-                <strong>Partner fast-track from {currentAirline?.name}:</strong>{' '}
-                {fastTrackPartners(currentAirline).map((id) => getAirline(id)?.name ?? id).join(', ')}. Strong or elite performance
-                (score 68+) unlocks a First Officer offer at those carriers with 90 hours (66 for elite) and two ratings — one
-                rank earlier than the normal legacy path. Lower scores can still build time and apply normally.
+                <strong>{t('career.fastTrackFrom', { airline: currentAirline?.name ?? '' })}</strong>{' '}
+                {fastTrackPartners(currentAirline).map((id) => getAirline(id)?.name ?? id).join(', ')}.{' '}
+                {t('career.fastTrackDesc')}
               </span>
             </div>
           )}
           <div className="callout callout--info performance-note">
             <TrendingUp size={16} />
             <span>
-              <strong>Performance: {performance.score}/100 · {performance.label}.</strong> {performance.note} Your score uses your
-              landing average, type ratings, flight hours and rank. Higher scores bring better offers and sooner legacy carrier
-              offers; lower scores bring more regional and smaller-carrier offers.
+              <strong>{t('career.performanceLine', { score: performance.score, label: performance.label })}</strong>{' '}
+              {performance.note} {t('career.performanceNote')}
             </span>
           </div>
           {applications && !currentAirline && (
             <section className="career-section application-panel">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Airline applications</div>
-                  <h2 className="section-title" style={{ marginTop: 8 }}>Apply to airlines</h2>
-                  <p className="section-head__sub">
-                    Apply to up to three regional or low-cost airlines per round. Each airline has a high, medium or low
-                    acceptance rate. Declined airlines stay closed; every other open airline remains available for your next round.
-                  </p>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.appsKicker')}</div>
+                  <h2 className="section-title" style={{ marginTop: 8 }}>{t('career.appsTitle')}</h2>
+                  <p className="section-head__sub">{t('career.appsDesc')}</p>
                 </div>
-                <span className="tag tag--outline">{pilot.ratingIds.length === 0 ? 'Type rating needed' : `${applicationChoices.length} open`}</span>
+                <span className="tag tag--outline">
+                  {pilot.ratingIds.length === 0
+                    ? t('career.ratingNeeded')
+                    : t('career.openCount', { count: applicationChoices.length })}
+                </span>
               </div>
               {pilot.ratingIds.length === 0 ? (
                 <div className="callout callout--info">
                   <GraduationCap size={16} />
-                  <span>You need an entry-level type rating before airlines will accept an application. Earn one in the Academy first.</span>
+                  <span>{t('career.ratingNeededNote')}</span>
                 </div>
               ) : (
                 <>
                   {applications.length > 0 && (
                     <div className="application-history">
                       <div className="application-history__head">
-                        <strong>Application history</strong>
-                        <span>{applications.length} submitted</span>
+                        <strong>{t('career.appHistory')}</strong>
+                        <span>
+                          {applications.length === 1
+                            ? t('career.appSubmittedOne')
+                            : t('career.appSubmittedMany', { count: applications.length })}
+                        </span>
                       </div>
                       <ul>
                         {applications.map((entry, index) => {
@@ -673,14 +725,18 @@ export function CareerView({
                                 <small>
                                   {ACCEPTANCE_LABEL[entry.band]} ·{' '}
                                   {entry.status === 'offer'
-                                    ? 'Offer ready to sign below'
+                                    ? t('career.offerReadySign')
                                     : entry.status === 'hired'
-                                      ? 'Hired'
-                                      : 'Declined'}
+                                      ? t('career.statusHired')
+                                      : t('career.statusDeclined')}
                                 </small>
                               </div>
                               <span className={`tag ${entry.status === 'denied' ? 'tag--neutral' : 'tag--good'}`}>
-                                {entry.status === 'offer' ? 'Offer' : entry.status === 'hired' ? 'Hired' : 'Declined'}
+                                {entry.status === 'offer'
+                                  ? t('career.statusOffer')
+                                  : entry.status === 'hired'
+                                    ? t('career.statusHired')
+                                    : t('career.statusDeclined')}
                               </span>
                             </li>
                           );
@@ -692,9 +748,19 @@ export function CareerView({
                     <div className="application-round__head">
                       <div>
                         <strong>
-                          Open airlines · {usingOutside ? (preferredRegion ? `${preferredRegion} + other regions` : 'All regions') : preferredRegion}
+                          {t('career.openAirlines', {
+                            scope: usingOutside
+                              ? preferredRegion
+                                ? t('career.scopeOtherRegions', { region: preferredRegion })
+                                : t('career.scopeAllRegions')
+                              : preferredRegion,
+                          })}
                         </strong>
-                        <small>{applicationChoices.length} airline{applicationChoices.length === 1 ? '' : 's'} available. Choose up to three.</small>
+                        <small>
+                          {applicationChoices.length === 1
+                            ? t('career.airlinesAvailableOne')
+                            : t('career.airlinesAvailableMany', { count: applicationChoices.length })}
+                        </small>
                       </div>
                       {preferredRegion && hasInRegionRemaining && outsideChoicesCount > 0 && (
                         <button
@@ -705,19 +771,19 @@ export function CareerView({
                             setAppSelection([]);
                           }}
                         >
-                          {showOutsideRegion ? `Only ${preferredRegion}` : `Include other regions (${outsideChoicesCount})`}
+                          {showOutsideRegion
+                            ? t('career.onlyRegion', { region: preferredRegion })
+                            : t('career.includeOtherRegions', { count: outsideChoicesCount })}
                         </button>
                       )}
                     </div>
                     {preferredRegion && !hasInRegionRemaining && outsideChoicesCount > 0 && (
-                      <p className="field__hint">
-                        No un-applied airlines are left in {preferredRegion}. Other regions are shown so you can relocate if you have to.
-                      </p>
+                      <p className="field__hint">{t('career.noInRegionLeft', { region: preferredRegion })}</p>
                     )}
                     {applicationChoices.length === 0 ? (
                       <div className="callout callout--info">
                         <Briefcase size={16} />
-                        <span>No airlines are open for applications with your current rating. Change your flying region or earn another type rating in the Academy.</span>
+                        <span>{t('career.noAirlinesOpen')}</span>
                       </div>
                     ) : (
                       <div className="application-grid">
@@ -744,14 +810,20 @@ export function CareerView({
                                   <span className={`tag tag--accept tag--accept-${band}`}>
                                     {ACCEPTANCE_LABEL[band]}
                                   </span>
-                                  <span className="tag tag--neutral">{airline.tier === 'lcc' ? 'Low-cost' : 'Regional'}</span>
-                                  <span className="tag tag--neutral">{airline.region}</span>
-                                  {!inPreferredRegion && <span className="tag tag--outline">Relocate</span>}
+                                  <span className="tag tag--neutral">
+                                    {airline.tier === 'lcc' ? t('career.lowCost') : t('career.regional')}
+                                  </span>
+                                  <span className="tag tag--neutral">{regionLabel(airline.region)}</span>
+                                  {!inPreferredRegion && <span className="tag tag--outline">{t('career.relocate')}</span>}
                                 </span>
                                 {fastTrackPartners(airline).length > 0 ? (
                                   <span className="application-card__fasttrack">
-                                    <Star size={11} /> Fast-track to{' '}
-                                    {fastTrackPartners(airline).map((id) => getAirline(id)?.name ?? id).join(' · ')}
+                                    <Star size={11} />{' '}
+                                    {t('career.fastTrackTo', {
+                                      airlines: fastTrackPartners(airline)
+                                        .map((id) => getAirline(id)?.name ?? id)
+                                        .join(' · '),
+                                    })}
                                   </span>
                                 ) : null}
                               </span>
@@ -766,8 +838,8 @@ export function CareerView({
                     <div className="application-actions">
                       <span className="application-actions__hint">
                         {appSelection.length === 0
-                          ? 'Select up to three airlines.'
-                          : `${appSelection.length} of 3 selected`}
+                          ? t('career.selectUpToThree')
+                          : t('career.selectedOfThree', { selected: appSelection.length })}
                       </span>
                       <button
                         type="button"
@@ -775,7 +847,10 @@ export function CareerView({
                         onClick={handleApply}
                         disabled={appSelection.length === 0}
                       >
-                        <Send size={15} /> Submit application{appSelection.length === 1 ? '' : 's'}
+                        <Send size={15} />{' '}
+                        {appSelection.length === 1
+                          ? t('career.submitApplicationOne')
+                          : t('career.submitApplicationMany')}
                       </button>
                     </div>
                   </div>
@@ -788,9 +863,9 @@ export function CareerView({
             <section className="career-section">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Offers on the table</div>
-                  <h2 className="section-title" style={{ marginTop: 8 }}>Ready to sign</h2>
-                  <p className="section-head__sub">You meet every requirement. Signing pays the bonus immediately and adds the airline’s real schedule to your Flight board.</p>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.offersKicker')}</div>
+                  <h2 className="section-title" style={{ marginTop: 8 }}>{t('career.offersTitle')}</h2>
+                  <p className="section-head__sub">{t('career.offersSub')}</p>
                 </div>
               </div>
               <div className="offer-grid">
@@ -804,7 +879,9 @@ export function CareerView({
                   className="btn btn--outline btn--block career-more"
                   onClick={() => setShowAllEligible((value) => !value)}
                 >
-                  {showAllEligible ? 'Show fewer offers' : `Show all ${eligible.length} offers ready to sign`}
+                  {showAllEligible
+                    ? t('career.showFewerOffers')
+                    : t('career.showAllOffers', { count: eligible.length })}
                 </button>
               )}
             </section>
@@ -814,9 +891,9 @@ export function CareerView({
             <section className="career-section">
               <div className="section-head">
                 <div>
-                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Keep climbing</div>
-                  <h2 className="section-title" style={{ marginTop: 8 }}>Next targets</h2>
-                  <p className="section-head__sub">These airlines will make an offer once every requirement is met. Missing items are shown on each card.</p>
+                  <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.targetsKicker')}</div>
+                  <h2 className="section-title" style={{ marginTop: 8 }}>{t('career.targetsTitle')}</h2>
+                  <p className="section-head__sub">{t('career.targetsSub')}</p>
                 </div>
               </div>
               <div className="target-grid">
@@ -830,7 +907,9 @@ export function CareerView({
                   className="btn btn--outline btn--block career-more"
                   onClick={() => setShowAllTargets((value) => !value)}
                 >
-                  {showAllTargets ? 'Show fewer targets' : `Show all ${targets.length} target airlines`}
+                  {showAllTargets
+                    ? t('career.showFewerTargets')
+                    : t('career.showAllTargets', { count: targets.length })}
                 </button>
               )}
             </section>
@@ -841,21 +920,26 @@ export function CareerView({
               <EmptyState
                 icon={Award}
                 tone="brand"
-                title={currentAirline?.tier === 'major' ? 'You have reached the top tier' : 'No offers on your track'}
+                title={
+                  currentAirline?.tier === 'major' ? t('career.topTierTitle') : t('career.noOffersTitle')
+                }
                 text={
                   currentAirline?.tier === 'major'
-                    ? `You already fly for ${currentAirline.name}, a major ${pilot.focus === 'cargo' ? 'cargo' : 'passenger'} carrier. There is no higher airline tier to move to. Focus on the rank ladder and your flagship fleet.`
-                    : 'There are no higher-tier airlines open on your current track right now.'
+                    ? t('career.topTierDesc', {
+                        airline: currentAirline.name,
+                        focus: t(pilot.focus === 'cargo' ? 'career.focusLowerCargo' : 'career.focusLowerPassenger'),
+                      })
+                    : t('career.noOffersDesc')
                 }
                 action={
                   <>
                     {currentAirline && (
                       <button type="button" className="btn btn--primary" onClick={() => onNavigate('flights')}>
-                        <PlaneTakeoff size={15} /> Open Flight board
+                        <PlaneTakeoff size={15} /> {t('career.openFlightBoard')}
                       </button>
                     )}
                     <button type="button" className="btn btn--outline" onClick={() => onTabChange('ranks')}>
-                      View rank ladder
+                      {t('career.viewRankLadder')}
                     </button>
                   </>
                 }
@@ -870,12 +954,11 @@ export function CareerView({
           <div className="callout callout--info rank-intro">
             <ArrowLeftRight size={16} />
             <span>
-              <strong>Switch tracks through an airline offer.</strong> Regional pilots get offers from opposite-track
-              regionals, including cargo feeders. Low-cost and legacy pilots get offers from opposite-track major carriers.
-              You must buy the listed type rating licence in the Academy before you can accept an offer. Your rank, hours,
-              ratings, logbook and balance stay with you. Company seniority starts again at the new airline. New offers
-              are rolled every {TRACK_OFFER_REFRESH_SECTORS} career sectors, and each switch starts a{' '}
-              {TRACK_SWITCH_COOLDOWN_SECTORS}-sector wait before new offers open.
+              <strong>{t('career.switchIntroStrong')}</strong>{' '}
+              {t('career.switchIntroBody', {
+                refresh: TRACK_OFFER_REFRESH_SECTORS,
+                cooldown: TRACK_SWITCH_COOLDOWN_SECTORS,
+              })}
             </span>
           </div>
           {trackOffers.length === 0 ? (
@@ -883,15 +966,22 @@ export function CareerView({
               <EmptyState
                 icon={Award}
                 tone="brand"
-                title="You currently don't have any offers."
+                title={t('career.switch.emptyTitle')}
                 text={
                   switchCooldown > 0
-                    ? `You recently switched tracks. To stop quick switches back, new offers open after you fly ${switchCooldown} more sector${switchCooldown === 1 ? '' : 's'}.`
-                    : `No airline on the other track has made you an offer yet. Offers refresh every ${TRACK_OFFER_REFRESH_SECTORS} career sectors. Next refresh in ${refreshIn} sector${refreshIn === 1 ? '' : 's'}.`
+                    ? switchCooldown === 1
+                      ? t('career.switchCooldownDescOne')
+                      : t('career.switchCooldownDescMany', { count: switchCooldown })
+                    : refreshIn === 1
+                      ? t('career.switchEmptyDescOne', { refresh: TRACK_OFFER_REFRESH_SECTORS })
+                      : t('career.switchEmptyDescMany', {
+                          refresh: TRACK_OFFER_REFRESH_SECTORS,
+                          remaining: refreshIn,
+                        })
                 }
                 action={
                   <button type="button" className="btn btn--outline" onClick={() => onTabChange('offers')}>
-                    View airline contracts
+                    {t('career.viewContracts')}
                   </button>
                 }
               />
@@ -901,17 +991,19 @@ export function CareerView({
               <div className="section-head">
                 <div>
                   <div className="eyebrow eyebrow--plain">
-                    <span className="eyebrow__tick" /> Cross-track offers
+                    <span className="eyebrow__tick" /> {t('career.crossTrackKicker')}
                   </div>
                   <h2 className="section-title" style={{ marginTop: 8 }}>
-                    Passenger{' '}
-                    <ArrowLeftRight size={18} style={{ verticalAlign: 'middle' }} /> Cargo
+                    {t('career.focusPassenger')}{' '}
+                    <ArrowLeftRight size={18} style={{ verticalAlign: 'middle' }} /> {t('career.focusCargo')}
                   </h2>
                   <p className="section-head__sub">
-                    Each offer moves you to the other track if you accept. Pay estimates show monthly salary plus 16
-                    sectors at your current rank. Fresh offers arrive every {TRACK_OFFER_REFRESH_SECTORS} career sectors;
-                    next refresh in {refreshIn} sector{refreshIn === 1 ? '' : 's'}. Decline an offer to hide it until the
-                    next refresh.
+                    {refreshIn === 1
+                      ? t('career.switchSubOne', { refresh: TRACK_OFFER_REFRESH_SECTORS })
+                      : t('career.switchSubMany', {
+                          refresh: TRACK_OFFER_REFRESH_SECTORS,
+                          remaining: refreshIn,
+                        })}
                   </p>
                 </div>
               </div>
@@ -934,21 +1026,17 @@ export function CareerView({
           <div className="callout callout--info rank-intro">
             <Trophy size={16} />
             <span>
-              <strong>Little wins along the way.</strong> Achievements unlock by themselves as your career grows. They
-              give no pay, XP or rank. Only career sectors count; free flights do not count.
+              <strong>{t('career.achStrong')}</strong> {t('career.achBody')}
             </span>
           </div>
           <section className="career-section">
             <div className="section-head">
               <div>
-                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> Milestones</div>
+                <div className="eyebrow eyebrow--plain"><span className="eyebrow__tick" /> {t('career.milestones')}</div>
                 <h2 className="section-title" style={{ marginTop: 8 }}>
-                  {unlockedAchievements} of {achievements.length} unlocked
+                  {t('career.unlockedOf', { unlocked: unlockedAchievements, total: achievements.length })}
                 </h2>
-                <p className="section-head__sub">
-                  Keep flying to fill the bars on locked achievements. Each new achievement shows a short message and
-                  stays on this list.
-                </p>
+                <p className="section-head__sub">{t('career.unlockedSub')}</p>
               </div>
             </div>
             <div className="achievement-grid">
@@ -965,11 +1053,11 @@ export function CareerView({
                       <div className="achievement-card__head">
                         <h3>{item.title}</h3>
                         {item.unlocked ? (
-                          <span className="tag tag--good"><Check size={11} /> Unlocked</span>
+                          <span className="tag tag--good"><Check size={11} /> {t('career.unlockedTag')}</span>
                         ) : item.target > 1 ? (
                           <span className="tag tag--neutral mono">{item.current}/{item.target}</span>
                         ) : (
-                          <span className="tag tag--neutral"><Lock size={10} /> Locked</span>
+                          <span className="tag tag--neutral"><Lock size={10} /> {t('career.lockedTag')}</span>
                         )}
                       </div>
                       <p>{item.description}</p>
@@ -998,10 +1086,7 @@ export function CareerView({
         <div className="career-panel page-enter" role="tabpanel">
           <div className="callout callout--info rank-intro">
             <TrendingUp size={16} />
-            <span>
-              Promotions are automatic. When you meet every requirement for the next rank after filing a PIREP or completing a type
-              rating, you move up and the promotion bonus is paid at once. Your rank sets your sector pay multiplier.
-            </span>
+            <span>{t('career.ranksIntro')}</span>
           </div>
           <ol className="rank-ladder">
             {RANKS.map((item, index) => {
@@ -1020,29 +1105,33 @@ export function CareerView({
                     <div className="rank-card__head">
                       <div>
                         <div className="rank-card__kicker mono">
-                          Rank {String(index + 1).padStart(2, '0')}
-                          {state === 'current' && <span className="tag tag--brand">Current rank</span>}
-                          {state === 'done' && <span className="tag tag--good">Achieved</span>}
-                          {isNext && <span className="tag tag--ink">Next up</span>}
-                          {state === 'future' && !isNext && <span className="tag tag--outline">Locked</span>}
+                          {t('career.rankNumber', { number: String(index + 1).padStart(2, '0') })}
+                          {state === 'current' && (
+                            <span className="tag tag--brand">{t('career.currentRankTag')}</span>
+                          )}
+                          {state === 'done' && <span className="tag tag--good">{t('career.achievedTag')}</span>}
+                          {isNext && <span className="tag tag--ink">{t('career.nextUpTag')}</span>}
+                          {state === 'future' && !isNext && (
+                            <span className="tag tag--outline">{t('career.lockedTag')}</span>
+                          )}
                         </div>
                         <h3 className="rank-card__name">{item.name}</h3>
                         <p className="rank-card__desc">{item.description}</p>
                       </div>
                       <div className="rank-card__pay">
                         <div>
-                          <span>Pay multiplier</span>
+                          <span>{t('career.payMultiplier')}</span>
                           <strong>x{item.payMultiplier.toFixed(2)}</strong>
                         </div>
                         <div>
-                          <span>Promotion bonus</span>
+                          <span>{t('career.promotionBonus')}</span>
                           <strong>{item.promotionBonus > 0 ? formatMoney(item.promotionBonus) : '—'}</strong>
                         </div>
                       </div>
                     </div>
 
                     {index === 0 ? (
-                      <p className="rank-card__entry">Entry rank — no minimum hours, sectors, landings or ratings. Every pilot starts here.</p>
+                      <p className="rank-card__entry">{t('career.entryRankNote')}</p>
                     ) : (
                       <div className="rank-reqs">
                         {reqs.map((req) => (
@@ -1062,7 +1151,7 @@ export function CareerView({
                     {state === 'current' && next.nextRank && (
                       <div className="rank-card__progress">
                         <div className="rank-card__progress-row">
-                          <span>Progress to {next.nextRank.name}</span>
+                          <span>{t('career.progressTo', { rank: next.nextRank.name })}</span>
                           <strong className="mono">{next.progress}%</strong>
                         </div>
                         <div className="rank-card__progress-bar">
@@ -1081,16 +1170,18 @@ export function CareerView({
       <Modal
         open={Boolean(selectedOffer && selectedAirline)}
         onClose={() => setSelectedOffer(null)}
-        kicker="Contract offer"
-        title={selectedAirline ? `Sign with ${selectedAirline.name}` : 'Contract offer'}
+        kicker={t('career.contractKicker')}
+        title={
+          selectedAirline ? t('career.signWith', { airline: selectedAirline.name }) : t('career.contractKicker')
+        }
         size="md"
         footer={
           <>
             <button type="button" className="btn btn--outline" onClick={() => setSelectedOffer(null)}>
-              Not yet
+              {t('career.notYet')}
             </button>
             <button type="button" className="btn btn--primary" onClick={handleAccept}>
-              Accept &amp; sign <ArrowRight size={16} />
+              {t('career.acceptSign')} <ArrowRight size={16} />
             </button>
           </>
         }
@@ -1104,8 +1195,11 @@ export function CareerView({
                 <span>{selectedAirline.tagline}</span>
                 <div className="offer-modal__tags">
                   <span className="tag tag--brand">{TIER_LABEL[selectedAirline.tier]}</span>
-                  <span className="tag tag--neutral">{selectedAirline.cargo ? <Package size={11} /> : <Users size={11} />} {selectedAirline.cargo ? 'Cargo' : 'Passenger'}</span>
-                  <span className="tag tag--neutral">{selectedAirline.region}</span>
+                  <span className="tag tag--neutral">
+                    {selectedAirline.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
+                    {selectedAirline.cargo ? t('career.focusCargo') : t('career.focusPassenger')}
+                  </span>
+                  <span className="tag tag--neutral">{regionLabel(selectedAirline.region)}</span>
                 </div>
               </div>
             </div>
@@ -1116,50 +1210,62 @@ export function CareerView({
               <div className="callout callout--info fasttrack-note">
                 <Star size={15} />
                 <span>
-                  <strong>Partner fast-track offer.</strong> Strong performance at {currentAirline?.name ?? 'your regional'}{' '}
-                  unlocks this contract at {selectedOffer.role} with reduced flight-hour requirements.
+                  <strong>{t('career.fastTrackOfferStrong')}</strong>{' '}
+                  {t('career.fastTrackOfferBody', {
+                    airline: currentAirline?.name ?? t('career.yourRegional'),
+                    role: selectedOffer.role,
+                  })}
                 </span>
               </div>
             )}
 
             <div className="offer-modal__grid">
               <div>
-                <span>Role</span>
+                <span>{t('career.role')}</span>
                 <strong>{selectedOffer.role}</strong>
                 <small>{getRank(pilot.rankIndex).name}</small>
               </div>
               <div>
-                <span>Company seniority</span>
-                <strong>{seniority} pts</strong>
-                <small>High-demand bases need {BASE_HIGH_SENIORITY} pts</small>
+                <span>{t('career.companySeniority')}</span>
+                <strong>{t('career.seniorityPts', { points: seniority })}</strong>
+                <small>{t('career.highDemandBasesNeed', { points: BASE_HIGH_SENIORITY })}</small>
               </div>
               <div>
-                <span>Assigned aircraft</span>
+                <span>{t('career.assignedAircraft')}</span>
                 <strong>{AIRCRAFT[selectedOffer.aircraftCode]?.name ?? selectedOffer.aircraftCode}</strong>
                 <small className="mono">{selectedOffer.aircraftCode}</small>
               </div>
               <div>
-                <span>Pay factor</span>
+                <span>{t('career.payFactorLabel')}</span>
                 <strong>x{selectedOffer.payMultiplier.toFixed(2)}</strong>
-                <small>Multiplies base sector pay</small>
+                <small>{t('career.multiplesBasePay')}</small>
               </div>
             </div>
 
             {selectedAirline.hubs.length > 0 && (
               <div className="offer-base-prefs">
                 <div className="offer-base-prefs__head">
-                  <strong>Rank your top {modalBaseSlots.length} home base{modalBaseSlots.length === 1 ? '' : 's'}</strong>
-                  <span className="tag tag--outline"><MapPin size={11} /> {seniority} seniority pts</span>
+                  <strong>
+                    {modalBaseSlots.length === 1
+                      ? t('career.rankBasePrefsOne')
+                      : t('career.rankBasePrefsMany', { count: modalBaseSlots.length })}
+                  </strong>
+                  <span className="tag tag--outline">
+                    <MapPin size={11} /> {t('career.seniorityPtsTag', { points: seniority })}
+                  </span>
                 </div>
                 <p className="offer-base-prefs__sub">
                   {modalBaseSlots.length === 1
-                    ? `${selectedAirline.name} has one base, ${selectedAirline.hubs[0]}. You are assigned there on hire.`
-                    : 'The airline awards the highest choice your seniority can hold. Popular bases need more seniority. If none are open to you yet, the airline assigns the least popular of your choices as a junior base.'}
+                    ? t('career.oneBaseDesc', {
+                        airline: selectedAirline.name,
+                        base: selectedAirline.hubs[0],
+                      })
+                    : t('career.multiBaseDesc')}
                 </p>
                 <div className="offer-base-prefs__grid">
                   {modalBaseSlots.map((_, slot) => (
                     <label className="field" key={slot}>
-                      <span className="field__label">Choice {slot + 1}</span>
+                      <span className="field__label">{t('career.choiceN', { n: slot + 1 })}</span>
                       <select
                         className="input"
                         value={basePrefs[slot] ?? ''}
@@ -1178,7 +1284,7 @@ export function CareerView({
                           return (
                             <option key={code} value={code} disabled={usedByOther}>
                               {code} · {baseDemandLabel(baseDemandFor(selectedAirline, code))} ·{' '}
-                              {required === 0 ? 'open' : `${required} pts`}
+                              {required === 0 ? t('career.baseOpen') : t('career.basePts', { points: required })}
                             </option>
                           );
                         })}
@@ -1196,7 +1302,11 @@ export function CareerView({
                         <MapPin size={12} />
                         <span>
                           <strong>{code}</strong> {getAirport(code)?.city ?? ''} · {baseDemandLabel(baseDemandFor(selectedAirline, code))} ·{' '}
-                          {onlyBase ? 'only base · assigned on hire' : required === 0 ? 'open' : `needs ${required} pts`}
+                          {onlyBase
+                            ? t('career.baseOnly')
+                            : required === 0
+                              ? t('career.baseOpen')
+                              : t('career.baseNeedsPts', { points: required })}
                         </span>
                         {canHold ? <CheckCircle size={13} /> : <Lock size={12} />}
                       </li>
@@ -1207,7 +1317,7 @@ export function CareerView({
             )}
 
             <div className="offer-modal__bonus">
-              <span><ShieldCheck size={15} /> Signing bonus, paid immediately</span>
+              <span><ShieldCheck size={15} /> {t('career.signingBonus')}</span>
               <strong>+{formatMoney(selectedOffer.signingBonus)}</strong>
             </div>
 
@@ -1227,9 +1337,11 @@ export function CareerView({
               <div className="callout callout--warn">
                 <Lock size={15} />
                 <span>
-                  Signing ends your time at <strong>{currentAirline.name}</strong>. Your base is awarded from your choices above,
-                  your schedule switches to {selectedAirline.name} routes, and your new {selectedOffer.role.toLowerCase()} contract
-                  starts now. Hours, ratings, logbook and balance stay with you.
+                  {t('career.signEndsBefore')} <strong>{currentAirline.name}</strong>
+                  {t('career.signEndsAfter', {
+                    airline: selectedAirline.name,
+                    role: selectedOffer.role.toLowerCase(),
+                  })}
                 </span>
               </div>
             )}
@@ -1246,8 +1358,12 @@ export function CareerView({
       <Modal
         open={Boolean(selectedSwitch && selectedSwitchAirline)}
         onClose={() => setSelectedSwitch(null)}
-        kicker="Track switch offer"
-        title={selectedSwitchAirline ? `Switch to ${selectedSwitchAirline.name}` : 'Track switch offer'}
+        kicker={t('career.switchKicker')}
+        title={
+          selectedSwitchAirline
+            ? t('career.switchTo', { airline: selectedSwitchAirline.name })
+            : t('career.switchKicker')
+        }
         size="md"
         footer={
           <>
@@ -1257,14 +1373,14 @@ export function CareerView({
               style={{ marginRight: 'auto' }}
               onClick={handleDeclineSwitch}
             >
-              Decline offer
+              {t('career.declineOffer')}
             </button>
             <button type="button" className="btn btn--outline" onClick={() => setSelectedSwitch(null)}>
-              Not now
+              {t('career.notNow')}
             </button>
             {selectedSwitch?.eligible ? (
               <button type="button" className="btn btn--primary" onClick={handleAcceptSwitch}>
-                Accept &amp; switch <ArrowRight size={16} />
+                {t('career.acceptSwitch')} <ArrowRight size={16} />
               </button>
             ) : (
               <button
@@ -1275,7 +1391,7 @@ export function CareerView({
                   onNavigate('training');
                 }}
               >
-                Go to Academy <GraduationCap size={16} />
+                {t('career.goToAcademy')} <GraduationCap size={16} />
               </button>
             )}
           </>
@@ -1292,9 +1408,9 @@ export function CareerView({
                   <span className="tag tag--brand">{TIER_LABEL[selectedSwitchAirline.tier]}</span>
                   <span className="tag tag--neutral">
                     {selectedSwitchAirline.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
-                    {selectedSwitchAirline.cargo ? 'Cargo' : 'Passenger'} track
+                    {selectedSwitchAirline.cargo ? t('career.cargoTrack') : t('career.passengerTrack')}
                   </span>
-                  <span className="tag tag--neutral">{selectedSwitchAirline.region}</span>
+                  <span className="tag tag--neutral">{regionLabel(selectedSwitchAirline.region)}</span>
                   <span className="tag tag--brand">{selectedSwitch.offerLabel}</span>
                 </div>
               </div>
@@ -1305,26 +1421,29 @@ export function CareerView({
             <div className="callout callout--info">
               <ArrowLeftRight size={15} />
               <span>
-                This offer moves your career from the <strong>{selectedSwitch.fromFocus}</strong> track to the{' '}
-                <strong>{selectedSwitch.toFocus}</strong> track. Your rank, hours, ratings, logbook and balance stay with you.
-                Company seniority starts again at the new airline.
+                {t('career.switchMoves', {
+                  from: t(
+                    selectedSwitch.fromFocus === 'cargo' ? 'career.focusLowerCargo' : 'career.focusLowerPassenger',
+                  ),
+                  to: t(selectedSwitch.toFocus === 'cargo' ? 'career.focusLowerCargo' : 'career.focusLowerPassenger'),
+                })}
               </span>
             </div>
 
             <div className="track-offer__pay">
               <div>
-                <span>Current monthly pay</span>
+                <span>{t('career.currentMonthlyPay')}</span>
                 <strong>{formatMoney(selectedSwitch.currentMonthlyPay)}</strong>
-                <small>{currentAirline?.name ?? 'Current airline'}</small>
+                <small>{currentAirline?.name ?? t('career.currentAirline')}</small>
               </div>
               <div>
-                <span>After switch</span>
+                <span>{t('career.afterSwitch')}</span>
                 <strong>{formatMoney(selectedSwitch.newMonthlyPay)}</strong>
                 <small>{selectedSwitchAirline.name}</small>
               </div>
               <div className={`track-offer__delta ${selectedSwitch.payDifference >= 0 ? 'is-up' : 'is-down'}`}>
-                <span>Pay difference</span>
-                <strong>{formatSignedMoney(selectedSwitch.payDifference)} / month</strong>
+                <span>{t('career.payDifference')}</span>
+                <strong>{formatSignedMoney(selectedSwitch.payDifference)} {t('career.perMonth')}</strong>
                 <small>
                   {selectedSwitch.payPercentChange === null
                     ? '—'
@@ -1332,39 +1451,39 @@ export function CareerView({
                 </small>
               </div>
             </div>
-            <p className="field__hint">
-              Estimate: monthly salary plus 16 sectors on a typical route at your current rank.
-            </p>
+            <p className="field__hint">{t('career.payEstimateNote')}</p>
 
             <div className="offer-modal__grid">
               <div>
-                <span>Role</span>
+                <span>{t('career.role')}</span>
                 <strong>{selectedSwitch.role}</strong>
-                <small>At your current rank</small>
+                <small>{t('career.atCurrentRank')}</small>
               </div>
               <div>
-                <span>Home bases</span>
+                <span>{t('career.homeBases')}</span>
                 <strong>{selectedSwitchAirline.hubs.slice(0, 3).join(' · ')}</strong>
-                <small>Base awarded using your seniority</small>
+                <small>{t('career.baseAwardSeniority')}</small>
               </div>
               <div>
-                <span>Assigned aircraft</span>
+                <span>{t('career.assignedAircraft')}</span>
                 <strong>{AIRCRAFT[selectedSwitch.aircraftCode]?.name ?? selectedSwitch.aircraftCode}</strong>
                 <small className="mono">{selectedSwitch.aircraftCode}</small>
               </div>
               <div>
-                <span>Required licence</span>
+                <span>{t('career.requiredLicence')}</span>
                 <strong>{RATINGS_BY_ID[selectedSwitch.requiredRatingId]?.name ?? selectedSwitch.requiredRatingId}</strong>
                 <small>
                   {selectedSwitch.eligible
-                    ? 'On your licence'
-                    : `Buy in Academy · ${formatMoney(RATINGS_BY_ID[selectedSwitch.requiredRatingId]?.cost ?? 0)}`}
+                    ? t('career.onLicence')
+                    : t('career.buyInAcademy', {
+                        price: formatMoney(RATINGS_BY_ID[selectedSwitch.requiredRatingId]?.cost ?? 0),
+                      })}
                 </small>
               </div>
             </div>
 
             <div className="offer-modal__bonus">
-              <span><ShieldCheck size={15} /> Signing bonus, paid immediately</span>
+              <span><ShieldCheck size={15} /> {t('career.signingBonus')}</span>
               <strong>+{formatMoney(selectedSwitch.signingBonus)}</strong>
             </div>
 
@@ -1383,10 +1502,7 @@ export function CareerView({
             {!selectedSwitch.eligible && (
               <div className="callout callout--warn">
                 <Lock size={15} />
-                <span>
-                  You cannot accept this offer until you buy the required licence in the Academy. Your progress stays
-                  saved while you train.
-                </span>
+                <span>{t('career.licenceRequiredNote')}</span>
               </div>
             )}
 
@@ -1394,9 +1510,13 @@ export function CareerView({
               <div className="callout callout--warn">
                 <Lock size={15} />
                 <span>
-                  Accepting ends your time at <strong>{currentAirline.name}</strong>. Your schedule switches to{' '}
-                  {selectedSwitchAirline.name} routes and your career track changes to {selectedSwitch.toFocus}. Hours,
-                  ratings, logbook and balance stay with you.
+                  {t('career.acceptEndsBefore')} <strong>{currentAirline.name}</strong>
+                  {t('career.acceptEndsAfter', {
+                    airline: selectedSwitchAirline.name,
+                    focus: t(
+                      selectedSwitch.toFocus === 'cargo' ? 'career.focusLowerCargo' : 'career.focusLowerPassenger',
+                    ),
+                  })}
                 </span>
               </div>
             )}
@@ -1428,42 +1548,49 @@ function OfferCard({ offer, onReview }: { offer: Offer; onReview: () => void }) 
       </div>
       <p className="offer-card__desc">{airline.description}</p>
       <div className="offer-card__tags">
-        <span className="tag tag--neutral">{airline.cargo ? <Package size={11} /> : <Users size={11} />} {airline.cargo ? 'Cargo' : 'Passenger'}</span>
-        <span className="tag tag--neutral">{airline.region}</span>
-        <span className="tag tag--outline">x{airline.payMultiplier.toFixed(2)} pay factor</span>
+        <span className="tag tag--neutral">
+          {airline.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
+          {airline.cargo ? t('career.focusCargo') : t('career.focusPassenger')}
+        </span>
+        <span className="tag tag--neutral">{regionLabel(airline.region)}</span>
+        <span className="tag tag--outline">
+          {t('career.payFactor', { factor: airline.payMultiplier.toFixed(2) })}
+        </span>
         {offer.offerLabel && <span className="tag tag--brand">{offer.offerLabel}</span>}
         {offer.fastTrack && (
-          <span className="tag tag--accept tag--accept-high"><Star size={11} /> Partner fast-track</span>
+          <span className="tag tag--accept tag--accept-high">
+            <Star size={11} /> {t('career.partnerFastTrack')}
+          </span>
         )}
       </div>
       <dl className="offer-facts">
         <div>
-          <dt>Role</dt>
+          <dt>{t('career.role')}</dt>
           <dd>{offer.role}</dd>
         </div>
         <div>
-          <dt>Home bases</dt>
+          <dt>{t('career.homeBases')}</dt>
           <dd>{airline.hubs.join(' · ')}</dd>
         </div>
         <div>
-          <dt>Base award</dt>
+          <dt>{t('career.baseAward')}</dt>
           <dd>
             {airline.hubs.length === 1
-              ? `1 base · ${airline.hubs[0]}`
-              : `Pick ${Math.min(3, airline.hubs.length)} choice${Math.min(3, airline.hubs.length) === 1 ? '' : 's'} · seniority decides`}
+              ? t('career.oneBase', { base: airline.hubs[0] })
+              : t('career.pickChoices', { count: Math.min(3, airline.hubs.length) })}
           </dd>
         </div>
         <div>
-          <dt>Assigned aircraft</dt>
+          <dt>{t('career.assignedAircraft')}</dt>
           <dd>{AIRCRAFT[offer.aircraftCode]?.name ?? offer.aircraftCode}</dd>
         </div>
       </dl>
       <div className="offer-card__bonus">
-        <span>Signing bonus</span>
+        <span>{t('career.signingBonusShort')}</span>
         <strong>+{formatMoney(offer.signingBonus)}</strong>
       </div>
       <button type="button" className="btn btn--primary btn--block offer-card__btn" onClick={onReview}>
-        Review offer <ArrowRight size={15} />
+        {t('career.reviewOffer')} <ArrowRight size={15} />
       </button>
     </article>
   );
@@ -1494,58 +1621,58 @@ function TrackOfferCard({
       <p className="offer-card__desc">{airline.description}</p>
       <div className="offer-card__tags">
         <span className="tag tag--neutral">
-          {airline.cargo ? <Package size={11} /> : <Users size={11} />}
-          {airline.cargo ? 'Cargo' : 'Passenger'} track
+          {airline.cargo ? <Package size={11} /> : <Users size={11} />}{' '}
+          {airline.cargo ? t('career.cargoTrack') : t('career.passengerTrack')}
         </span>
-        <span className="tag tag--neutral">{airline.region}</span>
+        <span className="tag tag--neutral">{regionLabel(airline.region)}</span>
         <span className="tag tag--brand">{offer.offerLabel}</span>
         {offer.eligible ? (
-          <span className="tag tag--good"><CheckCircle size={11} /> Licence ready</span>
+          <span className="tag tag--good"><CheckCircle size={11} /> {t('career.licenceReady')}</span>
         ) : (
-          <span className="tag tag--outline"><Lock size={11} /> Licence needed</span>
+          <span className="tag tag--outline"><Lock size={11} /> {t('career.licenceNeeded')}</span>
         )}
       </div>
       <dl className="offer-facts">
         <div>
-          <dt>Role</dt>
+          <dt>{t('career.role')}</dt>
           <dd>{offer.role}</dd>
         </div>
         <div>
-          <dt>Home bases</dt>
+          <dt>{t('career.homeBases')}</dt>
           <dd>{airline.hubs.join(' · ')}</dd>
         </div>
         <div>
-          <dt>Required licence</dt>
+          <dt>{t('career.requiredLicence')}</dt>
           <dd>{rating?.name ?? offer.requiredRatingId}</dd>
         </div>
         <div>
-          <dt>Assigned aircraft</dt>
+          <dt>{t('career.assignedAircraft')}</dt>
           <dd>{AIRCRAFT[offer.aircraftCode]?.name ?? offer.aircraftCode}</dd>
         </div>
       </dl>
       <div className="track-offer__pay">
         <div>
-          <span>Current pay estimate</span>
-          <strong>{formatMoney(offer.currentMonthlyPay)}<small>/month</small></strong>
+          <span>{t('career.currentPayEstimate')}</span>
+          <strong>{formatMoney(offer.currentMonthlyPay)}<small>{t('career.perMonthShort')}</small></strong>
         </div>
         <div>
-          <span>If you switch</span>
-          <strong>{formatMoney(offer.newMonthlyPay)}<small>/month</small></strong>
+          <span>{t('career.ifYouSwitch')}</span>
+          <strong>{formatMoney(offer.newMonthlyPay)}<small>{t('career.perMonthShort')}</small></strong>
         </div>
         <div className={`track-offer__delta ${offer.payDifference >= 0 ? 'is-up' : 'is-down'}`}>
-          <span>Pay difference</span>
-          <strong>{formatSignedMoney(offer.payDifference)}<small>/month</small></strong>
+          <span>{t('career.payDifference')}</span>
+          <strong>{formatSignedMoney(offer.payDifference)}<small>{t('career.perMonthShort')}</small></strong>
           <small>{percentLabel}</small>
         </div>
       </div>
-      <p className="field__hint">Estimate: monthly salary plus 16 sectors on a typical route at your current rank.</p>
+      <p className="field__hint">{t('career.payEstimateNote')}</p>
       <div className="offer-card__bonus">
-        <span>Signing bonus</span>
+        <span>{t('career.signingBonusShort')}</span>
         <strong>+{formatMoney(offer.signingBonus)}</strong>
       </div>
       {!offer.eligible && (
         <p className="track-offer-card__hint">
-          Buy the {rating?.name ?? offer.requiredRatingId} licence in the Academy to accept this offer.
+          {t('career.licenceBuyHint', { licence: rating?.name ?? offer.requiredRatingId })}
         </p>
       )}
       <button
@@ -1553,7 +1680,14 @@ function TrackOfferCard({
         className={`btn ${offer.eligible ? 'btn--primary' : 'btn--outline'} btn--block offer-card__btn`}
         onClick={onReview}
       >
-        {offer.eligible ? 'Review offer' : <><Lock size={14} /> Review locked offer</>} {offer.eligible && <ArrowRight size={15} />}
+        {offer.eligible ? (
+          t('career.reviewOffer')
+        ) : (
+          <>
+            <Lock size={14} /> {t('career.reviewLockedOffer')}
+          </>
+        )}{' '}
+        {offer.eligible && <ArrowRight size={15} />}
       </button>
     </article>
   );
@@ -1584,8 +1718,13 @@ function TargetCard({ offer }: { offer: Offer }) {
         ))}
       </ul>
       <div className="target-card__foot">
-        <span className="mono">x{airline.payMultiplier.toFixed(2)} pay factor</span>
-        <span className="tag tag--neutral"><Lock size={11} /> {offer.blockers.length} requirement{offer.blockers.length === 1 ? '' : 's'} missing</span>
+        <span className="mono">{t('career.payFactor', { factor: airline.payMultiplier.toFixed(2) })}</span>
+        <span className="tag tag--neutral">
+          <Lock size={11} />{' '}
+          {offer.blockers.length === 1
+            ? t('career.missingReqsOne')
+            : t('career.missingReqsMany', { count: offer.blockers.length })}
+        </span>
       </div>
     </article>
   );

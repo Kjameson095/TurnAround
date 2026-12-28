@@ -2,6 +2,7 @@ import type { Airline, CareerFocus, Pilot, StartPath, TypeRating } from '../type
 import { RATINGS_BY_ID } from './fleet';
 import { AIRCRAFT } from './fleet';
 import { entryAirlines, starterAircraftCodeFor } from './airlines';
+import { t } from '../lib/i18n';
 
 /** Licences a player can choose as their starting type rating for each start path. */
 export const STARTER_LICENSES: Record<StartPath, string[]> = {
@@ -24,9 +25,15 @@ export const STARTER_PATH_FOCUS: Record<StartPath, CareerFocus> = {
 };
 
 export const STARTER_PATH_LABEL: Record<StartPath, string> = {
-  regional: 'regional',
-  lcc: 'low-cost',
-  cargo: 'cargo',
+  get regional() {
+    return t('start.path.regional');
+  },
+  get lcc() {
+    return t('start.path.lcc');
+  },
+  get cargo() {
+    return t('start.path.cargo');
+  },
 };
 
 export function starterLicenseOptions(path: StartPath): TypeRating[] {
@@ -40,10 +47,10 @@ export function aircraftAvailability(rating: TypeRating): { label: string; free:
   const addOnOnly = rating.simModels.every((model) => model.source === 'any');
   return {
     label: hasFreeOrIncluded
-      ? 'Freeware / included option'
+      ? t('start.availability.free')
       : addOnOnly
-        ? 'Add-on required'
-        : 'Payware add-on only',
+        ? t('start.availability.addonRequired')
+        : t('start.availability.paywareOnly'),
     free: hasFreeOrIncluded,
   };
 }
@@ -68,8 +75,8 @@ export function starterAirlinePool(path: StartPath, region: string, starterRatin
 
 export function careerStartLabel(pilot: Pick<Pilot, 'path' | 'startPath'>): string {
   const start = pilot.startPath ?? (pilot.path === 'cargo' ? 'cargo' : pilot.path === 'regional' ? 'regional' : null);
-  if (start === 'regional') return 'Started at the regionals';
-  if (start === 'lcc') return 'Started at a low-cost carrier';
-  if (start === 'cargo') return 'Started in cargo';
-  return 'Started from scratch';
+  if (start === 'regional') return t('start.career.regional');
+  if (start === 'lcc') return t('start.career.lcc');
+  if (start === 'cargo') return t('start.career.cargo');
+  return t('start.career.scratch');
 }

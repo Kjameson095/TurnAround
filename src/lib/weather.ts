@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { getAirport } from '../data/airports';
 import { formatNumber } from './locale';
+import { t } from './i18n';
 
 export interface WeatherSourceOption {
   id: WeatherSourceId;
@@ -20,33 +21,45 @@ export interface WeatherSourceOption {
 export const WEATHER_SOURCE_OPTIONS: WeatherSourceOption[] = [
   {
     id: 'auto',
-    label: 'Auto',
+    get label() {
+      return t('weather.source.auto');
+    },
     short: 'AUTO',
-    hint: 'Tries BeyondATC, then SayIntentions, VATSIM, IVAO and finally the Aviation Weather Center.',
+    get hint() {
+      return t('weather.source.auto.hint');
+    },
   },
   {
     id: 'sayintentions',
     label: 'SayIntentions',
     short: 'SI',
-    hint: 'Uses your SayIntentions pilot API key and SAPI developer key, or the local SayIntentions flight feed.',
+    get hint() {
+      return t('weather.source.sayintentions.hint');
+    },
   },
   {
     id: 'beyondatc',
     label: 'BeyondATC',
     short: 'BATC',
-    hint: 'Reads METAR and ATIS from the BeyondATC ACARS service running on this PC (port 57698).',
+    get hint() {
+      return t('weather.source.beyondatc.hint');
+    },
   },
   {
     id: 'vatsim',
     label: 'VATSIM',
     short: 'VATSIM',
-    hint: 'Public VATSIM METAR feed, plus live VATSIM ATIS and controller positions.',
+    get hint() {
+      return t('weather.source.vatsim.hint');
+    },
   },
   {
     id: 'ivao',
     label: 'IVAO',
     short: 'IVAO',
-    hint: 'IVAO public network feed and online ATIS. Add an IVAO API key in Integrations for direct METAR and TAF at any airport.',
+    get hint() {
+      return t('weather.source.ivao.hint');
+    },
   },
 ];
 
@@ -57,12 +70,18 @@ export function weatherSourceLabel(id: string): string {
 export function formatWind(decoded: DecodedMetar | null): string {
   if (!decoded) return '—';
   const { windDir, windSpeed, windGust, variableFrom, variableTo } = decoded;
-  if (windSpeed === null) return 'Calm / light';
-  if (windSpeed === 0) return 'Calm';
-  const speed = `${windSpeed} kt${windGust ? ` G ${windGust} kt` : ''}`;
-  if (windDir !== null) return `${String(windDir).padStart(3, '0')}° at ${speed}`;
-  if (variableFrom !== null && variableTo !== null) return `VRB ${String(variableFrom).padStart(3, '0')}°–${String(variableTo).padStart(3, '0')}° at ${speed}`;
-  return `Variable at ${speed}`;
+  if (windSpeed === null) return t('wx.wind.calmLight');
+  if (windSpeed === 0) return t('wx.wind.calm');
+  const speed = `${windSpeed} kt${windGust ? t('wx.wind.gustSuffix', { gust: windGust }) : ''}`;
+  if (windDir !== null) return t('wx.wind.dirAt', { direction: String(windDir).padStart(3, '0'), speed });
+  if (variableFrom !== null && variableTo !== null) {
+    return t('wx.wind.variable', {
+      from: String(variableFrom).padStart(3, '0'),
+      to: String(variableTo).padStart(3, '0'),
+      speed,
+    });
+  }
+  return t('wx.wind.variableAt', { speed });
 }
 
 export function formatVisibility(decoded: DecodedMetar | null): string {
@@ -83,10 +102,12 @@ export function formatVisibility(decoded: DecodedMetar | null): string {
 export function formatClouds(decoded: DecodedMetar | null): string {
   if (!decoded) return '—';
   if (decoded.cavok) return 'CAVOK';
-  if (decoded.clouds.length === 0) return 'No cloud detected';
+  if (decoded.clouds.length === 0) return t('wx.cloud.noCloud');
   return decoded.clouds
     .map((cloud) => {
-      if (cloud.cover === 'SKC' || cloud.cover === 'CLR' || cloud.cover === 'NSC' || cloud.cover === 'NCD') return 'Clear';
+      if (cloud.cover === 'SKC' || cloud.cover === 'CLR' || cloud.cover === 'NSC' || cloud.cover === 'NCD') {
+        return t('wx.cloud.clear');
+      }
       if (cloud.baseFt === null) return cloud.cover;
       return `${cloud.cover} ${Math.round(cloud.baseFt / 100) * 100} ft`;
     })
@@ -116,12 +137,14 @@ export function flightCategoryTone(category: string): 'good' | 'marginal' | 'low
 
 /** A compact text snapshot stored on the active sector and PIREP. */
 export function weatherConditions(airport: WeatherAirport): string {
-  if (!airport.available || !airport.decoded) return `${airport.icao} weather unavailable (${airport.source})`;
+  if (!airport.available || !airport.decoded) {
+    return t('wx.conditions.unavailable', { icao: airport.icao, source: airport.source });
+  }
   const d = airport.decoded;
   const parts = [
     `${airport.icao} ${d.flightCategory}`,
-    `wind ${formatWind(d)}`,
-    `vis ${formatVisibility(d)}`,
+    t('wx.conditions.wind', { wind: formatWind(d) }),
+    t('wx.conditions.vis', { vis: formatVisibility(d) }),
     d.temperatureC !== null ? `${Math.round(d.temperatureC)}°C` : null,
     formatAltimeter(d),
   ].filter(Boolean);
@@ -147,11 +170,13 @@ export function formatSimBriefWeight(kg: number | null, units: string): string {
 }
 
 export function atcSummary(airport: NetworkAirportStatus | undefined): string {
-  if (!airport) return 'No station data';
+  if (!airport) return t('wx.atc.noStation');
   const parts: string[] = [];
   if (airport.atis) parts.push(`ATIS ${airport.atis.code ?? '—'}`);
-  if (airport.controllers.length > 0) parts.push(`${airport.controllers.length} online`);
-  if (parts.length === 0) return 'No ATC online';
+  if (airport.controllers.length > 0) {
+    parts.push(t('wx.atc.online', { count: formatNumber(airport.controllers.length) }));
+  }
+  if (parts.length === 0) return t('wx.atc.none');
   return parts.join(' · ');
 }
 
